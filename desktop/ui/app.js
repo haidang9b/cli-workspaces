@@ -13,6 +13,7 @@ import { api } from './api.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen } from './dialogs.js';
 import { TerminalSession } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
+import { icon } from './icons.js';
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -27,6 +28,7 @@ const OVERVIEW_MS = 30000; // workspaces, tools, profiles
 const FIT_DELAY_MS = 60; // debounce for re-fitting after the terminal area resizes
 const DOUBLE_CLICK_MS = 250; // a click on a workspace waits this long for a second click
 const PENDING_EXIT_MS = 10000; // keep an exit for a not-yet-known session id this long
+const SHOWN_SEEN_MS = 4000; // after a tab is shown (or opened), all its panes count as seen this long
 
 const TONES = new Set(['good', 'warn', 'bad', 'info']);
 
@@ -36,6 +38,7 @@ const HINTS = [
   { combos: [['Ctrl', 'Tab']], text: 'next tab' },
   { combos: [['Ctrl', 'Shift', 'W']], text: 'close' },
   { combos: [['Ctrl', 'Shift', 'N']], text: 'new workspace' },
+  { combos: [['Ctrl', 'Shift', 'L']], text: 'layout' },
   { combos: [['Ctrl', '='], ['Ctrl', '-']], text: 'text size' },
 ];
 
@@ -68,6 +71,7 @@ const dom = {
   workspaceList: byId('workspace-list'),
   tabs: byId('tabs'),
   newTab: byId('new-tab'),
+  tabLayout: byId('tab-layout'),
   terminalHost: byId('terminal-host'),
   welcome: byId('welcome'),
   welcomeText: byId('welcome-text'),
@@ -85,7 +89,10 @@ const state = {
   overviewSeq: 0,
   configErrorShown: null,
 
-  /** { tabId, session, target: { dir, workspace, name, symbol, hex }, launch, pane, closed, programTitle } */
+  /**
+   * { tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y }, panes, dividers,
+   *   focus, view, closed, fitTimer }; each pane: { tab, box, header, content, session, launch, ... }
+   */
   tabs: [],
   active: -1,
   nextTabId: 1,
@@ -204,6 +211,7 @@ function normalizeOverview(raw) {
     profiles: list(overview.profiles),
     icons: list(overview.icons),
     colors: list(overview.colors),
+    layouts: list(overview.layouts),
   };
 }
 
@@ -355,8 +363,23 @@ function launchItems(overview) {
 async function openLaunchMenu(target, anchor) {
   const overview = await ensureOverview();
   if (folderMissing(target)) return;
-  const launch = await showMenu({ anchor, title: target.name, subtitle: target.dir, items: launchItems(overview) });
-  if (launch) await openTab(target, launch);
+  const items = launchItems(overview);
+  const ws = target.workspace ? findWorkspace(target.workspace) : null;
+  if (ws?.hasLayout) {
+    const { info, panes } = savedLayout(ws);
+    items[0].separatorBefore = true;
+    items.unshift(
+      menuItem({
+        label: 'Saved layout',
+        detail: `${info.name} · ${panes.map(launchLabel).join(', ')}`,
+        value: { saved: ws.name },
+      }),
+    );
+  }
+  const choice = await showMenu({ anchor, title: target.name, subtitle: target.dir, items });
+  if (!choice) return;
+  if (choice.saved) await openSavedLayout(choice.saved);
+  else await openTab(target, choice);
 }
 
 /** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
@@ -513,12 +536,16 @@ function workspaceItem(ws, index) {
   more.tabIndex = -1;
   more.title = 'Edit or remove';
 
-  item.append(
-    el('span', 'ws-icon', ws.symbol || ''),
-    el('span', 'ws-name', ws.name),
-    el('span', 'ws-used', ws.used || ''),
-    more,
-  );
+  item.append(el('span', 'ws-icon', ws.symbol || ''), el('span', 'ws-name', ws.name));
+  if (ws.hasLayout) {
+    const { info, panes } = savedLayout(ws);
+    const mark = el('span', 'ws-layout');
+    mark.title = `Saved layout: ${info.name} (${panes.map(launchLabel).join(', ')}). Double-click to open it.`;
+    const svg = icon('layout', 'ws-layout-icon');
+    if (svg) mark.append(svg);
+    item.append(mark);
+  }
+  item.append(el('span', 'ws-used', ws.used || ''), more);
   return item;
 }
 
@@ -575,11 +602,6 @@ function cancelPendingMenu() {
   state.clickTimer = 0;
 }
 
-async function openShellIn(name) {
-  const ws = findWorkspace(name);
-  if (ws) await openTab(workspaceTarget(ws), { kind: 'shell' });
-}
-
 function onWorkspaceClick(event) {
   const item = event.target.closest('.workspace-item');
   if (!item || !dom.workspaceList.contains(item)) return;
@@ -593,8 +615,9 @@ function onWorkspaceClick(event) {
     return;
   }
   if (event.detail === 2) {
-    // Double-click: a shell right away (the Open menu of the first click never opened).
-    run(() => openShellIn(name));
+    // Double-click: open it right away, as its saved layout or a shell
+    // (the Open menu of the first click never opened).
+    run(() => openWorkspace(name));
     return;
   }
   if (event.detail > 2) return;
@@ -678,7 +701,547 @@ function onWorkspaceKeyDown(event) {
 }
 
 // ---------------------------------------------------------------------------
-// Tabs
+// Tabs and panes
+//
+// A tab shows 1-4 panes in one of the preset layouts. A pane is either empty
+// (a picker: a shell, a CLI or a profile, chosen by the user) or runs one
+// TerminalSession. Panes are numbered left to right, top to bottom; in
+// 'main-side' pane 1 is the big one on the left.
+
+const LAYOUTS = [
+  { id: 'single', name: '1 pane', panes: 1 },
+  { id: 'columns', name: '2 side by side', panes: 2 },
+  { id: 'rows', name: '2 stacked', panes: 2 },
+  { id: 'main-side', name: '3: 1 big + 2', panes: 3 },
+  { id: 'grid', name: '4: 2 × 2', panes: 4 },
+];
+const SPLIT = { min: 0.15, max: 0.85, even: 0.5 };
+const PANE_GAP = 2; // px between panes
+const SHELL = Object.freeze({ kind: 'shell' });
+
+/** A layout by id (unknown ids are 'single'), named as the backend names it. */
+function layoutInfo(id) {
+  const base = LAYOUTS.find((layout) => layout.id === id) ?? LAYOUTS[0];
+  const named = state.overview?.layouts.find((layout) => layout?.id === base.id);
+  return typeof named?.name === 'string' && named.name ? { ...base, name: named.name } : base;
+}
+
+const allLayouts = () => LAYOUTS.map((layout) => layoutInfo(layout.id));
+
+function isLaunch(value) {
+  return Boolean(value) && (value.kind === 'shell' || (value.kind === 'tool' && typeof value.tool === 'string'));
+}
+
+/** A workspace's saved layout and what each pane runs (shells where nothing valid is saved). */
+function savedLayout(ws) {
+  const info = layoutInfo(ws.layout);
+  const saved = Array.isArray(ws.panes) ? ws.panes : [];
+  const panes = Array.from({ length: info.panes }, (_, i) => (isLaunch(saved[i]) ? saved[i] : SHELL));
+  return { info, panes };
+}
+
+const rect = (l, t, w, h) => ({ l, t, w, h });
+
+/** Pane rectangles (fractions of the tab) and dividers for a layout split at x / y. */
+function layoutGeometry(id, x, y) {
+  switch (id) {
+    case 'columns':
+      return { rects: [rect(0, 0, x, 1), rect(x, 0, 1 - x, 1)], dividers: [{ axis: 'x', from: 0, to: 1 }] };
+    case 'rows':
+      return { rects: [rect(0, 0, 1, y), rect(0, y, 1, 1 - y)], dividers: [{ axis: 'y', from: 0, to: 1 }] };
+    case 'main-side':
+      return {
+        rects: [rect(0, 0, x, 1), rect(x, 0, 1 - x, y), rect(x, y, 1 - x, 1 - y)],
+        dividers: [
+          { axis: 'x', from: 0, to: 1 },
+          { axis: 'y', from: x, to: 1 },
+        ],
+      };
+    case 'grid':
+      return {
+        rects: [rect(0, 0, x, y), rect(x, 0, 1 - x, y), rect(0, y, x, 1 - y), rect(x, y, 1 - x, 1 - y)],
+        dividers: [
+          { axis: 'x', from: 0, to: 1 },
+          { axis: 'y', from: 0, to: 1 },
+        ],
+      };
+    default:
+      return { rects: [rect(0, 0, 1, 1)], dividers: [] };
+  }
+}
+
+const pct = (fraction) => `${(fraction * 100).toFixed(4)}%`;
+
+/** Positions a pane, leaving PANE_GAP between it and its neighbors. */
+function placeRect(node, r) {
+  const half = PANE_GAP / 2;
+  const left = r.l > 0.001 ? half : 0;
+  const right = r.l + r.w < 0.999 ? half : 0;
+  const top = r.t > 0.001 ? half : 0;
+  const bottom = r.t + r.h < 0.999 ? half : 0;
+  node.style.left = `calc(${pct(r.l)} + ${left}px)`;
+  node.style.top = `calc(${pct(r.t)} + ${top}px)`;
+  node.style.width = `calc(${pct(r.w)} - ${left + right}px)`;
+  node.style.height = `calc(${pct(r.h)} - ${top + bottom}px)`;
+}
+
+/** Moves panes and dividers to the tab's current split (no rebuild: a drag keeps its divider). */
+function placeLayout(tab) {
+  const { rects, dividers } = layoutGeometry(tab.layout, tab.split.x, tab.split.y);
+  tab.panes.forEach((pane, i) => placeRect(pane.box, rects[i] ?? rect(0, 0, 1, 1)));
+  tab.dividers.forEach((node, i) => {
+    const divider = dividers[i];
+    if (!divider) return;
+    const at = pct(tab.split[divider.axis]);
+    if (divider.axis === 'x') {
+      node.style.left = at;
+      node.style.top = pct(divider.from);
+      node.style.height = pct(divider.to - divider.from);
+    } else {
+      node.style.top = at;
+      node.style.left = pct(divider.from);
+      node.style.width = pct(divider.to - divider.from);
+    }
+  });
+}
+
+/** After the layout or the set of panes changed: dividers, pane headers, positions. */
+function buildLayout(tab) {
+  for (const node of tab.dividers) node.remove();
+  const { dividers } = layoutGeometry(tab.layout, tab.split.x, tab.split.y);
+  tab.dividers = dividers.map(({ axis }) => {
+    const node = el('div', `pane-divider ${axis}`);
+    node.title = 'Drag to resize. Double-click for even sizes.';
+    node.addEventListener('pointerdown', (event) => onDividerDown(event, tab, axis));
+    node.addEventListener('dblclick', () => {
+      tab.split[axis] = SPLIT.even;
+      placeLayout(tab);
+      fitTab(tab);
+      focusPane(tab, tab.focus);
+    });
+    tab.view.append(node);
+    return node;
+  });
+  const multi = tab.panes.length > 1;
+  tab.view.classList.toggle('multi', multi);
+  for (const pane of tab.panes) {
+    quietly(() => pane.session?.setCloseLabel(multi ? 'Close pane' : 'Close tab'));
+    paintPaneHeader(pane);
+  }
+  paintPaneFocus(tab);
+  placeLayout(tab);
+}
+
+function onDividerDown(event, tab, axis) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const node = event.currentTarget;
+  node.setPointerCapture(event.pointerId);
+  node.classList.add('dragging');
+  const box = tab.view.getBoundingClientRect();
+  const move = (e) => {
+    const fraction = axis === 'x' ? (e.clientX - box.left) / box.width : (e.clientY - box.top) / box.height;
+    if (!Number.isFinite(fraction)) return;
+    tab.split[axis] = Math.min(SPLIT.max, Math.max(SPLIT.min, fraction));
+    placeLayout(tab);
+    fitTabSoon(tab);
+  };
+  const end = () => {
+    node.classList.remove('dragging');
+    node.removeEventListener('pointermove', move);
+    node.removeEventListener('pointerup', end);
+    node.removeEventListener('pointercancel', end);
+    fitTab(tab);
+    focusPane(tab, tab.focus);
+  };
+  node.addEventListener('pointermove', move);
+  node.addEventListener('pointerup', end);
+  node.addEventListener('pointercancel', end);
+}
+
+function createTabView(tab) {
+  const view = el('div', 'tab-view');
+  view.hidden = true;
+  if (tab.target.hex) view.style.setProperty('--ws-color', tab.target.hex);
+  // Clicking into a pane (or tabbing into it) makes it the focused pane.
+  view.addEventListener('focusin', (event) => {
+    // While a layout starts, each new terminal grabs focus; pane 1 gets it once all are up.
+    if (tab.opening) return;
+    const index = paneIndexOf(tab, event.target);
+    if (index >= 0 && index !== tab.focus) {
+      tab.focus = index;
+      afterPaneFocus(tab);
+    }
+  });
+  view.addEventListener('mousedown', (event) => {
+    const header = event.target instanceof Element ? event.target.closest('.pane-header') : null;
+    if (!header) return;
+    event.preventDefault(); // focus stays in the terminal; focusPane() moves it
+    if (event.target.closest('.pane-close')) return;
+    const index = paneIndexOf(tab, header);
+    if (index >= 0) focusPane(tab, index);
+  });
+  dom.terminalHost.append(view);
+  return view;
+}
+
+function paneIndexOf(tab, node) {
+  const box = node instanceof Element ? node.closest('.split-pane') : null;
+  return box ? tab.panes.findIndex((pane) => pane.box === box) : -1;
+}
+
+/** An empty pane box with its header (shown in split tabs only). */
+function createPane(tab) {
+  const box = el('div', 'split-pane');
+  const header = el('div', 'pane-header');
+  const close = el('button', 'pane-close icon-button', '×');
+  close.type = 'button';
+  close.tabIndex = -1;
+  close.title = 'Close this pane';
+  header.append(el('span', 'pane-number'), el('span', 'pane-label'), el('span', 'pane-badge'), close);
+  box.append(header);
+  tab.view.append(box);
+  const pane = { tab, box, header, content: null, pickerTitle: null, session: null, launch: null, programTitle: '', error: '' };
+  close.addEventListener('click', () => run(() => closePane(pane)));
+  return pane;
+}
+
+/** "Shell", "Claude Code", "Claude Code · work", or "Empty". */
+function paneLabel(pane) {
+  const launch = pane.launch;
+  if (!launch) return 'Empty';
+  if (launch.kind !== 'tool') return 'Shell';
+  const name = toolName(launch.tool);
+  return launch.profile ? `${name} · ${launch.profile}` : name;
+}
+
+function paintPaneHeader(pane) {
+  const index = pane.tab.panes.indexOf(pane);
+  pane.header.querySelector('.pane-number').textContent = String(index + 1);
+  const label = pane.header.querySelector('.pane-label');
+  label.textContent = paneLabel(pane);
+  pane.header.title = pane.programTitle ? `${paneLabel(pane)}\n${pane.programTitle}` : paneLabel(pane);
+  if (pane.pickerTitle) pane.pickerTitle.textContent = pane.tab.panes.length > 1 ? `Pane ${index + 1}` : 'Empty';
+}
+
+function paintPaneFocus(tab) {
+  const multi = tab.panes.length > 1;
+  tab.panes.forEach((pane, i) => pane.box.classList.toggle('focused', multi && i === tab.focus));
+}
+
+/** The focused pane changed (or was confirmed): highlight it and mark it seen. */
+function afterPaneFocus(tab) {
+  paintPaneFocus(tab);
+  updateBadges();
+  renderContextTitle();
+}
+
+/** Makes pane `index` the tab's focused pane and puts the keyboard there (if the tab is showing). */
+function focusPane(tab, index) {
+  const pane = tab.panes[index];
+  if (!pane) return;
+  tab.focus = index;
+  afterPaneFocus(tab);
+  if (activeTab() !== tab || isDialogOpen()) return;
+  if (pane.session) quietly(() => pane.session.focus());
+  else pane.content?.focus({ preventScroll: true });
+}
+
+/** Ends the pane's session (if any) and removes what it showed. */
+function dropPaneContent(pane) {
+  const session = pane.session;
+  pane.session = null;
+  if (session) safely('Closing a session', () => session.close());
+  if (pane.content) pane.content.remove();
+  pane.content = null;
+  pane.pickerTitle = null;
+  pane.launch = null;
+  pane.programTitle = '';
+}
+
+/** An empty pane: the user picks what runs in it (nothing starts on its own). */
+function showPicker(pane) {
+  dropPaneContent(pane);
+  const tab = pane.tab;
+  const picker = el('div', 'pane-picker');
+  picker.tabIndex = -1;
+  const title = el('div', 'pane-picker-title');
+  pane.pickerTitle = title;
+  picker.append(title, el('div', 'pane-picker-subtitle', `What should run here, in ${tab.target.name}?`));
+  if (pane.error) picker.append(el('div', 'pane-picker-error', pane.error));
+
+  const list = el('div', 'pane-picker-list');
+  const overview = state.overview ?? normalizeOverview({});
+  launchItems(overview).forEach((item, i) => {
+    const button = el('button', item.separatorBefore ? 'pane-choice separated' : 'pane-choice');
+    button.type = 'button';
+    button.disabled = Boolean(item.disabled);
+    button.append(
+      el('kbd', 'pane-choice-key', i < 9 ? String(i + 1) : ''),
+      el('span', 'pane-choice-label', item.label),
+      el('span', 'pane-choice-detail', item.detail ?? ''),
+    );
+    button.addEventListener('click', () => run(() => startPaneFromPicker(pane, item.value)));
+    list.append(button);
+  });
+  picker.append(list);
+  picker.addEventListener('keydown', (event) => onPickerKey(event, list));
+  pane.box.append(picker);
+  pane.content = picker;
+  paintPaneHeader(pane);
+}
+
+function onPickerKey(event, list) {
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  const buttons = [...list.querySelectorAll('.pane-choice')];
+  const enabled = buttons.filter((button) => !button.disabled);
+  const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
+  if (digit) {
+    const button = buttons[digit - 1];
+    if (button && !button.disabled) button.click();
+    event.preventDefault();
+    return;
+  }
+  if (!enabled.length) return;
+  const at = enabled.indexOf(document.activeElement);
+  let next = null;
+  if (event.key === 'ArrowDown') next = enabled[(at + 1) % enabled.length];
+  else if (event.key === 'ArrowUp') next = enabled[at <= 0 ? enabled.length - 1 : at - 1];
+  else if (event.key === 'Home') next = enabled[0];
+  else if (event.key === 'End') next = enabled[enabled.length - 1];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
+/**
+ * Starts `launch` in the pane (the pane must be showing, so it can be measured).
+ * On failure the pane becomes a picker that says why, and this rejects.
+ */
+async function startPane(pane, launch) {
+  const tab = pane.tab;
+  dropPaneContent(pane);
+  pane.error = '';
+  const content = el('div', 'terminal-pane');
+  pane.box.append(content);
+  pane.content = content;
+  pane.launch = launch;
+  let session;
+  try {
+    session = new TerminalSession({
+      api,
+      pane: content,
+      dir: tab.target.dir,
+      workspace: tab.target.workspace,
+      launch,
+      fontSize: state.fontSize,
+      windowsBuild: state.overview?.windowsBuild ?? null,
+      closeLabel: tab.panes.length > 1 ? 'Close pane' : 'Close tab',
+      onExit: (code) => onPaneExit(pane, code),
+      onCloseRequest: () => run(() => closePane(pane, { ask: false })),
+      onTitle: (title) => onPaneTitle(pane, title),
+    });
+  } catch (err) {
+    failPane(pane, launch, err);
+    throw err;
+  }
+  pane.session = session;
+  paintPaneHeader(pane);
+  renderTabs();
+
+  try {
+    await session.start();
+  } catch (err) {
+    if (tab.closed || pane.session !== session) return;
+    failPane(pane, launch, err);
+    throw err;
+  }
+  if (tab.closed || pane.session !== session) {
+    // Closed while it was starting: make sure the new session ends too.
+    quietly(() => session.close());
+    return;
+  }
+  deliverPendingExits();
+}
+
+function failPane(pane, launch, err) {
+  dropPaneContent(pane);
+  pane.error = `Couldn't start ${launchLabel(launch)}: ${errorText(err)}`;
+  showPicker(pane);
+  renderTabs();
+}
+
+async function startPaneFromPicker(pane, launch) {
+  const tab = pane.tab;
+  if (!state.tabs.includes(tab) || folderMissing(tab.target)) return;
+  try {
+    await startPane(pane, launch);
+  } catch {
+    return; // the pane shows why
+  }
+  if (activeTab() === tab && tab.panes[tab.focus] === pane && !isDialogOpen()) quietly(() => pane.session?.focus());
+  if (tab.target.workspace) run(refreshOverview);
+}
+
+/** Closes one pane of a split tab (it becomes empty); in a one-pane tab, closes the tab. */
+async function closePane(pane, { ask = true } = {}) {
+  const tab = pane.tab;
+  if (!state.tabs.includes(tab) || !tab.panes.includes(pane)) return;
+  if (tab.panes.length === 1) {
+    await closeTab(tab, { ask });
+    return;
+  }
+  if (ask && paneRunning(pane)) {
+    const ok = await confirmDialog({
+      title: 'End session',
+      message: `End ${tab.target.name}: ${launchLabel(pane.launch)} in pane ${tab.panes.indexOf(pane) + 1}? It's still running.`,
+      confirmLabel: 'End',
+      danger: true,
+    });
+    if (!ok || !tab.panes.includes(pane)) return;
+  }
+  pane.error = '';
+  showPicker(pane);
+  renderTabs();
+  if (activeTab() === tab && tab.panes[tab.focus] === pane) focusPane(tab, tab.focus);
+}
+
+/** Switches a tab to another layout. Extra panes are added empty; dropped ones end (after asking). */
+async function setTabLayout(tab, id) {
+  const info = layoutInfo(id);
+  if (!state.tabs.includes(tab) || info.id === tab.layout) return;
+
+  const extra = tab.panes.length - info.panes;
+  if (extra > 0) {
+    // Drop empty panes first, then ended ones, then the last ones.
+    const rank = (pane) => (!pane.session ? 0 : paneRunning(pane) ? 2 : 1);
+    const drop = [...tab.panes]
+      .sort((a, b) => rank(a) - rank(b) || tab.panes.indexOf(b) - tab.panes.indexOf(a))
+      .slice(0, extra);
+    const running = drop.filter(paneRunning);
+    if (running.length) {
+      const names = running.map((pane) => launchLabel(pane.launch)).join(', ');
+      const ok = await confirmDialog({
+        title: 'Change layout',
+        message:
+          `"${info.name}" has room for ${plural(info.panes, 'pane')}, so this ends ` +
+          `${running.length === 1 ? 'a running session' : `${running.length} running sessions`}: ${names}.`,
+        confirmLabel: 'End and change',
+        danger: true,
+      });
+      if (!ok || !state.tabs.includes(tab) || info.id === tab.layout) return;
+    }
+    const focused = tab.panes[tab.focus];
+    for (const pane of drop) {
+      dropPaneContent(pane);
+      pane.box.remove();
+    }
+    tab.panes = tab.panes.filter((pane) => !drop.includes(pane));
+    tab.focus = Math.max(0, tab.panes.indexOf(focused));
+  }
+
+  const firstNew = tab.panes.length;
+  while (tab.panes.length < info.panes) {
+    const pane = createPane(tab);
+    tab.panes.push(pane);
+    showPicker(pane);
+  }
+  if (tab.panes.length > firstNew) tab.focus = firstNew; // ready to pick what runs there
+  tab.layout = info.id;
+  buildLayout(tab);
+  renderTabs();
+  requestAnimationFrame(() => {
+    fitTab(tab);
+    focusPane(tab, tab.focus);
+  });
+}
+
+/** Saves the tab's layout, and what each pane runs, as its workspace's layout. */
+async function saveTabLayout(tab) {
+  const ws = tab.target.workspace ? findWorkspace(tab.target.workspace) : null;
+  if (!ws) throw new Error('This tab is not in a workspace.');
+  const panes = tab.panes.map((pane) => pane.launch ?? SHELL);
+  await api.saveWorkspace({
+    original: ws.name,
+    name: ws.name,
+    dir: ws.dir,
+    icon: ws.icon ?? null,
+    color: ws.color ?? null,
+    layout: tab.layout,
+    panes,
+  });
+  await refreshOverview();
+  showMessage(
+    `Saved the layout of ${ws.name}: ${panes.map(launchLabel).join(', ')}. Double-click ${ws.name} to open it.`,
+    'good',
+  );
+}
+
+/** Layout button / Ctrl+Shift+L: change the active tab's layout, even sizes, or save it. */
+async function layoutMenu(anchor) {
+  const tab = activeTab();
+  if (!tab) {
+    showMessage('Open a session first (Ctrl+Shift+T), then pick a layout for its tab.', 'info');
+    return;
+  }
+  const items = allLayouts().map((layout) =>
+    menuItem({ label: layout.name, value: { layout: layout.id }, detail: layout.id === tab.layout ? 'current' : '' }),
+  );
+  if (tab.panes.length > 1) items.push(menuItem({ label: 'Even sizes', value: { even: true }, separatorBefore: true }));
+  if (tab.target.workspace) {
+    items.push(
+      menuItem({
+        label: `Save as the layout of ${tab.target.workspace}`,
+        value: { save: true },
+        detail: 'opens like this next time',
+        separatorBefore: tab.panes.length <= 1,
+      }),
+    );
+  }
+  const choice = await showMenu({ anchor, title: 'Layout', subtitle: tabTitle(tab), items });
+  if (!choice || !state.tabs.includes(tab)) return;
+  if (choice.layout) {
+    await setTabLayout(tab, choice.layout);
+  } else if (choice.even) {
+    tab.split.x = SPLIT.even;
+    tab.split.y = SPLIT.even;
+    placeLayout(tab);
+    fitTab(tab);
+    focusPane(tab, tab.focus);
+  } else if (choice.save) {
+    await saveTabLayout(tab);
+  }
+}
+
+/** Alt+Arrow: the neighboring pane in that direction, or -1. */
+function paneInDirection(tab, [dx, dy]) {
+  const { rects } = layoutGeometry(tab.layout, tab.split.x, tab.split.y);
+  const from = rects[tab.focus];
+  if (!from) return -1;
+  const center = (r) => [r.l + r.w / 2, r.t + r.h / 2];
+  const [fx, fy] = center(from);
+  let best = -1;
+  let bestScore = Infinity;
+  rects.forEach((r, i) => {
+    if (i === tab.focus || i >= tab.panes.length) return;
+    const [cx, cy] = center(r);
+    const along = dx ? (cx - fx) * dx : (cy - fy) * dy;
+    if (along <= 0.001) return;
+    // Only a pane beside this one (overlapping on the other axis); the nearest wins.
+    const overlap = dx
+      ? Math.min(from.t + from.h, r.t + r.h) - Math.max(from.t, r.t)
+      : Math.min(from.l + from.w, r.l + r.w) - Math.max(from.l, r.l);
+    if (overlap <= 0.001) return;
+    const score = along + Math.abs(dx ? cy - fy : cx - fx) * 0.1;
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return best;
+}
+
+// ---- tabs ------------------------------------------------------------------
 
 function activeTab() {
   return state.tabs[state.active] ?? null;
@@ -696,27 +1259,39 @@ function tabElementFor(tab) {
   return null;
 }
 
-function tabBySession(id) {
-  return state.tabs.find((tab) => sameId(tab.session?.sessionId, id)) ?? null;
+function paneBySession(id) {
+  for (const tab of state.tabs) {
+    for (const pane of tab.panes) {
+      if (sameId(pane.session?.sessionId, id)) return pane;
+    }
+  }
+  return null;
 }
 
 function launchLabel(launch) {
-  if (launch.kind !== 'tool') return 'shell';
+  if (!launch || launch.kind !== 'tool') return 'shell';
   return launch.profile ? `${launch.tool}:${launch.profile}` : launch.tool;
 }
 
+/** "api: claude", or "api: claude + shell + gemini" for a split tab. */
 function tabTitle(tab) {
-  return `${tab.target.name}: ${launchLabel(tab.launch)}`;
+  const labels = tab.panes.filter((pane) => pane.launch).map((pane) => launchLabel(pane.launch));
+  return `${tab.target.name}: ${labels.length ? labels.join(' + ') : 'empty'}`;
 }
 
-/** The folder, plus the program's own title (OSC 0/2) when it set one. */
+/** The folder, plus the focused program's own title (OSC 0/2) when it set one. */
 function tabTooltip(tab) {
-  const title = tab.programTitle || quietly(() => tab.session?.title) || '';
+  const pane = tab.panes[tab.focus] ?? tab.panes[0];
+  const title = pane?.programTitle || quietly(() => pane?.session?.title) || '';
   return title ? `${tab.target.dir}\n${title}` : tab.target.dir;
 }
 
+function paneRunning(pane) {
+  return Boolean(quietly(() => pane.session?.running));
+}
+
 function isRunning(tab) {
-  return Boolean(quietly(() => tab.session?.running));
+  return tab.panes.some(paneRunning);
 }
 
 function tabElement(tab, active) {
@@ -728,6 +1303,13 @@ function tabElement(tab, active) {
   element.title = tabTooltip(tab);
 
   if (tab.target.symbol) element.append(el('span', 'tab-icon', tab.target.symbol));
+  if (tab.panes.length > 1) {
+    const mark = el('span', 'tab-layout');
+    mark.title = `${layoutInfo(tab.layout).name}`;
+    const svg = icon('layout', 'tab-layout-icon');
+    if (svg) mark.append(svg);
+    element.append(mark);
+  }
   element.append(el('span', 'tab-title', tabTitle(tab)), el('span', 'tab-badge'));
 
   const close = el('button', 'tab-close icon-button', '×');
@@ -738,18 +1320,26 @@ function tabElement(tab, active) {
   return element;
 }
 
-function renderTabs() {
-  dom.tabs.replaceChildren(...state.tabs.map((tab, index) => tabElement(tab, index === state.active)));
-  updateBadges();
+function renderContextTitle() {
   const current = activeTab();
   setContextTitle(current ? `${tabTitle(current)} — ${current.target.dir}` : '');
+}
+
+function renderTabs() {
+  dom.tabs.replaceChildren(...state.tabs.map((tab, index) => tabElement(tab, index === state.active)));
+  for (const tab of state.tabs) {
+    if (tab.target.hex) tab.view.style.setProperty('--ws-color', tab.target.hex);
+    else tab.view.style.removeProperty('--ws-color');
+  }
+  updateBadges();
+  renderContextTitle();
   const active = activeTab();
   const element = active ? tabElementFor(active) : null;
   if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-function tabActivity(tab, time) {
-  const session = tab.session;
+function paneActivity(pane, time) {
+  const session = pane.session;
   if (!session) return 'seen';
   return (
     quietly(() => {
@@ -759,27 +1349,72 @@ function tabActivity(tab, time) {
   );
 }
 
+/** The tab's badge: any pane waiting, else any busy, else 'exited' once every session ended. */
+function tabActivity(tab, time) {
+  const kinds = tab.panes.filter((pane) => pane.session).map((pane) => paneActivity(pane, time));
+  if (!kinds.length) return 'seen';
+  if (kinds.includes('waiting')) return 'waiting';
+  if (kinds.includes('busy')) return 'busy';
+  if (kinds.every((kind) => kind === 'exited')) return 'exited';
+  return 'seen';
+}
+
+function paintBadgeSpan(span, kind, title) {
+  const badge = BADGES[kind] ?? BADGES.seen;
+  const base = span.classList.contains('pane-badge') ? 'pane-badge' : 'tab-badge';
+  const className = badge.className ? `${base} ${badge.className}` : base;
+  if (span.className !== className) span.className = className;
+  if (span.textContent !== badge.text) span.textContent = badge.text;
+  const text = title ?? badge.title;
+  if (span.title !== text) span.title = text;
+}
+
 function paintBadge(element, tab, time) {
   const kind = tabActivity(tab, time);
-  const badge = BADGES[kind] ?? BADGES.seen;
   element.classList.toggle('exited', kind === 'exited');
   const span = element.querySelector('.tab-badge');
   if (!span) return;
-  const className = badge.className ? `tab-badge ${badge.className}` : 'tab-badge';
-  if (span.className !== className) span.className = className;
-  if (span.textContent !== badge.text) span.textContent = badge.text;
-  const title = kind === 'exited' ? `Exited with code ${tab.session.exitCode}` : badge.title;
-  if (span.title !== title) span.title = title;
+  let title = null;
+  if (kind === 'exited') {
+    title = tab.panes.length === 1 ? `Exited with code ${tab.panes[0].session?.exitCode}` : 'Every pane has exited';
+  } else if (kind === 'waiting' && tab.panes.length > 1) {
+    const which = tab.panes
+      .map((pane, i) => (paneActivity(pane, time) === 'waiting' ? String(i + 1) : null))
+      .filter(Boolean);
+    title = `Waiting for you in pane ${which.join(', ')}`;
+  }
+  paintBadgeSpan(span, kind, title);
 }
 
-/** Updates badges in place (never rebuilds the tab bar, so clicks aren't lost). */
+function paintPaneBadge(pane, time) {
+  const span = pane.header.querySelector('.pane-badge');
+  if (!span) return;
+  const kind = paneActivity(pane, time);
+  paintBadgeSpan(span, kind, kind === 'exited' ? `Exited with code ${pane.session?.exitCode}` : null);
+  pane.box.classList.toggle('waiting', kind === 'waiting');
+}
+
+/**
+ * Updates badges in place (never rebuilds the tab bar, so clicks aren't lost).
+ * The focused pane of the active tab counts as seen, and right after the tab
+ * was shown (or opened) all its panes do. Later, another pane that went quiet
+ * after new output shows the waiting dot.
+ */
 function updateBadges() {
   const time = clock();
   const active = activeTab();
-  if (active?.session && document.hasFocus()) quietly(() => active.session.markSeen(time));
+  if (active && document.hasFocus()) {
+    const justShown = time - active.shownAt < SHOWN_SEEN_MS;
+    active.panes.forEach((pane, i) => {
+      if (pane.session && (i === active.focus || justShown)) quietly(() => pane.session.markSeen(time));
+    });
+  }
   for (const element of dom.tabs.children) {
     const tab = tabFor(element);
     if (tab) paintBadge(element, tab, time);
+  }
+  if (active && active.panes.length > 1) {
+    for (const pane of active.panes) paintPaneBadge(pane, time);
   }
 }
 
@@ -801,9 +1436,13 @@ function activateTab(index) {
   if (!next) return;
   const previous = activeTab();
   state.active = index;
-  if (previous && previous !== next) safely('Hiding a tab', () => previous.session.hide());
-  safely('Showing a tab', () => next.session.show());
-  if (document.hasFocus()) quietly(() => next.session.markSeen(clock()));
+  if (previous && previous !== next) previous.view.hidden = true;
+  next.view.hidden = false;
+  next.shownAt = clock();
+  for (const pane of next.panes) {
+    if (pane.session) safely('Showing a pane', () => pane.session.show());
+  }
+  focusPane(next, next.focus);
   renderTabs();
   renderWelcome();
   refreshGit();
@@ -816,75 +1455,89 @@ function cycleTabs(delta) {
   activateTab((from + delta + count) % count);
 }
 
-/** Opens a tab: a pane, a TerminalSession, show it, then start the program. */
+/** Opens a one-pane tab running `launch`. */
 async function openTab(target, launch) {
+  await openLayoutTab(target, 'single', [launch]);
+}
+
+/** A workspace's saved layout, every pane starting what was saved for it. */
+async function openSavedLayout(name) {
+  const ws = findWorkspace(name);
+  if (!ws) throw new Error(`The workspace ${name} is gone.`);
+  const { info, panes } = savedLayout(ws);
+  await openLayoutTab(workspaceTarget(ws), info.id, panes);
+}
+
+/** Double-click / "open": the saved layout if there is one, else a shell. */
+async function openWorkspace(name) {
+  const ws = findWorkspace(name);
+  if (!ws) return;
+  if (ws.hasLayout) await openSavedLayout(name);
+  else await openTab(workspaceTarget(ws), SHELL);
+}
+
+/** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
+async function openLayoutTab(target, layoutId, launches) {
   if (folderMissing(target)) return;
   const previous = activeTab();
-  const pane = el('div', 'terminal-pane');
-  pane.hidden = true;
-  dom.terminalHost.append(pane);
-
+  const info = layoutInfo(layoutId);
   const tab = {
     tabId: state.nextTabId++,
-    session: null,
     target: { ...target },
-    launch,
-    pane,
+    layout: info.id,
+    split: { x: SPLIT.even, y: SPLIT.even },
+    panes: [],
+    dividers: [],
+    focus: 0,
+    view: null,
     closed: false,
-    programTitle: '',
+    opening: true,
+    shownAt: 0,
+    fitTimer: 0,
   };
-  try {
-    tab.session = new TerminalSession({
-      api,
-      pane,
-      dir: target.dir,
-      workspace: target.workspace,
-      launch,
-      fontSize: state.fontSize,
-      windowsBuild: state.overview?.windowsBuild ?? null,
-      onExit: (code) => onTabExit(tab, code),
-      onCloseRequest: () => run(() => closeTab(tab, { ask: false })),
-      onTitle: (title) => onTabTitle(tab, title),
-    });
-  } catch (err) {
-    pane.remove();
-    showMessage(`Couldn't open ${tabTitle(tab)}: ${errorText(err)}`, 'bad');
-    return;
-  }
-
+  tab.view = createTabView(tab);
+  for (let i = 0; i < info.panes; i++) tab.panes.push(createPane(tab));
+  buildLayout(tab);
   state.tabs.push(tab);
   activateTab(state.tabs.length - 1);
 
-  try {
-    await tab.session.start();
-  } catch (err) {
-    if (tab.closed) return; // closed while starting; nothing to report
+  const wanted = tab.panes.map((_, i) => (isLaunch(launches[i]) ? launches[i] : SHELL));
+  const results = await Promise.allSettled(tab.panes.map((pane, i) => startPane(pane, wanted[i])));
+  tab.opening = false;
+  if (tab.closed) return;
+  if (activeTab() === tab) tab.shownAt = clock(); // their first screens count as seen
+  const failures = results.filter((result) => result.status === 'rejected');
+
+  if (tab.panes.length === 1 && failures.length === 1) {
+    // A one-pane tab that couldn't start: back to where the user was, and say why.
     const wasActive = activeTab() === tab;
     removeTab(tab);
-    // Back to where the user was, unless they already moved on to another tab.
     if (wasActive && previous && state.tabs.includes(previous)) activateTab(state.tabs.indexOf(previous));
-    showMessage(`Couldn't start ${tabTitle(tab)}: ${errorText(err)}`, 'bad');
+    showMessage(
+      `Couldn't start ${target.name}: ${launchLabel(wanted[0])}: ${errorText(failures[0].reason)}`,
+      'bad',
+    );
     return;
   }
-
-  if (tab.closed) {
-    // Closed while it was starting: make sure the new session ends too.
-    quietly(() => tab.session.close());
-    return;
+  if (failures.length) {
+    showMessage(
+      `${plural(failures.length, 'pane')} of ${target.name} couldn't start. The pane${failures.length === 1 ? ' says' : 's say'} why.`,
+      'warn',
+    );
   }
-  deliverPendingExits();
-  if (activeTab() === tab && !isDialogOpen()) quietly(() => tab.session.focus());
+  if (activeTab() === tab && !isDialogOpen()) focusPane(tab, tab.focus);
   // The backend marked the workspace as used: refresh the recent-first order.
   if (target.workspace) run(refreshOverview);
 }
 
-/** Removes a tab right away (ends its session). */
+/** Removes a tab right away (ends its sessions). */
 function removeTab(tab) {
   const index = state.tabs.indexOf(tab);
   if (index < 0) return;
   tab.closed = true;
-  safely('Closing a session', () => tab.session?.close());
-  tab.pane.remove();
+  clearTimeout(tab.fitTimer);
+  for (const pane of tab.panes) dropPaneContent(pane);
+  tab.view.remove();
   state.tabs.splice(index, 1);
 
   if (index < state.active) {
@@ -902,16 +1555,16 @@ function removeTab(tab) {
   if (!state.tabs.length) focusHome();
 }
 
-/** Closes a tab, asking first when its program is still running. */
+/** Closes a tab, asking first when any of its programs is still running. */
 async function closeTab(tab, { ask = true } = {}) {
   if (!state.tabs.includes(tab)) return;
-  if (ask && isRunning(tab)) {
-    const ok = await confirmDialog({
-      title: 'End session',
-      message: `End ${tabTitle(tab)}? It's still running.`,
-      confirmLabel: 'End',
-      danger: true,
-    });
+  const running = tab.panes.filter(paneRunning).length;
+  if (ask && running) {
+    const message =
+      tab.panes.length === 1
+        ? `End ${tabTitle(tab)}? It's still running.`
+        : `Close ${tab.target.name} with all its panes? ${running === 1 ? 'A session is' : `${running} sessions are`} still running.`;
+    const ok = await confirmDialog({ title: 'End session', message, confirmLabel: 'End', danger: true });
     if (!ok) return;
   }
   removeTab(tab);
@@ -922,18 +1575,24 @@ async function closeActiveTab() {
   if (tab) await closeTab(tab);
 }
 
-function onTabExit(tab, code) {
+function onPaneExit(pane, code) {
   updateBadges();
-  const exitCode = code ?? quietly(() => tab.session?.exitCode);
-  if (tab !== activeTab() || !document.hasFocus()) {
-    showMessage(`${tabTitle(tab)} exited with code ${exitCode}.`, exitCode === 0 ? 'info' : 'warn');
+  const tab = pane.tab;
+  const exitCode = code ?? quietly(() => pane.session?.exitCode);
+  const seen = tab === activeTab() && tab.panes[tab.focus] === pane && document.hasFocus();
+  if (!seen) {
+    showMessage(
+      `${tab.target.name}: ${launchLabel(pane.launch)} exited with code ${exitCode}.`,
+      exitCode === 0 ? 'info' : 'warn',
+    );
   }
 }
 
-function onTabTitle(tab, title) {
-  tab.programTitle = typeof title === 'string' ? title : '';
-  const element = tabElementFor(tab);
-  if (element) element.title = tabTooltip(tab);
+function onPaneTitle(pane, title) {
+  pane.programTitle = typeof title === 'string' ? title : '';
+  paintPaneHeader(pane);
+  const element = tabElementFor(pane.tab);
+  if (element) element.title = tabTooltip(pane.tab);
 }
 
 function onTabsMouseDown(event) {
@@ -967,9 +1626,9 @@ function onTabsAuxClick(event) {
 
 function onSessionExit(payload) {
   const { id, code } = payload ?? {};
-  const tab = tabBySession(id);
-  if (tab) {
-    safely('Session exit', () => tab.session.handleExit(code));
+  const pane = paneBySession(id);
+  if (pane) {
+    safely('Session exit', () => pane.session.handleExit(code));
     return;
   }
   // The exit can arrive before start() has resolved with the id: keep it for a moment.
@@ -980,10 +1639,10 @@ function deliverPendingExits() {
   if (!state.pendingExits.size) return;
   const time = clock();
   for (const [id, { code, at }] of state.pendingExits) {
-    const tab = tabBySession(id);
-    if (tab) {
+    const pane = paneBySession(id);
+    if (pane) {
       state.pendingExits.delete(id);
-      safely('Session exit', () => tab.session.handleExit(code));
+      safely('Session exit', () => pane.session.handleExit(code));
     } else if (time - at > PENDING_EXIT_MS) {
       state.pendingExits.delete(id);
     }
@@ -1055,13 +1714,55 @@ function renderGit(dir, result, error = null) {
   } else if (result === null) {
     dom.statusRight.replaceChildren(el('span', 'git-none', 'not a git repository'));
   } else {
-    const tone = TONES.has(result.tone) ? result.tone : 'warn';
-    dom.statusRight.replaceChildren(
-      el('span', 'git-repo', result.repo ?? ''),
-      document.createTextNode(' '),
-      el('span', `git-status tone-${tone}`, result.status ?? ''),
-    );
+    dom.statusRight.replaceChildren(...gitParts(result));
   }
+}
+
+/** One status bar item: an optional icon and a text, with its own tooltip. */
+function gitItem(className, iconName, text, title) {
+  const item = el('span', `git-item ${className}`);
+  const svg = iconName ? icon(iconName, 'git-icon') : null;
+  if (svg) item.append(svg);
+  item.append(el('span', 'git-text', text));
+  item.title = title;
+  return item;
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** VS Code-style git items: repository, branch, sync (behind/ahead), changes. */
+function gitParts(git) {
+  const tone = TONES.has(git.tone) ? git.tone : 'warn';
+  const parts = [gitItem('git-repo', 'repo', git.repo ?? '', `Repository ${git.repo ?? ''}`)];
+
+  if (git.branch) {
+    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}`));
+  } else if (git.commit) {
+    parts.push(gitItem('git-branch', 'commit', git.commit, `Detached HEAD at ${git.commit}`));
+  } else {
+    parts.push(gitItem('git-branch', 'branch', 'no commits', 'No commits yet'));
+  }
+
+  if (git.behind || git.ahead) {
+    const pull = git.behind ? plural(git.behind, 'commit') + ' to pull' : '';
+    const push = git.ahead ? plural(git.ahead, 'commit') + ' to push' : '';
+    parts.push(gitItem('git-sync', null, `${git.behind}↓ ${git.ahead}↑`, [pull, push].filter(Boolean).join(', ')));
+  }
+
+  const counts = [
+    ['+', git.staged, 'staged'],
+    ['~', git.modified, 'modified'],
+    ['?', git.untracked, 'untracked'],
+    ['!', git.conflicted, 'conflicted'],
+  ].filter(([, n]) => n > 0);
+  if (counts.length) {
+    const text = counts.map(([mark, n]) => `${mark}${n}`).join(' ');
+    const title = counts.map(([, n, what]) => `${plural(n, 'file')} ${what}`).join(', ');
+    parts.push(gitItem(`git-changes tone-${tone}`, null, text, title));
+  } else {
+    parts.push(gitItem(`git-changes tone-${tone}`, null, '✓', 'No changes'));
+  }
+  return parts;
 }
 
 /** Asks for the git status of gitDir(). One request at a time; stale answers are dropped. */
@@ -1098,7 +1799,11 @@ function setFontSize(px) {
   if (size !== state.fontSize) {
     state.fontSize = size;
     writeStorage(STORAGE.fontSize, String(size));
-    for (const tab of state.tabs) safely('Text size', () => tab.session.setFontSize(size));
+    for (const tab of state.tabs) {
+      for (const pane of tab.panes) {
+        if (pane.session) safely('Text size', () => pane.session.setFontSize(size));
+      }
+    }
     fitActive();
   }
   showMessage(`Text size ${size}px`, 'info', 2000);
@@ -1120,16 +1825,35 @@ function toggleSidebar() {
 
   const tab = activeTab();
   if (state.sidebarHidden && hadFocus) {
-    if (tab) quietly(() => tab.session.focus());
+    if (tab) focusPane(tab, tab.focus);
     else focusHome();
   } else if (!state.sidebarHidden && !tab) {
     dom.workspaceList.focus({ preventScroll: true });
   }
 }
 
+function fitTab(tab) {
+  if (!tab) return;
+  clearTimeout(tab.fitTimer);
+  tab.fitTimer = 0;
+  // Programs redraw after a resize: that output isn't news, so count it as seen.
+  if (tab === activeTab()) tab.shownAt = clock();
+  for (const pane of tab.panes) {
+    if (pane.session) quietly(() => pane.session.fit());
+  }
+}
+
+/** While a divider is dragged: refit at most every FIT_DELAY_MS * 2. */
+function fitTabSoon(tab) {
+  if (tab.fitTimer) return;
+  tab.fitTimer = setTimeout(() => {
+    tab.fitTimer = 0;
+    fitTab(tab);
+  }, FIT_DELAY_MS * 2);
+}
+
 function fitActive() {
-  const tab = activeTab();
-  if (tab) quietly(() => tab.session.fit());
+  fitTab(activeTab());
 }
 
 function fitActiveSoon() {
@@ -1173,11 +1897,29 @@ function shortcutFor(event) {
         return { once: true, run: newWorkspace };
       case 'B':
         return { once: true, run: toggleSidebar };
+      case 'L':
+        return { once: true, run: () => layoutMenu(dom.tabLayout) };
       default:
         return null;
     }
   }
   return null;
+}
+
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** Alt+Arrow moves between the panes of a split tab (as in Windows Terminal); otherwise it goes to the program. */
+function paneMoveFor(event) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  const direction = ARROWS[event.key];
+  const tab = activeTab();
+  if (!direction || !tab || tab.panes.length < 2) return null;
+  return {
+    run: () => {
+      const index = paneInDirection(tab, direction);
+      if (index >= 0) focusPane(tab, index);
+    },
+  };
 }
 
 function isReloadKey(event) {
@@ -1191,7 +1933,7 @@ function inTerminal(target) {
 
 function onShortcut(event) {
   if (event.isComposing || isDialogOpen()) return;
-  const shortcut = shortcutFor(event);
+  const shortcut = shortcutFor(event) ?? paneMoveFor(event);
   if (shortcut) {
     event.preventDefault();
     event.stopPropagation();
@@ -1254,6 +1996,8 @@ function wireEvents() {
 
   dom.newWorkspace.addEventListener('click', () => run(newWorkspace));
   dom.newTab.addEventListener('click', () => run(() => newSessionMenu(dom.newTab)));
+  dom.tabLayout.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.tabLayout.addEventListener('click', () => run(() => layoutMenu(dom.tabLayout)));
 
   dom.workspaceList.addEventListener('click', onWorkspaceClick);
   dom.workspaceList.addEventListener('mousedown', onWorkspaceMouseDown);
@@ -1290,6 +2034,8 @@ function startTimers() {
 
 async function start() {
   dom.statusLeft.setAttribute('aria-live', 'polite');
+  const layoutIcon = icon('layout', 'tab-layout-icon');
+  if (layoutIcon) dom.tabLayout.append(layoutIcon);
   applySidebar();
   renderStatusLeft();
   renderWelcome();
@@ -1301,6 +2047,7 @@ async function start() {
     showMessage(`Couldn't end old sessions: ${errorText(err)}`, 'bad');
   }
   initTitlebar({ onToggleSidebar: toggleSidebar });
+  api.about().then(renderVersion, (err) => console.warn('version', err));
   await refreshOverview();
   // Start on the most recently used workspace, so its git status shows right away.
   if (state.selected === null && state.overview?.workspaces.length) {
@@ -1314,24 +2061,59 @@ async function start() {
   exposeDiagnostics();
 }
 
+/** termdock's version in the title bar and on the welcome screen; the commit in their tooltips. */
+function renderVersion({ version, commit }) {
+  const base = commit.replace(/-dirty$/, '');
+  const built = !commit
+    ? ''
+    : commit === base
+      ? `\nBuilt from commit ${base}`
+      : `\nBuilt from commit ${base} plus uncommitted changes`;
+  for (const id of ['app-version', 'welcome-version']) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    node.textContent = id === 'app-version' ? version : `version ${version}`;
+    node.title = `termdock ${version}${built}`;
+  }
+}
+
 /**
  * Read-only view for diagnostics from DevTools (`termdock.tabs()`): what each tab
  * runs and the text on its screen. Never writes to a session.
  */
 function exposeDiagnostics() {
+  const screenOf = (pane) => (pane?.session ? quietly(() => pane.session.screenText()) ?? '' : '');
   Object.defineProperty(window, 'termdock', {
     value: Object.freeze({
       tabs: () =>
-        state.tabs.map((tab, index) => ({
-          index,
-          active: index === state.active,
-          title: tab.session ? quietly(() => tab.session.title) ?? '' : '',
-          dir: tab.target.dir,
-          running: Boolean(tab.session?.running),
-          exitCode: tab.session?.exitCode ?? null,
-          activity: tabActivity(tab, clock()),
-          screen: tab.session ? quietly(() => tab.session.screenText()) ?? '' : '',
-        })),
+        state.tabs.map((tab, index) => {
+          const time = clock();
+          const focused = tab.panes[tab.focus] ?? tab.panes[0];
+          return {
+            index,
+            active: index === state.active,
+            name: tabTitle(tab),
+            layout: tab.layout,
+            focus: tab.focus,
+            // The focused pane's program title, exit code and screen.
+            title: focused?.session ? quietly(() => focused.session.title) ?? '' : '',
+            dir: tab.target.dir,
+            running: isRunning(tab),
+            exitCode: focused?.session?.exitCode ?? null,
+            activity: tabActivity(tab, time),
+            screen: screenOf(focused),
+            panes: tab.panes.map((pane, i) => ({
+              index: i,
+              focused: i === tab.focus,
+              launch: pane.launch ? launchLabel(pane.launch) : null,
+              running: paneRunning(pane),
+              exitCode: pane.session?.exitCode ?? null,
+              activity: paneActivity(pane, time),
+              error: pane.error,
+              screen: screenOf(pane),
+            })),
+          };
+        }),
     }),
   });
 }

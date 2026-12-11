@@ -34,6 +34,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
 | `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
+| `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
 
 ## Backend data (from `api.js`)
 
@@ -41,11 +42,13 @@ These come from the project's CLAUDE.md and are not optional.
 
 ```js
 {
-  workspaces: [{ name, dir, icon, symbol, color, hex, used, exists }],
+  workspaces: [{ name, dir, icon, symbol, color, hex, used, exists, layout, panes, hasLayout }],
   //   icon: as saved (built-in name like "star", or custom text) or null
   //   symbol: what to draw ("★", "AP", "🧪") or null
   //   color: as saved ("blue" or "#a855f7") or null; hex: "#3b82f6" or null
   //   used: "now" | "5m" | "3h" | "2d" | "" (never); exists: folder exists
+  //   layout: 'single' | 'columns' | 'rows' | 'main-side' | 'grid' ('single' when none is saved)
+  //   panes: one launch per pane of that layout (shells where nothing is saved); hasLayout: one is saved
   //   Already ordered most recently used first.
   tools: [{ id: "claude"|"copilot"|"gemini"|"codex", name: "Claude Code", installed }],
   profiles: [{ name: "work", tool: "claude", installed }],
@@ -56,11 +59,17 @@ These come from the project's CLAUDE.md and are not optional.
   configFile: "C:\\...\\config.toml",
   configError: null | "message",    // config.toml couldn't be read
   windowsBuild: 26300 | null,
+  layouts: [{ id: 'single', name: '1 pane', panes: 1 }, { id: 'columns', … }, …], // in menu order
 }
 ```
 
 - `launch` values: `{ kind: 'shell' }` or `{ kind: 'tool', tool: 'claude', profile: null | 'work' }`.
-- `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", status: "main ^1 ~2 ?1", tone: "good"|"warn"|"bad" }` or `null`.
+- `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
+  hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
+  tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
+- `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
+- `api.saveWorkspace({ original, name, dir, icon, color, layout, panes })`: `layout` null keeps the saved layout;
+  'single' with one shell means "no layout".
 - Errors from `invoke` are plain strings, ready to show to the user.
 - Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`.
 
@@ -157,17 +166,32 @@ export function confirmDialog({ title, message, confirmLabel = 'OK', cancelLabel
 export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, save })
 // → Promise<boolean> (true when saved).
 //   pickFolder(start) → Promise<string | null>
-//   save({ original, name, dir, icon, color }) → Promise<void>; rejects with an error string, which the
-//   dialog shows (and stays open). original = existing?.name ?? null.
+//   save({ original, name, dir, icon, color, layout, panes }) → Promise<void>; rejects with an error
+//   string, which the dialog shows (and stays open). original = existing?.name ?? null.
+//   layout: a layout id ('single', …), always set; panes: one launch value per pane of that layout
+//   ({ kind: 'shell' } or { kind: 'tool', tool, profile: null | name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
-//     Name (hint: letters, digits, - and _), Folder (text + "Browse…"), Icon, Color, live Preview.
+//     Name (hint: letters, digits, - and _), Folder (text + "Browse…"), Icon, Color, live Preview, Layout.
 //     Icon: "None" + a grid of overview.icons (each drawn in the chosen color, tooltip = name) + a
 //           "Custom" text box (1-8 characters, e.g. AP or an emoji). Built-ins are saved by name ("star").
 //     Color: "None" + swatches of overview.colors (tooltip = name) + a custom "#RRGGBB" box with a native
 //           <input type="color">. Named colors are saved by name ("blue"), custom ones as "#rrggbb".
 //     Preview: the icon symbol and the name, in the color, like the sidebar shows it.
-//   Editing pre-fills from `existing` (icon may be a built-in name or custom text; color a name or #hex).
+//     Layout: overview.layouts ([{ id, name, panes }]; a built-in copy of the 5 presets when missing) as a
+//           radio group of small CSS diagrams (tooltip and label = name; arrows/Home/End move and select,
+//           one Tab stop). The chosen diagram numbers its boxes 1-4 left to right, top to bottom
+//           (main-side: 1 = big left, 2 = top right, 3 = bottom right) to match the rows below.
+//           Then one "Pane N" <select> per pane: Shell, each tool (disabled + " (not installed)" when
+//           missing), each profile "Claude Code · work" (disabled when its tool isn't installed). A saved
+//           choice stays selectable even when disabled, and a saved profile or tool that's gone shows as
+//           "(missing profile work)" / "(missing tool x)", so opening and saving never changes a pane.
+//           Switching layouts keeps the first N choices (rows past N are hidden, not cleared, while the
+//           dialog is open); new panes start as Shell. Hint below: opening the workspace starts these
+//           panes; 1 pane + Shell just opens a shell. Classes: style.css "workspace form: layout".
+//   Editing pre-fills from `existing` (icon may be a built-in name or custom text; color a name or #hex;
+//   layout from existing.layout / existing.panes; a new workspace starts as 'single' + Shell).
 //   Enter in a text field saves; Esc cancels. Save is disabled while Name or Folder is empty.
+//   The body scrolls when the form is taller than the window; the buttons stay visible.
 
 export function isDialogOpen() // → boolean; app.js ignores its shortcuts while true.
 ```
@@ -179,7 +203,9 @@ before (often a terminal) when they close.
 
 ```js
 export class TerminalSession {
-  constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle })
+  constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle,
+                closeLabel = 'Close tab' })
+  setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (app.js calls show() first).
   show(); hide()         // pane.hidden = false/true; show() fits and focuses
@@ -220,7 +246,8 @@ export class TerminalSession {
 
 ## app.js (agent C)
 
-- State: `overview`, `tabs` (`{ tabId, session, target: { dir, workspace, name, symbol, hex }, launch, pane }`),
+- State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
+  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, programTitle, error }`),
   active index, selected workspace name, font size (localStorage `termdock.fontSize`, default 14, 9-28),
   sidebar hidden (localStorage `termdock.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
@@ -228,7 +255,8 @@ export class TerminalSession {
 - Sidebar: renders `overview.workspaces` as specified above, count in `#ws-count`. Click a workspace → select it and
   open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
   "not installed" when missing), then each profile ("Claude Code · profile work"). Picking opens a tab there.
-  Double-click → open a shell right away. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
+  A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
+  Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
   "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
   F2 edit, Delete remove.
 - "+ New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
@@ -237,20 +265,37 @@ export class TerminalSession {
   still running." when running). Title: `<target.name>: <shell | claude | claude:work>`; tooltip: the folder.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
   workspace (with icon) → then the Open menu for that folder.
-- Opening a tab: create `.terminal-pane`, append to `#terminal-host`, `new TerminalSession`, activate it (show),
-  `await start()`. On failure remove the tab and show the error in the status bar (tone bad).
+- Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
+  left to right, top to bottom, `main-side` pane 1 = the big one). Each tab has a `.tab-view` in
+  `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
+  the view minus a 2px gap) and `.pane-divider.x|.y` grab bars that drag the split (15-85%, double-click = even).
+  A pane is either a `.terminal-pane` with its `TerminalSession`, or empty: a `.pane-picker` listing Shell, the
+  tools and the profiles (keys 1-9, arrows). Nothing starts in a pane unless the user picks it or saved it.
+- Opening a tab (`openLayoutTab`): build the view and panes, activate it, then start every pane at once. A
+  one-pane tab that fails is removed and the error goes to the status bar; in a split tab a failed pane becomes a
+  picker that says why. Split tabs show a `.pane-header` per pane (number, label, badge, ×); × ends that pane's
+  session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close pane" there.
+- Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
+  <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
+  A smaller layout drops empty panes first, then ended ones, then the last ones, asking before ending any.
+- Focus: one focused pane per tab (focusin / click on its header); Alt+Arrow moves between panes of a split tab.
+  Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
+  (in its header, and on the tab).
 - Status bar left: a message for 6 s, otherwise hints: "Ctrl+Shift+T new session · Ctrl+Tab next tab ·
-  Ctrl+Shift+W close · Ctrl+Shift+N new workspace · Ctrl+= / Ctrl+- text size".
+  Ctrl+Shift+W close · Ctrl+Shift+N new workspace · Ctrl+Shift+L layout · Ctrl+= / Ctrl+- text size".
   Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
-  one request at a time, stale answers ignored.
-- Every 500 ms: re-render tab badges; if `document.hasFocus()`, `markSeen` the active tab.
+  one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
+  (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
+- Title bar: the version next to "termdock" and on the welcome screen, from `api.about()`.
+- Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
-  Ctrl+Shift+B (toggle sidebar), Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5, Ctrl+R and Ctrl+Shift+R
+  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Alt+Arrow (pane focus, split tabs only),
+  Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5, Ctrl+R and Ctrl+Shift+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.
 - Re-fit the active terminal on window resize (ResizeObserver on `#terminal-host`, debounced) and when the
   sidebar is toggled.
 - Refresh the overview on window focus and every 30 s.
-- Session exits: `api.onSessionExit` → the tab's `session.handleExit(code)`.
+- Session exits: `api.onSessionExit` → the pane's `session.handleExit(code)`.
 - Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
 - Disable the browser's context menu everywhere except text inputs.

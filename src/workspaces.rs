@@ -1,7 +1,9 @@
 //! `termdock ws ...`: saved folders with a name, icon and color.
 //!
-//! A workspace only remembers a folder. Opening one starts a plain shell
-//! there; it never starts an AI CLI. Removing one never touches the folder.
+//! A workspace remembers a folder. Opening one starts a plain shell there.
+//! The user can also save a layout by hand: then the desktop window opens the
+//! workspace as one tab split into panes, each starting the program saved for
+//! it (a shell or a CLI). Removing a workspace never touches the folder.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,11 +14,12 @@ use anyhow::{Context, Result, ensure};
 use unicode_width::UnicodeWidthStr;
 
 use crate::color;
-use crate::config::{Config, ConfigFile, Workspace, validate_workspace_name};
+use crate::config::{Config, ConfigFile, Workspace, pane_count_mismatch, validate_workspace_name};
 use crate::detect;
 use crate::git;
 use crate::icon;
-use crate::launcher;
+use crate::launcher::{self, Launch};
+use crate::layout::Layout;
 use crate::paths::{self, Paths};
 use crate::state::{self, State};
 use crate::term;
@@ -98,6 +101,11 @@ pub fn show(paths: &Paths, name: &str) -> Result<()> {
             None => println!("  color      {color}"),
         }
     }
+    if ws.has_layout() {
+        let layout = ws.layout();
+        println!("  layout     {layout} ({})", layout.name());
+        println!("  panes      {}", pane_labels(ws));
+    }
     println!(
         "  last used  {}",
         state::ago(state.last_used(name), state::now())
@@ -136,6 +144,40 @@ pub fn icons() {
          Built-in icons and letters are drawn in the workspace's color; emoji keep their own.",
         crate::config::MAX_ICON_CHARS
     );
+}
+
+/// List the layouts a workspace can save.
+pub fn layouts() {
+    for layout in Layout::ALL {
+        println!("  {:<9}  {}", layout.id(), layout.name());
+    }
+    println!(
+        "\nSave one with `termdock ws set <name> --layout <id> --pane <program> ...`: one --pane\n\
+         per pane, left to right then top to bottom, or none for all shells. A program is\n\
+         shell, a CLI such as claude, or <cli>:<profile> such as claude:work.\n\
+         The termdock window opens such a workspace as one tab split into those panes."
+    );
+}
+
+/// "claude:work, shell, gemini, shell"
+fn pane_labels(ws: &Workspace) -> String {
+    ws.pane_launches()
+        .iter()
+        .map(Launch::label)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A line about the saved layout for `ws add` / `ws set`, if there is one.
+fn print_layout(ws: &Workspace) {
+    if ws.has_layout() {
+        let layout = ws.layout();
+        println!(
+            "Layout {layout} ({}): {} (used by the termdock window).",
+            layout.name(),
+            pane_labels(ws)
+        );
+    }
 }
 
 /// Preview the named colors.
@@ -205,10 +247,15 @@ impl GitColumns {
     }
 }
 
+#[derive(Debug, Default)]
 pub struct WorkspaceOptions {
     pub dir: Option<PathBuf>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    /// `None`: no layout, so opening the workspace starts one plain shell.
+    pub layout: Option<Layout>,
+    /// What each pane of the layout runs, in pane order. Empty: all shells.
+    pub panes: Vec<Launch>,
 }
 
 /// Save a folder (default: the current one) as a workspace.
@@ -222,6 +269,7 @@ pub fn add(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<()> {
     if !created.same_folder_as.is_empty() {
         println!("Same folder as: {}", created.same_folder_as.join(", "));
     }
+    print_layout(&created.workspace);
     Ok(())
 }
 
@@ -245,6 +293,13 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
     let mut workspace = Workspace::new(dir);
     workspace.icon = options.icon;
     workspace.color = options.color;
+    set_layout(
+        &config,
+        name,
+        &mut workspace,
+        options.layout.unwrap_or_default(),
+        options.panes,
+    )?;
 
     let mut file = ConfigFile::open(&paths.config_file())?;
     file.set_workspace(name, &workspace)?;
@@ -262,22 +317,31 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
     })
 }
 
+#[derive(Debug, Default)]
 pub struct SetOptions {
     pub dir: Option<PathBuf>,
     pub icon: Option<String>,
     pub color: Option<String>,
     pub clear_icon: bool,
     pub clear_color: bool,
+    /// A new layout. Without `panes`, every pane becomes a shell.
+    pub layout: Option<Layout>,
+    /// New programs for the panes, in pane order. Without `layout`, the
+    /// current layout stays and the count must match it.
+    pub panes: Option<Vec<Launch>>,
+    /// Go back to no layout: one plain shell. Applied before `layout` / `panes`.
+    pub clear_layout: bool,
 }
 
-/// Change a workspace's folder, icon or color.
+/// Change a workspace's folder, icon, color or layout.
 pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
     let workspace = update(paths, name, options)?;
     println!("Updated workspace {}.", workspace.label(name));
+    print_layout(&workspace);
     Ok(())
 }
 
-/// Change a workspace's folder, icon or color without printing. Shared with the desktop app.
+/// Change a workspace's folder, icon, color or layout without printing. Shared with the desktop app.
 pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspace> {
     let config = Config::load(&paths.config_file())?;
     let mut workspace = config.workspace(name)?.clone();
@@ -296,10 +360,65 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
     if options.color.is_some() {
         workspace.color = options.color;
     }
+    if options.clear_layout {
+        workspace.layout = None;
+        workspace.panes.clear();
+    }
+    if options.layout.is_some() || options.panes.is_some() {
+        let layout = options.layout.unwrap_or_else(|| workspace.layout());
+        let panes = options.panes.unwrap_or_default();
+        set_layout(&config, name, &mut workspace, layout, panes)?;
+    }
     let mut file = ConfigFile::open(&paths.config_file())?;
     file.set_workspace(name, &workspace)?;
     file.save()?;
     Ok(workspace)
+}
+
+/// Give `workspace` the layout `layout` with `panes` (empty: all shells),
+/// storing as little as possible: one plain shell is the same as no layout,
+/// and panes that are all shells are left out. A profile named in a new or
+/// changed pane must exist and be for that pane's CLI. An unchanged pane isn't
+/// checked again, so a profile removed since doesn't block other edits.
+fn set_layout(
+    config: &Config,
+    name: &str,
+    workspace: &mut Workspace,
+    layout: Layout,
+    panes: Vec<Launch>,
+) -> Result<()> {
+    ensure!(
+        panes.is_empty() || panes.len() == layout.pane_count(),
+        "workspace {name:?}: {}",
+        pane_count_mismatch(layout, panes.len())
+    );
+    let before = workspace.pane_launches();
+    for (i, pane) in panes.iter().enumerate() {
+        if let Launch::Tool {
+            tool,
+            profile: Some(profile),
+        } = pane
+            && before.get(i) != Some(pane)
+        {
+            let saved = config
+                .profile(profile)
+                .with_context(|| format!("workspace {name:?}, pane {}", i + 1))?;
+            ensure!(
+                saved.tool == *tool,
+                "workspace {name:?}, pane {}: profile {profile:?} is for {}, not {tool}",
+                i + 1,
+                saved.tool
+            );
+        }
+    }
+    if panes.iter().all(|pane| *pane == Launch::Shell) {
+        workspace.layout = (layout != Layout::Single).then_some(layout);
+        workspace.panes = Vec::new();
+    } else {
+        workspace.layout = Some(layout);
+        workspace.panes = panes;
+    }
+    Ok(())
 }
 
 pub fn rename(paths: &Paths, old: &str, new: &str) -> Result<()> {
@@ -466,6 +585,7 @@ mod tests {
             dir: Some(PathBuf::from(dir)),
             icon: Some("🚀".into()),
             color: Some("blue".into()),
+            ..WorkspaceOptions::default()
         }
     }
 
@@ -511,11 +631,9 @@ mod tests {
             &paths,
             "api",
             SetOptions {
-                dir: None,
-                icon: None,
                 color: Some("#ff0000".into()),
                 clear_icon: true,
-                clear_color: false,
+                ..SetOptions::default()
             },
         )
         .unwrap();
@@ -533,11 +651,8 @@ mod tests {
             &paths,
             "api",
             SetOptions {
-                dir: None,
-                icon: None,
                 color: Some("sparkly".into()),
-                clear_icon: false,
-                clear_color: false,
+                ..SetOptions::default()
             },
         );
         assert!(result.is_err());
@@ -546,6 +661,225 @@ mod tests {
             config.workspace("api").unwrap().color.as_deref(),
             Some("blue")
         );
+    }
+
+    fn pane(text: &str) -> Launch {
+        text.parse().unwrap()
+    }
+
+    fn panes(texts: &[&str]) -> Vec<Launch> {
+        texts.iter().map(|text| pane(text)).collect()
+    }
+
+    fn saved(paths: &Paths, name: &str) -> Workspace {
+        Config::load(&paths.config_file())
+            .unwrap()
+            .workspace(name)
+            .unwrap()
+            .clone()
+    }
+
+    fn add_profile(paths: &Paths, name: &str, tool: crate::adapters::ToolId) {
+        let mut file = ConfigFile::open(&paths.config_file()).unwrap();
+        file.set_profile(name, &crate::config::Profile::new(tool))
+            .unwrap();
+        file.save().unwrap();
+    }
+
+    fn with_layout(layout: Option<Layout>, texts: &[&str]) -> WorkspaceOptions {
+        WorkspaceOptions {
+            layout,
+            panes: panes(texts),
+            ..options("projects/api")
+        }
+    }
+
+    #[test]
+    fn create_saves_a_layout_and_its_panes() {
+        let (_tmp, paths) = setup();
+        add_profile(&paths, "work", crate::adapters::ToolId::Claude);
+        let layout = Some(Layout::MainSide);
+        create(
+            &paths,
+            "api",
+            with_layout(layout, &["claude:work", "shell", "gemini"]),
+        )
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.layout, layout);
+        assert_eq!(ws.panes, panes(&["claude:work", "shell", "gemini"]));
+
+        // Only shells: the layout alone is stored.
+        create(&paths, "grid", with_layout(Some(Layout::Grid), &[])).unwrap();
+        let ws = saved(&paths, "grid");
+        assert_eq!((ws.layout, ws.panes.len()), (Some(Layout::Grid), 0));
+        assert_eq!(ws.pane_launches().len(), 4);
+
+        // One plain shell is the same as no layout.
+        for (i, texts) in [&[][..], &["shell"][..]].into_iter().enumerate() {
+            let name = format!("plain{i}");
+            create(&paths, &name, with_layout(Some(Layout::Single), texts)).unwrap();
+            assert!(!saved(&paths, &name).has_layout());
+        }
+
+        // A single pane that runs a CLI is kept, even without --layout.
+        create(&paths, "solo", with_layout(None, &["codex"])).unwrap();
+        let ws = saved(&paths, "solo");
+        assert_eq!(ws.layout, Some(Layout::Single));
+        assert_eq!(ws.pane_launches(), panes(&["codex"]));
+    }
+
+    #[test]
+    fn create_checks_pane_count_and_profiles() {
+        let (_tmp, paths) = setup();
+        add_profile(&paths, "home", crate::adapters::ToolId::Gemini);
+        let cases = [
+            (
+                Some(Layout::Grid),
+                &["shell", "shell"][..],
+                "has 4 panes, but 2 were given",
+            ),
+            (
+                None,
+                &["claude", "shell"][..],
+                "single layout (1 pane) has 1 pane",
+            ),
+            (
+                Some(Layout::Columns),
+                &["claude:nope", "shell"][..],
+                "pane 1: no profile named \"nope\"",
+            ),
+            (
+                Some(Layout::Rows),
+                &["shell", "claude:home"][..],
+                "profile \"home\" is for gemini, not claude",
+            ),
+        ];
+        for (layout, texts, expected) in cases {
+            let err = create(&paths, "api", with_layout(layout, texts))
+                .err()
+                .expect("should be refused");
+            let err = format!("{err:#}");
+            assert!(err.contains(expected), "{err}");
+        }
+        assert!(
+            Config::load(&paths.config_file())
+                .unwrap()
+                .workspaces
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn update_changes_and_clears_the_layout() {
+        let (_tmp, paths) = setup();
+        add_profile(&paths, "work", crate::adapters::ToolId::Claude);
+        add(&paths, "api", options("projects/api")).unwrap();
+        let change = |options: SetOptions| update(&paths, "api", options);
+
+        // A layout without panes: all shells.
+        change(SetOptions {
+            layout: Some(Layout::Columns),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.layout, Some(Layout::Columns));
+        assert_eq!(ws.pane_launches(), panes(&["shell", "shell"]));
+
+        // Panes without a layout keep the current one, and must fit it.
+        change(SetOptions {
+            panes: Some(panes(&["claude:work", "shell"])),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        assert_eq!(saved(&paths, "api").layout, Some(Layout::Columns));
+        let err = change(SetOptions {
+            panes: Some(panes(&["claude", "shell", "gemini"])),
+            ..SetOptions::default()
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("has 2 panes, but 3 were given"),
+            "{err}"
+        );
+
+        // Other changes leave the layout alone.
+        change(SetOptions {
+            color: Some("red".into()),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.panes, panes(&["claude:work", "shell"]));
+
+        // A new layout without panes resets them to shells.
+        change(SetOptions {
+            layout: Some(Layout::Grid),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!((ws.layout, ws.panes.len()), (Some(Layout::Grid), 0));
+
+        // Back to one plain shell, either way.
+        change(SetOptions {
+            clear_layout: true,
+            ..SetOptions::default()
+        })
+        .unwrap();
+        assert!(!saved(&paths, "api").has_layout());
+        change(SetOptions {
+            layout: Some(Layout::Rows),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        change(SetOptions {
+            layout: Some(Layout::Single),
+            panes: Some(panes(&["shell"])),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(
+            !text.contains("layout") && !text.contains("panes"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_removed_profile_does_not_break_the_workspace() {
+        let (_tmp, paths) = setup();
+        add_profile(&paths, "work", crate::adapters::ToolId::Claude);
+        create(
+            &paths,
+            "api",
+            with_layout(Some(Layout::Columns), &["claude:work", "shell"]),
+        )
+        .unwrap();
+        crate::profiles::remove(&paths, "work").unwrap();
+
+        // Loading still works, and so do changes that keep that pane as it is,
+        // like the window saving the whole form again.
+        update(
+            &paths,
+            "api",
+            SetOptions {
+                clear_icon: true,
+                layout: Some(Layout::Columns),
+                panes: Some(panes(&["claude:work", "codex"])),
+                ..SetOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved(&paths, "api").panes, panes(&["claude:work", "codex"]));
+
+        // Naming the missing profile in a new place is still an error.
+        let moved = SetOptions {
+            panes: Some(panes(&["shell", "claude:work"])),
+            ..SetOptions::default()
+        };
+        assert!(update(&paths, "api", moved).is_err());
     }
 
     #[test]

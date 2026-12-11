@@ -724,7 +724,13 @@ impl App {
             return;
         };
         let (name, dir, icon, color) = form.values();
-        let result = workspaces::create(&self.paths, &name, WorkspaceOptions { dir, icon, color });
+        let options = WorkspaceOptions {
+            dir,
+            icon,
+            color,
+            ..WorkspaceOptions::default()
+        };
+        let result = workspaces::create(&self.paths, &name, options);
         match result {
             Ok(created) => {
                 self.popup = None;
@@ -1273,6 +1279,7 @@ mod tests {
                     dir: Some(dir),
                     icon: Some("star".into()),
                     color: Some("blue".into()),
+                    ..WorkspaceOptions::default()
                 },
             )
             .unwrap();

@@ -14,6 +14,8 @@ use toml_edit::{DocumentMut, Item, Table};
 use crate::adapters::{self, ToolId};
 use crate::color::{self, Rgb};
 use crate::icon;
+use crate::launcher::Launch;
+use crate::layout::Layout;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +48,9 @@ impl TuiSettings {
 }
 
 /// A saved folder you work in. Several workspaces may share one folder.
-/// Opening a workspace starts a plain shell there, never an AI CLI.
+/// Opening a workspace starts a plain shell there, unless the user saved a
+/// layout for it by hand: then the desktop window opens one tab split into
+/// panes, each starting the program saved for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
@@ -59,6 +63,35 @@ pub struct Workspace {
     /// name and the terminal tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// How the desktop window splits this workspace's tab. `None`: one plain shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
+    /// What each pane runs, left to right then top to bottom, written as
+    /// `"shell"`, `"claude"` or `"claude:work"`. Empty: every pane is a shell.
+    /// A profile named here may be missing; only starting that pane fails.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "pane_labels")]
+    pub panes: Vec<Launch>,
+}
+
+/// Panes as label strings in config.toml (`"claude:work"`), while `Launch`
+/// itself stays a tagged object in JSON for the desktop window.
+mod pane_labels {
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    use crate::launcher::Launch;
+
+    pub fn serialize<S: Serializer>(panes: &[Launch], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(panes.iter().map(Launch::label))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Launch>, D::Error> {
+        Vec::<String>::deserialize(deserializer)?
+            .iter()
+            .map(|label| label.parse().map_err(de::Error::custom))
+            .collect()
+    }
 }
 
 /// Longest icon allowed, in chars. Enough for emoji with modifiers.
@@ -135,7 +168,37 @@ impl Workspace {
             dir,
             icon: None,
             color: None,
+            layout: None,
+            panes: Vec::new(),
         }
+    }
+
+    /// The saved layout, or one pane when there is none.
+    pub fn layout(&self) -> Layout {
+        self.layout.unwrap_or_default()
+    }
+
+    /// Whether the user saved a layout or panes for this workspace.
+    pub fn has_layout(&self) -> bool {
+        self.layout.is_some() || !self.panes.is_empty()
+    }
+
+    /// What each pane of `layout()` runs: exactly one entry per pane, shells
+    /// where nothing is saved.
+    pub fn pane_launches(&self) -> Vec<Launch> {
+        self.panes
+            .iter()
+            .cloned()
+            .chain(std::iter::repeat(Launch::Shell))
+            .take(self.layout().pane_count())
+            .collect()
+    }
+
+    /// Whether one of the panes starts `profile`.
+    pub fn uses_profile(&self, profile: &str) -> bool {
+        self.panes
+            .iter()
+            .any(|pane| matches!(pane, Launch::Tool { profile: Some(name), .. } if name == profile))
     }
 
     /// The icon's symbol, with built-in names resolved.
@@ -189,8 +252,33 @@ impl Workspace {
         if let Some(text) = &self.color {
             color::parse(text).map_err(bad)?;
         }
+        let layout = self.layout();
+        if !self.panes.is_empty() && self.panes.len() != layout.pane_count() {
+            return Err(bad(pane_count_mismatch(layout, self.panes.len())));
+        }
+        for pane in &self.panes {
+            if let Launch::Tool {
+                profile: Some(profile),
+                ..
+            } = pane
+            {
+                validate_profile_name(profile).map_err(|err| bad(err.to_string()))?;
+            }
+        }
         Ok(())
     }
+}
+
+/// "the grid layout has 4 panes, but 3 were given ..."
+pub fn pane_count_mismatch(layout: Layout, given: usize) -> String {
+    let count = layout.pane_count();
+    let plural = if count == 1 { "" } else { "s" };
+    let were = if given == 1 { "was" } else { "were" };
+    format!(
+        "the {layout} layout ({}) has {count} pane{plural}, but {given} {were} given; \
+         give one per pane, left to right then top to bottom",
+        layout.name()
+    )
 }
 
 impl Profile {
@@ -338,6 +426,15 @@ impl Config {
             .get(name)
             .with_context(|| format!("no workspace named {name:?}; see `termdock ws list`"))
     }
+
+    /// Names of the workspaces with a pane that starts `profile`.
+    pub fn workspaces_using_profile(&self, profile: &str) -> Vec<&str> {
+        self.workspaces
+            .iter()
+            .filter(|(_, ws)| ws.uses_profile(profile))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
 }
 
 const PROFILES: &str = "profiles";
@@ -409,7 +506,14 @@ impl ConfigFile {
             .context("re-parsing serialized config entry")?
             .as_table()
             .clone();
-        self.section(section).insert(name, Item::Table(table));
+        let section = self.section(section);
+        match section.get_mut(name) {
+            // Edit the entry in place, so comments in and around it survive.
+            Some(Item::Table(existing)) => merge_table(existing, table),
+            _ => {
+                section.insert(name, Item::Table(table));
+            }
+        }
         Ok(())
     }
 
@@ -436,6 +540,32 @@ impl ConfigFile {
             *item = Item::Table(Table::new());
         }
         item.as_table_mut().expect("just made sure it is a table")
+    }
+}
+
+/// Make `old` hold exactly the keys and values of `new`. Keys both have keep
+/// their place and their comments; keys only `new` has go at the end; keys
+/// only `old` has are removed.
+fn merge_table(old: &mut Table, new: Table) {
+    let gone: Vec<String> = old
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| !new.contains_key(key))
+        .collect();
+    for key in gone {
+        old.remove(&key);
+    }
+    for (key, item) in new {
+        match (old.get_mut(&key), item) {
+            (Some(Item::Value(old_value)), Item::Value(mut value)) => {
+                *value.decor_mut() = old_value.decor().clone();
+                *old_value = value;
+            }
+            (Some(Item::Table(old_table)), Item::Table(table)) => merge_table(old_table, table),
+            (_, item) => {
+                old.insert(&key, item);
+            }
+        }
     }
 }
 
@@ -626,6 +756,143 @@ mod tests {
         ws.icon = Some("⚙️".into());
         ws.color = Some("#1E90FF".into());
         assert!(ws.validate("w").is_ok());
+    }
+
+    fn tool(tool: ToolId, profile: Option<&str>) -> Launch {
+        Launch::Tool {
+            tool,
+            profile: profile.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn layout_and_panes_are_read_as_label_strings() {
+        let dir = abs("work/api").display().to_string();
+        let text = format!(
+            "[workspaces.api]\ndir = '{dir}'\nlayout = \"main-side\"\n\
+             panes = [\"claude:work\", \"shell\", \"gemini\"]\n"
+        );
+        let config: Config = toml::from_str(&text).unwrap();
+        config.validate().unwrap();
+        let ws = config.workspace("api").unwrap();
+        assert_eq!(ws.layout(), Layout::MainSide);
+        assert!(ws.has_layout());
+        assert_eq!(
+            ws.pane_launches(),
+            [
+                tool(ToolId::Claude, Some("work")),
+                Launch::Shell,
+                tool(ToolId::Gemini, None)
+            ]
+        );
+        // A missing profile isn't an error when loading: only starting that pane fails.
+        assert!(config.profiles.is_empty());
+        assert_eq!(config.workspaces_using_profile("work"), ["api"]);
+        assert!(config.workspaces_using_profile("home").is_empty());
+
+        for bad in [
+            "layout = \"diagonal\"",
+            "panes = [\"bash\"]",
+            "panes = [\"claude:bad name\"]",
+            "panes = [{ kind = \"shell\" }]",
+        ] {
+            let text = format!("[workspaces.api]\ndir = '{dir}'\n{bad}\n");
+            assert!(
+                toml::from_str::<Config>(&text).is_err(),
+                "{bad} should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn no_layout_means_one_shell() {
+        let ws = Workspace::new(abs("x"));
+        assert_eq!(ws.layout(), Layout::Single);
+        assert!(!ws.has_layout());
+        assert_eq!(ws.pane_launches(), [Launch::Shell]);
+
+        let mut grid = Workspace::new(abs("x"));
+        grid.layout = Some(Layout::Grid);
+        assert!(grid.has_layout());
+        assert_eq!(grid.pane_launches(), vec![Launch::Shell; 4]);
+    }
+
+    #[test]
+    fn pane_count_must_match_the_layout() {
+        let mut ws = Workspace::new(abs("x"));
+        ws.layout = Some(Layout::Columns);
+        ws.panes = vec![tool(ToolId::Claude, None)];
+        let err = ws.validate("api").unwrap_err().to_string();
+        assert!(err.contains("has 2 panes, but 1 was given"), "{err}");
+
+        ws.panes.push(Launch::Shell);
+        ws.validate("api").unwrap();
+
+        // Panes without a layout are for the single layout.
+        ws.layout = None;
+        assert!(ws.validate("api").is_err());
+        ws.panes.pop();
+        ws.validate("api").unwrap();
+
+        ws.panes = vec![tool(ToolId::Claude, Some("not ok"))];
+        assert!(ws.validate("api").is_err());
+    }
+
+    #[test]
+    fn writing_a_layout_keeps_comments_and_key_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        // `dir = ...` exactly as termdock writes it on this platform.
+        let dir = toml::to_string(&Workspace::new(abs("work/api"))).unwrap();
+        let dir = dir.trim_end();
+        fs::write(
+            &path,
+            format!(
+                "# my workspaces\n[workspaces.api] # the backend\n# where it lives\n\
+                 {dir}\ncolor = \"green\" # my pick\n\n[workspaces.docs]\n{dir}\n"
+            ),
+        )
+        .unwrap();
+
+        let mut ws = Config::load(&path)
+            .unwrap()
+            .workspace("api")
+            .unwrap()
+            .clone();
+        ws.layout = Some(Layout::Grid);
+        ws.panes = vec![
+            tool(ToolId::Claude, Some("work")),
+            Launch::Shell,
+            tool(ToolId::Gemini, None),
+            Launch::Shell,
+        ];
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_workspace("api", &ws).unwrap();
+        file.save().unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        let expected = format!(
+            "# my workspaces\n[workspaces.api] # the backend\n# where it lives\n\
+             {dir}\ncolor = \"green\" # my pick\nlayout = \"grid\"\n\
+             panes = [\"claude:work\", \"shell\", \"gemini\", \"shell\"]\n\n\
+             [workspaces.docs]\n{dir}\n"
+        );
+        assert_eq!(text, expected);
+        assert_eq!(Config::load(&path).unwrap().workspace("api").unwrap(), &ws);
+
+        // And back: the keys go away, everything else stays.
+        ws.layout = None;
+        ws.panes.clear();
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_workspace("api", &ws).unwrap();
+        file.save().unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("layout") && !text.contains("panes"),
+            "{text}"
+        );
+        assert!(text.contains("# the backend\n# where it lives\n"), "{text}");
+        assert!(text.contains("color = \"green\" # my pick\n"), "{text}");
     }
 
     #[test]

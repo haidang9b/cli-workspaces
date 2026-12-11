@@ -917,10 +917,19 @@ mod tests {
                     dir: Some(dir),
                     icon: Some((*icon).into()),
                     color: Some((*color).into()),
+                    ..WorkspaceOptions::default()
                 },
             )
             .unwrap();
         }
+        // `create` records "used" in whole seconds, so a second ticking over
+        // between two creates would reorder the list. Same time for all: by name.
+        let mut used = state::State::load(&paths.state_file());
+        let at = state::now();
+        for (name, _, _) in names {
+            used.touch_workspace(name, at);
+        }
+        used.save(&paths.state_file()).unwrap();
         let config = Config::load(&paths.config_file()).unwrap();
         let (tx, _rx) = mpsc::channel::<Msg>();
         (tmp, App::new(paths, config, tx, (90, 16)))

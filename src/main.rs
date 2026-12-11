@@ -45,7 +45,7 @@ fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     let paths = Paths::from_env()?;
     let _log_guard = logging::init(&paths.logs_dir());
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "termdock started");
+    tracing::info!(version = termdock::version::LONG, "termdock started");
 
     let Some(command) = cli.command else {
         return open_desktop_app(&paths);
@@ -84,12 +84,25 @@ fn real_main() -> Result<i32> {
             WorkspaceCommand::Show { name } => workspaces::show(&paths, &name)?,
             WorkspaceCommand::Icons => workspaces::icons(),
             WorkspaceCommand::Colors => workspaces::colors(),
+            WorkspaceCommand::Layouts => workspaces::layouts(),
             WorkspaceCommand::Add {
                 name,
                 dir,
                 icon,
                 color,
-            } => workspaces::add(&paths, &name, WorkspaceOptions { dir, icon, color })?,
+                layout,
+                panes,
+            } => workspaces::add(
+                &paths,
+                &name,
+                WorkspaceOptions {
+                    dir,
+                    icon,
+                    color,
+                    layout,
+                    panes,
+                },
+            )?,
             WorkspaceCommand::Set {
                 name,
                 dir,
@@ -97,6 +110,9 @@ fn real_main() -> Result<i32> {
                 color,
                 no_icon,
                 no_color,
+                layout,
+                panes,
+                no_layout,
             } => workspaces::set(
                 &paths,
                 &name,
@@ -106,6 +122,9 @@ fn real_main() -> Result<i32> {
                     color,
                     clear_icon: no_icon,
                     clear_color: no_color,
+                    layout,
+                    panes: (!panes.is_empty()).then_some(panes),
+                    clear_layout: no_layout,
                 },
             )?,
             WorkspaceCommand::Rename { old, new } => workspaces::rename(&paths, &old, &new)?,

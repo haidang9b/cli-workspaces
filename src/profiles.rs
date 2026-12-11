@@ -94,6 +94,14 @@ pub fn remove(paths: &Paths, name: &str) -> Result<()> {
     file.remove_profile(name);
     file.save()?;
     println!("Removed profile {name:?}.");
+    let users = config.workspaces_using_profile(name);
+    if !users.is_empty() {
+        println!(
+            "Note: workspaces with a pane that starts it: {}. Those panes won't start until you \
+             change them with `termdock ws set <name> --pane ...`.",
+            users.join(", ")
+        );
+    }
     Ok(())
 }
 

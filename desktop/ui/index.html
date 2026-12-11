@@ -19,6 +19,7 @@
       <div class="titlebar-brand" data-tauri-drag-region>
         <img class="titlebar-icon" src="icon.png" alt="" draggable="false" data-tauri-drag-region>
         <span class="titlebar-app" data-tauri-drag-region>termdock</span>
+        <span id="app-version" class="titlebar-version" data-tauri-drag-region></span>
       </div>
       <div id="titlebar-title" class="titlebar-title" data-tauri-drag-region></div>
       <div class="titlebar-actions">
@@ -51,10 +52,12 @@
       <div id="tabbar" class="tabbar">
         <div id="tabs" class="tabs" role="tablist"></div>
         <button id="new-tab" class="icon-button" title="New session (Ctrl+Shift+T)">+</button>
+        <button id="tab-layout" class="icon-button" title="Layout of this tab: split it into 2, 3 or 4 panes (Ctrl+Shift+L)" aria-label="Layout"></button>
       </div>
       <div id="terminal-host" class="terminal-host">
         <div id="welcome" class="welcome">
           <h1>termdock</h1>
+          <p id="welcome-version" class="welcome-version"></p>
           <p id="welcome-text">Pick a workspace on the left to open a shell or a CLI in it.</p>
           <p class="welcome-keys">
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> new session ·

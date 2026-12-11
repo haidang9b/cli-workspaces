@@ -10,6 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 use termdock::adapters::{self, ToolId};
 use termdock::config::Config;
 use termdock::launcher::{self, Launch};
+use termdock::layout::Layout;
 use termdock::paths::{self, Paths};
 use termdock::pty::Size;
 use termdock::state::{self, State as Recent};
@@ -43,6 +44,8 @@ pub struct Overview {
     start_dir: String,
     icons: Vec<Named>,
     colors: Vec<Named>,
+    /// Every layout a workspace can save, in the order to offer them.
+    layouts: Vec<LayoutView>,
     config_file: String,
     config_error: Option<String>,
     /// Windows build number, for xterm.js's ConPTY handling. `None` elsewhere.
@@ -64,6 +67,21 @@ struct WorkspaceView {
     /// "now", "5m", "3h", "2d", or "" if never used.
     used: String,
     exists: bool,
+    /// The layout id; "single" when none is saved.
+    layout: Layout,
+    /// What each pane runs, one per pane of `layout`, left to right then top to bottom.
+    panes: Vec<Launch>,
+    /// Whether the user saved a layout. If not, opening the workspace starts one plain shell.
+    has_layout: bool,
+}
+
+#[derive(Serialize)]
+struct LayoutView {
+    /// "single", "columns", "rows", "main-side", "grid"
+    id: &'static str,
+    /// "2 side by side"
+    name: &'static str,
+    panes: usize,
 }
 
 #[derive(Serialize)]
@@ -96,6 +114,23 @@ fn short_ago(then: Option<u64>) -> String {
     }
 }
 
+#[derive(Serialize)]
+pub struct About {
+    /// `0.2.0`: the same for termdock and termdock-app.
+    version: &'static str,
+    /// Short commit id of the build (`48cf6cb`, `48cf6cb-dirty`), empty outside git.
+    commit: &'static str,
+}
+
+/// termdock's version, for the title bar and the welcome screen.
+#[tauri::command]
+pub fn about() -> About {
+    About {
+        version: termdock::version::VERSION,
+        commit: termdock::version::COMMIT,
+    }
+}
+
 /// Everything the window shows that comes from config and the system.
 #[tauri::command]
 pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
@@ -119,6 +154,9 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 hex: ws.rgb().map(|rgb| rgb.hex()),
                 used: short_ago(recent.last_used(name)),
                 exists: ws.dir.is_dir(),
+                layout: ws.layout(),
+                panes: ws.pane_launches(),
+                has_layout: ws.has_layout(),
             })
         })
         .collect();
@@ -164,6 +202,14 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 value: rgb.hex(),
             })
             .collect(),
+        layouts: Layout::ALL
+            .into_iter()
+            .map(|layout| LayoutView {
+                id: layout.id(),
+                name: layout.name(),
+                panes: layout.pane_count(),
+            })
+            .collect(),
         config_file: paths.config_file().display().to_string(),
         config_error,
         windows_build: windows_build(),
@@ -198,7 +244,12 @@ fn optional(text: Option<String>) -> Option<String> {
 
 /// Create a workspace (`original` is `None`) or edit one, renaming it if
 /// `name` differs. Uses the same code as `termdock ws add / set / rename`.
+///
+/// `layout` is a layout id, or `None` to leave the saved layout as it is (none
+/// for a new workspace). `panes` go with `layout` (`None`: all shells) and are
+/// ignored without it. "single" with a shell pane removes the layout.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn save_workspace(
     desk: State<'_, Desktop>,
     original: Option<String>,
@@ -206,15 +257,28 @@ pub async fn save_workspace(
     dir: String,
     icon: Option<String>,
     color: Option<String>,
+    layout: Option<String>,
+    panes: Option<Vec<Launch>>,
 ) -> Reply<()> {
     let paths = &desk.paths;
     let name = name.trim().to_owned();
     let (icon, color) = (optional(icon), optional(color));
     let dir = optional(Some(dir)).map(PathBuf::from);
+    let layout = optional(layout)
+        .map(|id| id.parse::<Layout>())
+        .transpose()
+        .map_err(fail)?;
+    let panes = layout.and(panes);
     match optional(original) {
         None => {
-            workspaces::create(paths, &name, WorkspaceOptions { dir, icon, color })
-                .map_err(fail)?;
+            let options = WorkspaceOptions {
+                dir,
+                icon,
+                color,
+                layout,
+                panes: panes.unwrap_or_default(),
+            };
+            workspaces::create(paths, &name, options).map_err(fail)?;
         }
         Some(original) => {
             termdock::config::validate_workspace_name(&name).map_err(fail)?;
@@ -224,6 +288,9 @@ pub async fn save_workspace(
                 clear_color: color.is_none(),
                 icon,
                 color,
+                layout,
+                panes,
+                clear_layout: false,
             };
             workspaces::update(paths, &original, options).map_err(fail)?;
             if name != original {
@@ -258,7 +325,20 @@ pub async fn pick_folder(app: AppHandle, start: Option<String>) -> Reply<Option<
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitView {
+    /// `host/owner/repo` (or the folder name), plus ` (subdir)` when the folder is inside the repo.
     repo: String,
+    /// The branch, or `None` when HEAD is detached (then `commit` says where).
+    branch: Option<String>,
+    /// Short commit id; `None` before the first commit.
+    commit: Option<String>,
+    has_upstream: bool,
+    ahead: u32,
+    behind: u32,
+    staged: u32,
+    modified: u32,
+    untracked: u32,
+    conflicted: u32,
+    /// The whole status in one line, as `termdock ws list` shows it: `main ^1 ~2 ?1`.
     status: String,
     /// "good" (clean, in sync), "warn" (changes or ahead/behind), "bad" (conflicts).
     tone: &'static str,
@@ -288,6 +368,15 @@ pub async fn git_status(desk: State<'_, Desktop>, dir: String) -> Reply<Option<G
             },
             status: status.to_string(),
             tone,
+            has_upstream: status.has_upstream,
+            ahead: status.ahead,
+            behind: status.behind,
+            staged: status.staged,
+            modified: status.modified,
+            untracked: status.untracked,
+            conflicted: status.conflicted,
+            branch: status.branch,
+            commit: status.commit,
         })
     })
     .await

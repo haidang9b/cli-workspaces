@@ -7,10 +7,10 @@ Guidance for Claude Code when working in this repository.
 **termdock** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`termdock`, which also has an in-terminal TUI) and a **desktop window** (`termdock-app`, Tauri). It has five features:
 
 1. **Terminal manager** (done), in two forms sharing one core:
-   - **Desktop window** (`termdock-app`; `termdock` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top, git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
+   - **Desktop window** (`termdock-app`; `termdock` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
    - **TUI** (`termdock tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
    Tabs show which session is waiting for input.
-2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace only remembers a folder: opening one starts a plain shell there (a colored Windows Terminal tab when possible), never an AI CLI. `termdock run claude -w api` starts a CLI in a workspace's folder.
+2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `termdock tui` and `ws open` always do that. termdock never picks or starts a layout on its own. `termdock run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `termdock run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
@@ -81,8 +81,10 @@ A task is done only when `build.cmd check` passes.
 termdock doctor [--json]                 # installed CLIs, versions, config + session paths
 termdock run [tool] [-p PROFILE] [-w WORKSPACE] [-- <args passed to the tool>]
 termdock profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K=V] [--arg A] [--force] | rm <n>
-termdock ws list | show <n> | icons | colors
-termdock ws add <n> [DIR] [--icon I] [--color C] | set <n> [--dir] [--icon|--no-icon] [--color|--no-color]
+termdock ws list | show <n> | icons | colors | layouts
+termdock ws add <n> [DIR] [--icon I] [--color C] [--layout L] [--pane P]...
+termdock ws set <n> [--dir] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
+#   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile>, one per pane
 termdock ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
 termdock config path
 termdock tui                             # the terminal manager inside this terminal
@@ -105,6 +107,7 @@ A Cargo workspace with two crates:
 src/
   main.rs        # parse args, set up logging, dispatch, exit with the child's code. Keep thin.
   lib.rs         # module list; everything below is a library so tests can reach it
+  version.rs     # VERSION, COMMIT, LONG ("0.2.0 (15a8575)"): the root build.rs reads the commit from git
   cli.rs         # clap derive structs
   paths.rs       # every filesystem root: home, termdock dirs, PATH, cwd. `Paths::under(tmp)` for tests.
   logging.rs     # tracing -> daily files in <data dir>/logs (TERMDOCK_LOG sets the level)
@@ -112,9 +115,11 @@ src/
   detect.rs      # find a binary on PATH (PATHEXT-aware), run `<tool> --version` with a timeout
   doctor.rs      # `termdock doctor`
   config.rs      # Config, Profile, Workspace; validation (refuses secrets); toml_edit writer
-  launcher.rs    # `termdock run`: plan() builds a LaunchSpec (pure, testable), run() spawns it
+  launcher.rs    # `termdock run`: plan() builds a LaunchSpec (pure, testable), run() spawns it.
+                 #   Launch = what a session runs (shell | tool + profile); label "claude:work" <-> FromStr
+  layout.rs      # Layout presets a workspace can save (single, columns, rows, main-side, grid) + pane counts
   profiles.rs    # `termdock profile ...` handlers
-  workspaces.rs  # `termdock ws ...`: saved folders, icon/color, open as a shell or Windows Terminal tab
+  workspaces.rs  # `termdock ws ...`: saved folders, icon/color, layout + panes, open as a shell or WT tab
   color.rs       # named colors + #RRGGBB parsing
   icon.rs        # built-in one-color icons (drawn in the workspace color) + custom text
   term.rs        # colored output for plain commands (ANSI on Windows, NO_COLOR, TTY check)
@@ -143,7 +148,8 @@ desktop/                 # termdock-app (Tauri 2)
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
-                 # min/max/close, window title), style.css, vendor/xterm/ (xterm.js 6, vendored, MIT)
+                 # min/max/close, window title), icons.js (line SVGs built with DOM calls), style.css,
+                 # vendor/xterm/ (xterm.js 6, vendored, MIT)
 ```
 
 termdock's own files (via `directories::BaseDirs`):
@@ -251,6 +257,11 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
   Tauri keeps edge resizing and the shadow for frameless windows on Windows.
 - App shortcuts are Ctrl+Shift+letter (like Windows Terminal) plus Ctrl+Tab / Ctrl+1-9, handled in a
   capture-phase listener so the terminal never sees them. Ctrl+C copies only when there's a selection.
+- Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
+  `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in
+  the workspace's layout; never on its own. Only the focused pane is marked seen (plus every pane for a few
+  seconds after the tab is shown or resized, since programs redraw), so a quiet pane with new output shows the
+  waiting dot. Alt+Arrow moves between panes only in split tabs; otherwise it goes to the program.
 - After a page reload the old sessions are unreachable, so the UI calls `reset_sessions` at start.
 - Test the real window by launching it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`
   and driving it over the Chrome DevTools Protocol (evaluate JS, dispatch keys, take screenshots).
@@ -263,6 +274,13 @@ The formats are undocumented and change. Parse line by line, skip lines that fai
 - No `unwrap()`/`expect()` outside tests, except for impossible states, with a comment saying why.
 - Prefer std and small crates. Ask before adding a heavy dependency.
 - Snapshot-test rendered output (sync diffs, TUI frames via ratatui's `TestBackend`) with `insta`.
+
+## Versioning
+
+One version for both crates: `[workspace.package] version` in the root Cargo.toml (`version.workspace = true`
+in both packages; tauri.conf.json has no version, so Tauri reads Cargo's). The root `build.rs` adds the git
+commit (`-dirty` with uncommitted changes) for `termdock --version`, the logs and the window. Until 1.0 each
+milestone bumps the minor version; record changes in CHANGELOG.md.
 
 ## Key crates
 
@@ -291,6 +309,6 @@ Build these in order. Each one is usable on its own. Terminal management is the 
   - **[+ New workspace] button** at the top of the sidebar: click it (mouse) or press the hotkey. It asks for name, folder (default: current), icon and color, then saves it the same way `termdock ws add` does.
   - **Bottom-right**: git status of the active tab's folder (`git::GitStatus` display), refreshed every few seconds on a background thread, never blocking the UI thread.
   - Tab titles use the workspace's icon and color.
-- **M2.5 Desktop window** (done): `termdock-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `termdock` with no command opens it; the TUI moved to `termdock tui`.
+- **M2.5 Desktop window** (done, 0.2.0): `termdock-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `termdock` with no command opens it; the TUI moved to `termdock tui`. Also: split tabs (1-4 panes in preset layouts) and saved workspace layouts, VS Code-style git status, one shared version.
 - **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a history panel (desktop and TUI) that opens a resumed session in a new tab. Start with an in-memory scan.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

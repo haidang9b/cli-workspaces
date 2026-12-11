@@ -65,10 +65,14 @@ export class TerminalSession {
    * @param {number} options.fontSize       px
    * @param {number|null} options.windowsBuild  Windows build number, or null
    * @param {(code: number) => void} [options.onExit]       the program ended
-   * @param {() => void} [options.onCloseRequest]           "Close tab" in the exit bar
+   * @param {() => void} [options.onCloseRequest]           the close button in the exit bar
+   * @param {string} [options.closeLabel]                   its text: 'Close tab' (default) or 'Close pane'
    * @param {(title: string) => void} [options.onTitle]     the program set its title ('' after a restart)
    */
-  constructor({ api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null, onExit, onCloseRequest, onTitle }) {
+  constructor({
+    api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null,
+    onExit, onCloseRequest, onTitle, closeLabel = 'Close tab',
+  }) {
     this._api = api;
     this._pane = pane;
     this._dir = dir;
@@ -79,6 +83,7 @@ export class TerminalSession {
     this._onExit = onExit;
     this._onCloseRequest = onCloseRequest;
     this._onTitle = onTitle;
+    this._closeLabel = closeLabel;
 
     this._state = 'new';
     this._id = null;
@@ -102,6 +107,7 @@ export class TerminalSession {
     this._mount = null;
     this._exitBar = null;
     this._exitText = null;
+    this._closeButton = null;
     this._disposables = [];
     this._domListeners = [];
   }
@@ -176,6 +182,12 @@ export class TerminalSession {
     if (dims.cols === term.cols && dims.rows === term.rows) return;
     // Resizes the terminal; term.onResize then passes the new size to the backend.
     this._fitAddon.fit();
+  }
+
+  /** Text of the exit bar's close button: 'Close tab', or 'Close pane' in a split tab. */
+  setCloseLabel(label) {
+    this._closeLabel = String(label);
+    if (this._closeButton) this._closeButton.textContent = this._closeLabel;
   }
 
   setFontSize(px) {
@@ -609,7 +621,8 @@ export class TerminalSession {
 
       const close = document.createElement('button');
       close.type = 'button';
-      close.textContent = 'Close tab';
+      close.textContent = this._closeLabel;
+      this._closeButton = close;
       close.addEventListener('click', () => {
         if (this._onCloseRequest) this._onCloseRequest();
       });

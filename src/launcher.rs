@@ -8,12 +8,13 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::str::FromStr;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::{self, Adapter, ToolId};
-use crate::config::{Config, Profile};
+use crate::config::{Config, ConfigError, Profile, validate_profile_name};
 use crate::detect;
 use crate::paths::Paths;
 use crate::pty::SpawnSpec;
@@ -45,6 +46,54 @@ impl Launch {
                 profile: Some(profile),
             } => format!("{tool}:{profile}"),
         }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum BadLaunch {
+    #[error(
+        "{0:?} isn't something termdock can start: use shell, a CLI ({tools}), \
+         or <cli>:<profile> such as claude:work",
+        tools = tool_names()
+    )]
+    Unknown(String),
+    #[error(transparent)]
+    BadProfile(#[from] ConfigError),
+}
+
+fn tool_names() -> String {
+    adapters::all()
+        .iter()
+        .map(|adapter| adapter.id().as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The inverse of [`Launch::label`]: "shell", "claude", "claude:work".
+/// Only the profile's name is checked here, not that it exists.
+impl FromStr for Launch {
+    type Err = BadLaunch;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "shell" {
+            return Ok(Launch::Shell);
+        }
+        let (tool, profile) = match text.split_once(':') {
+            Some((tool, profile)) => (tool, Some(profile)),
+            None => (text, None),
+        };
+        let tool = adapters::all()
+            .iter()
+            .map(|adapter| adapter.id())
+            .find(|id| id.as_str() == tool)
+            .ok_or_else(|| BadLaunch::Unknown(text.to_owned()))?;
+        if let Some(profile) = profile {
+            validate_profile_name(profile)?;
+        }
+        Ok(Launch::Tool {
+            tool,
+            profile: profile.map(str::to_owned),
+        })
     }
 }
 
@@ -240,6 +289,57 @@ mod tests {
 
     fn found(adapter: &dyn Adapter) -> Option<PathBuf> {
         Some(PathBuf::from(format!("/bin/{}", adapter.binary_name())))
+    }
+
+    #[test]
+    fn launch_labels_parse_back() {
+        let cases = [
+            ("shell", Launch::Shell),
+            (
+                "claude",
+                Launch::Tool {
+                    tool: ToolId::Claude,
+                    profile: None,
+                },
+            ),
+            (
+                "gemini:home_2",
+                Launch::Tool {
+                    tool: ToolId::Gemini,
+                    profile: Some("home_2".into()),
+                },
+            ),
+        ];
+        for (text, launch) in cases {
+            assert_eq!(text.parse::<Launch>(), Ok(launch.clone()));
+            assert_eq!(launch.label(), text);
+        }
+    }
+
+    #[test]
+    fn launch_parsing_rejects_unknown_tools_and_bad_profile_names() {
+        for text in ["", "bash", "Claude", "shell:x", ":work"] {
+            let err = text.parse::<Launch>().unwrap_err();
+            assert!(matches!(err, BadLaunch::Unknown(_)), "{text:?}: {err}");
+            assert!(err.to_string().contains("claude, copilot"), "{err}");
+        }
+        for text in ["claude:", "claude:has space", "codex:a:b"] {
+            let err = text.parse::<Launch>().unwrap_err();
+            assert!(matches!(err, BadLaunch::BadProfile(_)), "{text:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn launch_json_stays_tagged() {
+        let launch: Launch = "claude:work".parse().unwrap();
+        assert_eq!(
+            serde_json::to_value(&launch).unwrap(),
+            serde_json::json!({"kind": "tool", "tool": "claude", "profile": "work"})
+        );
+        assert_eq!(
+            serde_json::to_value(Launch::Shell).unwrap(),
+            serde_json::json!({"kind": "shell"})
+        );
     }
 
     #[test]

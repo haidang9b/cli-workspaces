@@ -15,6 +15,24 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_ICON_CHARS = 8; // same limit as the backend (config::MAX_ICON_CHARS)
 const NAME_HINT = 'Letters, digits, - and _';
 const FALLBACK_ERROR = 'Something went wrong.';
+const LAYOUT_HINT = 'Opening this workspace starts these panes. With 1 pane and Shell, it just opens a shell.';
+const MAX_PANES = 9; // sanity cap on a layout's pane count from the backend
+/** The backend's layout presets, used when overview.layouts is missing. */
+const DEFAULT_LAYOUTS = [
+  { id: 'single', name: '1 pane', panes: 1 },
+  { id: 'columns', name: '2 side by side', panes: 2 },
+  { id: 'rows', name: '2 stacked', panes: 2 },
+  { id: 'main-side', name: '3: 1 big + 2', panes: 3 },
+  { id: 'grid', name: '4: 2 × 2', panes: 4 },
+];
+/** Layouts style.css draws ([data-shape]), with their pane counts. Others get a row of boxes. */
+const LAYOUT_SHAPES = new Map([
+  ['single', 1],
+  ['columns', 2],
+  ['rows', 2],
+  ['main-side', 3],
+  ['grid', 4],
+]);
 
 /** Open overlays, bottom to top. */
 const stack = [];
@@ -287,6 +305,8 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
   return new Promise((resolve) => {
     const icons = (Array.isArray(overview?.icons) ? overview.icons : []).filter((icon) => icon && icon.name);
     const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((color) => color && color.name);
+    const layouts = layoutList(overview);
+    const launches = launchChoices(overview);
     const base = `td-ws-${++nextId}`;
     const editing = Boolean(existing);
 
@@ -295,6 +315,11 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     let picking = false;
     let iconName = null; // selected built-in icon, by name
     let colorName = null; // selected named color
+    let layoutId = layouts.some((layout) => layout.id === existing?.layout)
+      ? existing.layout
+      : (layouts.find((layout) => layout.id === 'single') ?? layouts[0]).id;
+    let focusPane = -1; // pane row with focus or the pointer: its box is lit in the diagram
+    let hoverPane = -1;
     const touched = { name: false, dir: false, color: false };
 
     // --- DOM -------------------------------------------------------------
@@ -374,6 +399,43 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     preview.append(previewIcon, previewName);
     body.append(group('Preview', `${base}-preview-label`, preview));
 
+    // Layout: a preset (radio group of small diagrams) and what each pane runs.
+    const layoutGroup = attrs(make('div', 'layout-choices'), {
+      role: 'radiogroup',
+      'aria-labelledby': `${base}-layout-label`,
+    });
+    const layoutChoices = layouts.map((layout) => {
+      const button = attrs(make('button', 'layout-choice'), {
+        type: 'button',
+        role: 'radio',
+        'aria-checked': 'false',
+        title: layout.name,
+        tabindex: '-1',
+      });
+      const { diagram, boxes } = layoutDiagram(layout);
+      button.append(diagram, make('span', 'layout-name', layout.name));
+      return { id: layout.id, panes: layout.panes, button, boxes };
+    });
+    layoutGroup.append(...layoutChoices.map((choice) => choice.button));
+    // One row per pane of the largest layout; rows past the chosen layout's
+    // count are hidden but keep their choice while the dialog is open, so
+    // arrowing through the presets doesn't lose anything. New rows start as Shell.
+    const savedPanes = Array.isArray(existing?.panes) ? existing.panes : [];
+    const paneList = make('div', 'layout-panes');
+    const paneRows = [];
+    for (let index = 0; index < Math.max(...layouts.map((layout) => layout.panes)); index += 1) {
+      const id = `${base}-pane-${index + 1}`;
+      const { select, values } = paneSelect(id, launches, savedPanes[index]);
+      const row = make('div', 'layout-pane');
+      row.append(attrs(make('label', 'layout-pane-label', `Pane ${index + 1}`), { for: id }), select);
+      paneList.append(row);
+      paneRows.push({ row, select, values });
+    }
+    const layoutHint = make('div', 'field-hint', LAYOUT_HINT);
+    const layoutField = group('Layout', `${base}-layout-label`, layoutGroup, paneList, layoutHint);
+    layoutField.classList.add('layout-field');
+    body.append(layoutField);
+
     // The backend's answer when it refuses to save.
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
@@ -416,6 +478,12 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
       colorName !== null
         ? (colorChoices.find((choice) => choice.name === colorName)?.hex ?? null)
         : normalizeHex(colorCustom.value);
+    const currentLayout = () => layoutChoices.find((choice) => choice.id === layoutId) ?? layoutChoices[0];
+    /** One launch per pane of the chosen layout, as fresh objects. */
+    const currentPanes = () =>
+      paneRows
+        .slice(0, currentLayout().panes)
+        .map((pane) => normalizeLaunch(pane.values.get(pane.select.value)));
 
     const nameError = () => {
       const name = nameInput.value.trim();
@@ -456,6 +524,20 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
       }
       syncTabStop(iconGrid, iconChoices);
       syncTabStop(swatches, colorChoices);
+
+      // Layout: the chosen preset is the group's one tab stop; its boxes are
+      // numbered, and the box of the pane row in use is lit.
+      const layout = currentLayout();
+      const lit = focusPane >= 0 ? focusPane : hoverPane;
+      for (const choice of layoutChoices) {
+        const checked = choice === layout;
+        choice.button.setAttribute('aria-checked', String(checked));
+        choice.button.tabIndex = checked ? 0 : -1;
+        choice.boxes.forEach((box, index) => box.classList.toggle('lit', checked && index === lit));
+      }
+      paneRows.forEach((pane, index) => {
+        pane.row.hidden = index >= layout.panes;
+      });
 
       const hex = currentHex();
       if (hex) form.style.setProperty('--ws-color', hex);
@@ -540,6 +622,8 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
         dir: dirInput.value.trim(),
         icon: iconName ?? (iconText() || null),
         color: colorName ?? normalizeHex(colorCustom.value),
+        layout: currentLayout().id,
+        panes: currentPanes(),
       };
       const hadFocus = document.activeElement;
       saving = true;
@@ -614,6 +698,49 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     }
     gridKeys(iconGrid, iconChoices.map((choice) => choice.button));
     gridKeys(swatches, colorChoices.map((choice) => choice.button));
+    const pickLayout = (choice) => {
+      if (layoutId === choice.id) return;
+      layoutId = choice.id;
+      changed();
+    };
+    for (const choice of layoutChoices) {
+      choice.button.addEventListener('click', () => pickLayout(choice));
+    }
+    // A radio group: arrows move and select (wrapping), Home/End go to the ends.
+    layoutGroup.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const index = layoutChoices.findIndex((choice) => choice.button === document.activeElement);
+      if (index < 0) return;
+      const count = layoutChoices.length;
+      let target;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') target = (index - 1 + count) % count;
+      else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') target = (index + 1) % count;
+      else if (event.key === 'Home') target = 0;
+      else if (event.key === 'End') target = count - 1;
+      else return;
+      event.preventDefault();
+      pickLayout(layoutChoices[target]);
+      layoutChoices[target].button.focus();
+    });
+    paneRows.forEach((pane, index) => {
+      pane.select.addEventListener('change', changed);
+      pane.select.addEventListener('focus', () => {
+        focusPane = index;
+        update();
+      });
+      pane.select.addEventListener('blur', () => {
+        if (focusPane === index) focusPane = -1;
+        if (!closed) update();
+      });
+      pane.row.addEventListener('pointerenter', () => {
+        hoverPane = index;
+        update();
+      });
+      pane.row.addEventListener('pointerleave', () => {
+        if (hoverPane === index) hoverPane = -1;
+        update();
+      });
+    });
     browseButton.addEventListener('click', browse);
     cancelButton.addEventListener('click', () => {
       if (!saving) entry.close(false);
@@ -663,6 +790,121 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     nameInput.focus();
     if (editing) nameInput.select();
   });
+}
+
+/** overview.layouts ({ id, name, panes }), or the built-in presets when it's missing. */
+function layoutList(overview) {
+  const list = [];
+  for (const layout of Array.isArray(overview?.layouts) ? overview.layouts : []) {
+    if (!layout || typeof layout.id !== 'string' || !layout.id) continue;
+    if (list.some((known) => known.id === layout.id)) continue;
+    const panes = Math.round(Number(layout.panes));
+    list.push({
+      id: layout.id,
+      name: String(layout.name || layout.id),
+      panes: Number.isFinite(panes) ? clamp(panes, 1, MAX_PANES) : 1,
+    });
+  }
+  return list.length ? list : DEFAULT_LAYOUTS.map((layout) => ({ ...layout }));
+}
+
+/** A small picture of a layout: CSS boxes numbered like the "Pane N" rows. */
+function layoutDiagram(layout) {
+  const diagram = attrs(make('span', 'layout-diagram'), { 'aria-hidden': 'true' });
+  if (LAYOUT_SHAPES.get(layout.id) === layout.panes) diagram.dataset.shape = layout.id;
+  else diagram.style.gridTemplate = `minmax(0, 1fr) / repeat(${layout.panes}, minmax(0, 1fr))`;
+  const boxes = [];
+  for (let index = 0; index < layout.panes; index += 1) boxes.push(make('span', 'layout-box', String(index + 1)));
+  diagram.append(...boxes);
+  return { diagram, boxes };
+}
+
+/** A launch in its plain shape: { kind: 'shell' } or { kind: 'tool', tool, profile: null | name }. */
+function normalizeLaunch(launch) {
+  if (!launch || launch.kind !== 'tool' || !launch.tool) return { kind: 'shell' };
+  return { kind: 'tool', tool: String(launch.tool), profile: launch.profile ? String(launch.profile) : null };
+}
+
+/** Identifies a launch; used as a <select> option value and never parsed back. */
+function launchKey(launch) {
+  const plain = normalizeLaunch(launch);
+  return plain.kind === 'shell' ? 'shell' : JSON.stringify([plain.tool, plain.profile]);
+}
+
+/**
+ * What a pane can run: Shell, each tool, each profile ("Claude Code · work").
+ * Ones whose tool isn't installed are disabled. [{ key, label, launch, disabled, group }]
+ */
+function launchChoices(overview) {
+  const tools = (Array.isArray(overview?.tools) ? overview.tools : []).filter((tool) => tool && tool.id);
+  const profiles = (Array.isArray(overview?.profiles) ? overview.profiles : []).filter(
+    (profile) => profile && profile.name && profile.tool,
+  );
+  const toolName = (id) => String(tools.find((tool) => tool.id === id)?.name || id);
+  const choices = [{ launch: { kind: 'shell' }, label: 'Shell', disabled: false, group: null }];
+  for (const tool of tools) {
+    const name = toolName(tool.id);
+    choices.push({
+      launch: { kind: 'tool', tool: String(tool.id), profile: null },
+      label: tool.installed ? name : `${name} (not installed)`,
+      disabled: !tool.installed,
+      group: 'Tools',
+    });
+  }
+  for (const profile of profiles) {
+    const name = `${toolName(profile.tool)} · ${profile.name}`;
+    choices.push({
+      launch: { kind: 'tool', tool: String(profile.tool), profile: String(profile.name) },
+      label: profile.installed ? name : `${name} (not installed)`,
+      disabled: !profile.installed,
+      group: 'Profiles',
+    });
+  }
+  return choices.map((choice) => ({ ...choice, key: launchKey(choice.launch) }));
+}
+
+/**
+ * A pane's <select>, set to `saved` (Shell when there's none). The saved choice
+ * stays selectable even when its tool isn't installed, and a profile or tool
+ * that's gone gets its own "(missing …)" option, so opening and saving the
+ * dialog never changes a pane by itself. `values` maps option values to launches.
+ */
+function paneSelect(id, choices, saved) {
+  const select = attrs(make('select', 'layout-pane-select'), { id });
+  const initial = normalizeLaunch(saved);
+  const initialKey = launchKey(initial);
+  const own = choices.map((choice) => (choice.key === initialKey ? { ...choice, disabled: false } : choice));
+  if (!own.some((choice) => choice.key === initialKey)) {
+    own.push({
+      key: initialKey,
+      launch: initial,
+      label: initial.profile ? `(missing profile ${initial.profile})` : `(missing tool ${initial.tool})`,
+      disabled: false,
+      group: initial.profile ? 'Profiles' : 'Tools',
+    });
+  }
+  const groups = new Map();
+  const values = new Map();
+  for (const choice of own) {
+    const option = make('option', '', choice.label);
+    option.value = choice.key;
+    option.disabled = choice.disabled;
+    values.set(choice.key, choice.launch);
+    if (!choice.group) {
+      select.append(option);
+      continue;
+    }
+    let optgroup = groups.get(choice.group);
+    if (!optgroup) {
+      optgroup = make('optgroup');
+      optgroup.label = choice.group;
+      groups.set(choice.group, optgroup);
+      select.append(optgroup);
+    }
+    optgroup.append(option);
+  }
+  select.value = initialKey;
+  return { select, values };
 }
 
 // ---------------------------------------------------------------------------

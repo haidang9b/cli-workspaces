@@ -39,7 +39,7 @@ fn main() {
         }
     };
     let _log_guard = termdock::logging::init(&paths.logs_dir());
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "termdock-app started");
+    tracing::info!(version = termdock::version::LONG, "termdock-app started");
 
     // `termdock` passes the folder it was run from. Started from the Start
     // menu, the current folder means nothing, so use the home folder.
@@ -58,6 +58,7 @@ fn main() {
             quitting: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
+            api::about,
             api::overview,
             api::save_workspace,
             api::remove_workspace,

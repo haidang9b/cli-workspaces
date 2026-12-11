@@ -5,12 +5,20 @@ const { invoke, Channel } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 export const api = {
+  /** { version: '0.2.0', commit: '48cf6cb' | '48cf6cb-dirty' | '' }. */
+  about: () => invoke('about'),
+
   /** Workspaces, tools, profiles, icons, colors and more. See README.md. */
   overview: () => invoke('overview'),
 
-  /** Create (original = null) or edit a workspace. Rejects with an error string. */
-  saveWorkspace: ({ original = null, name, dir, icon = null, color = null }) =>
-    invoke('save_workspace', { original, name, dir, icon, color }),
+  /**
+   * Create (original = null) or edit a workspace. Rejects with an error string.
+   * `layout`: a layout id ('single', 'columns', 'rows', 'main-side', 'grid'), or null to
+   * leave the saved layout as it is (none for a new workspace). `panes`: one launch per
+   * pane ({kind:'shell'} or {kind:'tool', tool, profile}), or null for shells.
+   */
+  saveWorkspace: ({ original = null, name, dir, icon = null, color = null, layout = null, panes = null }) =>
+    invoke('save_workspace', { original, name, dir, icon, color, layout, panes }),
 
   /** Forget a workspace. The folder itself is never touched. */
   removeWorkspace: (name) => invoke('remove_workspace', { name }),
@@ -18,7 +26,10 @@ export const api = {
   /** Native folder picker. Resolves to a path, or null if cancelled. */
   pickFolder: (start = null) => invoke('pick_folder', { start }),
 
-  /** { repo, status, tone: 'good'|'warn'|'bad' } or null outside a repository. */
+  /**
+   * { repo, branch, commit, hasUpstream, ahead, behind, staged, modified, untracked,
+   *   conflicted, status, tone: 'good'|'warn'|'bad' } or null outside a repository.
+   */
   gitStatus: (dir) => invoke('git_status', { dir }),
 
   /**

@@ -1,6 +1,6 @@
 [package]
 name = "termdock-app"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 description = "termdock's desktop window: workspaces, session tabs and the real terminals inside"

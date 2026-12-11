@@ -7,12 +7,14 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 
 use crate::adapters::ToolId;
+use crate::launcher::Launch;
+use crate::layout::Layout;
 use crate::profiles::parse_env_pair;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "termdock",
-    version,
+    version = crate::version::LONG,
     about = "Manage the terminals you run AI coding CLIs in",
     long_about = "termdock launches and organizes the real AI coding CLIs \
                   (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). \
@@ -117,12 +119,14 @@ pub struct WorkspaceArgs {
 pub enum WorkspaceCommand {
     /// List workspaces, most recently used first, with repository and git branch
     List,
-    /// Show one workspace: folder, icon, color, repository, branch
+    /// Show one workspace: folder, icon, color, layout, repository, branch
     Show { name: String },
     /// Preview the built-in icons
     Icons,
     /// Preview the named colors
     Colors,
+    /// List the pane layouts a workspace can save
+    Layouts,
     /// Save a folder as a workspace (default: the current folder)
     Add {
         /// Workspace name: letters, digits, '-' and '_'
@@ -135,8 +139,15 @@ pub enum WorkspaceCommand {
         /// Color name (see `ws colors`) or #RRGGBB; colors the icon, name and tab
         #[arg(long)]
         color: Option<String>,
+        /// Split the workspace's tab in the termdock window into panes (see `ws layouts`)
+        #[arg(long, value_enum)]
+        layout: Option<Layout>,
+        /// What a pane runs: shell, a CLI (claude) or <cli>:<profile> (claude:work).
+        /// Give one per pane, left to right then top to bottom, or none for all shells
+        #[arg(long = "pane", value_name = "PROGRAM")]
+        panes: Vec<Launch>,
     },
-    /// Change a workspace's folder, icon or color
+    /// Change a workspace's folder, icon, color or layout
     Set {
         name: String,
         #[arg(long)]
@@ -151,6 +162,16 @@ pub enum WorkspaceCommand {
         /// Remove the color
         #[arg(long)]
         no_color: bool,
+        /// New pane layout (see `ws layouts`); without --pane every pane is a shell
+        #[arg(long, value_enum, conflicts_with = "no_layout")]
+        layout: Option<Layout>,
+        /// What a pane runs: shell, a CLI (claude) or <cli>:<profile> (claude:work).
+        /// Give one per pane, left to right then top to bottom
+        #[arg(long = "pane", value_name = "PROGRAM", conflicts_with = "no_layout")]
+        panes: Vec<Launch>,
+        /// Remove the layout: the workspace opens one plain shell again
+        #[arg(long)]
+        no_layout: bool,
     },
     /// Rename a workspace
     Rename { old: String, new: String },
@@ -201,6 +222,59 @@ mod tests {
         assert!(cli.command.is_none());
         let cli = Cli::try_parse_from(["termdock", "tui"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Tui)));
+    }
+
+    fn ws(args: &[&str]) -> Result<WorkspaceCommand, clap::Error> {
+        let cli = Cli::try_parse_from(["termdock", "ws"].iter().chain(args))?;
+        let Some(Command::Workspace(ws)) = cli.command else {
+            panic!("expected workspace")
+        };
+        Ok(ws.command)
+    }
+
+    #[test]
+    fn ws_add_takes_a_layout_and_panes_in_order() {
+        let command = ws(&[
+            "add",
+            "api",
+            "--layout",
+            "main-side",
+            "--pane",
+            "claude:work",
+            "--pane",
+            "shell",
+            "--pane",
+            "gemini",
+        ])
+        .unwrap();
+        let WorkspaceCommand::Add { layout, panes, .. } = command else {
+            panic!("expected add")
+        };
+        assert_eq!(layout, Some(Layout::MainSide));
+        let labels: Vec<String> = panes.iter().map(Launch::label).collect();
+        assert_eq!(labels, ["claude:work", "shell", "gemini"]);
+
+        assert!(ws(&["add", "api", "--layout", "diagonal"]).is_err());
+        assert!(ws(&["add", "api", "--pane", "bash"]).is_err());
+        assert!(ws(&["add", "api", "--pane", "claude:bad name"]).is_err());
+        assert!(matches!(ws(&["layouts"]), Ok(WorkspaceCommand::Layouts)));
+    }
+
+    #[test]
+    fn ws_set_no_layout_conflicts_with_layout_and_panes() {
+        let WorkspaceCommand::Set {
+            no_layout,
+            layout,
+            panes,
+            ..
+        } = ws(&["set", "api", "--no-layout"]).unwrap()
+        else {
+            panic!("expected set")
+        };
+        assert!(no_layout && layout.is_none() && panes.is_empty());
+        assert!(ws(&["set", "api", "--no-layout", "--layout", "grid"]).is_err());
+        assert!(ws(&["set", "api", "--no-layout", "--pane", "shell"]).is_err());
+        assert!(ws(&["set", "api", "--pane", "codex", "--pane", "shell"]).is_ok());
     }
 
     #[test]

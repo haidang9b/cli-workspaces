@@ -27,7 +27,7 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 | Feature | State |
 |---|---|
 | `doctor`: find installed CLIs, versions, config and session folders | ✅ ready |
-| Workspaces: named folders with icon + color, recent first, repo + branch | ✅ ready |
+| Workspaces: named folders with icon + color, recent first, repo + branch, optional pane layout | ✅ ready |
 | `run`: start a CLI with a profile and/or in a workspace | ✅ ready |
 | Profiles: start folder, separate config folder, args, plain env vars | ✅ ready |
 | Desktop window (`termdock-app`, or just `termdock`): workspaces, session tabs, git status, real terminals inside | ✅ ready |
@@ -58,6 +58,8 @@ termdock --version
 ```
 
 `%USERPROFILE%\.local\bin` is where Claude Code installs itself, so it's usually on PATH already. Any folder on PATH works. `termdock` looks for `termdock-app.exe` next to itself.
+
+`termdock --version` prints the version and the git commit the build came from, such as `termdock 0.2.0 (15a8575)`; `-dirty` means it was built with uncommitted changes. The window shows the same in its title bar. Both programs always share one version; see [CHANGELOG.md](CHANGELOG.md).
 
 The desktop window uses Microsoft Edge WebView2, which comes with Windows 11. The first `.\build.cmd app` takes a few minutes. To pin it to Start, right-click `termdock-app.exe` and choose **Pin to Start**.
 
@@ -94,12 +96,13 @@ termdock tui
 
 Run `termdock` with no command (or start `termdock-app.exe` from the Start menu) to open the window. It starts in the folder you ran `termdock` from.
 
-- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Click a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. Double-click opens a shell right away. The **⋯** button (or right-click) edits or removes a workspace. Removing one never touches the folder.
-- **+ New workspace** asks for a name, a folder (type it or click **Browse…**), an icon and a color, with a live preview. It saves exactly like `termdock ws add`, with the same checks.
+- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Click a workspace and pick what to open there: its saved layout, a shell, any installed CLI, or one of your profiles. Double-click opens it right away: its [saved layout](#layouts) if it has one (marked with a small layout icon), otherwise a shell. The **⋯** button (or right-click) edits or removes a workspace. Removing one never touches the folder.
+- **+ New workspace** asks for a name, a folder (type it or click **Browse…**), an icon, a color and a layout, with a live preview. Under **Layout**, pick one of the five layouts and what each pane runs. It saves exactly like `termdock ws add`, with the same checks.
 - **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended: press Enter in it to start it again. Middle-click closes a tab.
 - **Middle: the session**, a real terminal. Every key goes straight to the program, except the shortcuts below. Pastes arrive as one paste.
-- **Bottom right: git.** The repository and status of the active tab's folder, refreshed every 3 seconds.
-- **Title bar:** the active tab and its folder in the middle, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize.
+- **Split tabs.** The layout button at the right of the tab bar (or Ctrl+Shift+L) splits the active tab into 2, 3 or 4 terminals: 2 side by side, 2 stacked, 1 big + 2, or a 2 × 2 grid. A new pane starts empty and lists what can run there (a shell, a CLI or a profile; press its number). Drag the lines between panes to resize them (double-click one for even sizes), click a pane or press Alt+Arrow to move between them, and use a pane's **×** to end what runs in it. In a split tab only the pane you're in counts as seen: another pane that goes quiet after new output shows **●** in its header and on the tab. **Save as the layout of …** in the same menu saves the tab's layout and programs to its workspace.
+- **Bottom right: git**, like VS Code's status bar: the repository, the branch (with a branch icon), commits to pull and push (`1↓ 2↑`), and changed files (`+` staged, `~` modified, `?` untracked, `!` conflicts, ✓ clean). Hover any of them for details. It follows the active tab's folder and refreshes every 3 seconds.
+- **Title bar:** termdock's version, the active tab and its folder in the middle, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
 
 ### Keys
 
@@ -107,8 +110,10 @@ Run `termdock` with no command (or start `termdock-app.exe` from the Start menu)
 |---|---|
 | Ctrl+Shift+T | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
 | Ctrl+Shift+N | New workspace |
-| Ctrl+Shift+W | Close the tab (asks first if its program is still running) |
+| Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
 | Ctrl+Shift+B | Show / hide the workspaces |
+| Ctrl+Shift+L | Layout of the active tab: split it, even sizes, or save it to the workspace |
+| Alt+←/→/↑/↓ | Move to the pane in that direction (split tabs only; otherwise the key goes to the program) |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PgDn / Ctrl+PgUp) |
 | Ctrl+1 … Ctrl+9 | Go to tab 1-9 |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text |
@@ -158,19 +163,20 @@ Quitting termdock ends the programs in its tabs. Claude Code saves conversations
 
 ## Workspaces
 
-A workspace is a **name for a folder**, plus an icon and a color. It only remembers the folder. Opening a workspace starts a plain shell there, never an AI CLI. Removing a workspace never touches the folder.
+A workspace is a **name for a folder**, plus an icon and a color. Opening a workspace starts a plain shell there, unless you saved a [layout](#layouts) for it yourself. Removing a workspace never touches the folder.
 
 | Command | What it does |
 |---|---|
-| `termdock ws add <name> [FOLDER] [--icon I] [--color C]` | Save a folder. `FOLDER` defaults to the current one. |
+| `termdock ws add <name> [FOLDER] [--icon I] [--color C] [--layout L] [--pane P]...` | Save a folder. `FOLDER` defaults to the current one. |
 | `termdock ws list` | All workspaces, most recently used first, with repository, branch and status. |
-| `termdock ws show <name>` | Everything about one: folder, icon, color, repository, repo root, subfolder, branch. |
-| `termdock ws set <name> [--dir D] [--icon I \| --no-icon] [--color C \| --no-color]` | Change a workspace. |
+| `termdock ws show <name>` | Everything about one: folder, icon, color, layout and panes, repository, repo root, subfolder, branch. |
+| `termdock ws set <name> [--dir D] [--icon I \| --no-icon] [--color C \| --no-color] [--layout L] [--pane P]... [--no-layout]` | Change a workspace. |
 | `termdock ws rename <old> <new>` | Rename. Settings and recent-use history move with it. |
 | `termdock ws rm <name>` | Forget it. The folder is not touched. |
 | `termdock ws path <name>` | Print the folder, for scripts. |
 | `termdock ws open <name> [--here]` | Open a shell in the folder. Inside Windows Terminal you get a new tab titled with the icon and name, colored with the workspace color. `--here`, or any other terminal, runs the shell in the current window; type `exit` to come back. |
 | `termdock ws icons` / `termdock ws colors` | Preview the built-in icons and colors. |
+| `termdock ws layouts` | List the layouts a workspace can save. |
 
 `ws` is short for `workspace`; both work. Names use letters, digits, `-` and `_`.
 
@@ -183,6 +189,39 @@ A workspace is a **name for a folder**, plus an icon and a color. It only rememb
 - **Colors**: `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `purple`, `pink`, `gray`, or any `#RRGGBB`. The color is used for the icon and name in `ws list` and for the Windows Terminal tab.
 
 Colors show only when the output goes to a terminal. Set `NO_COLOR=1` to turn them off.
+
+### Layouts
+
+A workspace can save a **layout**: how the desktop window splits its tab, and what each pane runs. Opening that workspace in the window then opens one tab split into those panes, each starting its program. You set this up by hand; termdock never picks one for you. A workspace without a layout opens one plain shell.
+
+| Layout | Panes |
+|---|---|
+| `single` | 1 pane |
+| `columns` | 2 side by side |
+| `rows` | 2 stacked |
+| `main-side` | 3: 1 big on the left, 2 stacked on the right |
+| `grid` | 4: 2 × 2 |
+
+A pane runs `shell`, a CLI (`claude`, `copilot`, `gemini`, `codex`), or a CLI with one of your [profiles](#profiles) (`claude:work`). Give one `--pane` per pane, left to right then top to bottom, or none to make every pane a shell:
+
+```cmd
+termdock ws add api --layout main-side --pane claude:work --pane shell --pane gemini
+termdock ws set api --layout grid                     :: four shells
+termdock ws set api --pane claude --pane shell --pane shell --pane codex   :: same layout, new panes
+termdock ws set api --no-layout                       :: back to one plain shell
+termdock ws layouts                                   :: list the layouts
+```
+
+In `config.toml`:
+
+```toml
+[workspaces.api]
+dir = 'D:\code\api'
+layout = "grid"
+panes = ["claude:work", "shell", "gemini", "shell"]
+```
+
+Layouts are used by the desktop window. `termdock tui` and `termdock ws open` still open one shell. If a pane names a profile you've since removed, only that pane fails to start, with a message saying why; `termdock profile rm` tells you which workspaces use the profile.
 
 ### Repository and branch
 
