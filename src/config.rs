@@ -22,6 +22,27 @@ pub struct Config {
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub workspaces: BTreeMap<String, Workspace>,
+    #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
+    pub tui: TuiSettings,
+}
+
+/// The `[tui]` section.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TuiSettings {
+    /// The key that starts a termdock command in the TUI, such as `ctrl+]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// The shell for shell tabs and `termdock ws open --here`, such as `pwsh`.
+    /// Default: `%COMSPEC%` on Windows, `$SHELL` elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+}
+
+impl TuiSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// A saved folder you work in. Several workspaces may share one folder.
@@ -80,6 +101,8 @@ pub enum ConfigError {
         "profile {profile:?}: {tool} has no known config-dir override, so `config_dir` can't be used"
     )]
     NoConfigDirOverride { profile: String, tool: ToolId },
+    #[error("[tui] {0}")]
+    BadTuiSetting(String),
 }
 
 fn validate_name(kind: &'static str, name: &str) -> Result<(), ConfigError> {
@@ -277,7 +300,18 @@ impl Config {
             .try_for_each(|(name, profile)| profile.validate(name))?;
         self.workspaces
             .iter()
-            .try_for_each(|(name, workspace)| workspace.validate(name))
+            .try_for_each(|(name, workspace)| workspace.validate(name))?;
+        if let Some(prefix) = &self.tui.prefix {
+            crate::tui::keys::Prefix::parse(prefix).map_err(ConfigError::BadTuiSetting)?;
+        }
+        if let Some(shell) = &self.tui.shell
+            && (shell.trim().is_empty() || shell.chars().any(char::is_control))
+        {
+            return Err(ConfigError::BadTuiSetting(format!(
+                "shell {shell:?} must be a program name or path"
+            )));
+        }
+        Ok(())
     }
 
     /// Load `path`. A missing file is an empty config.
@@ -420,6 +454,33 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = Config::load(&tmp.path().join("nope.toml")).unwrap();
         assert!(config.profiles.is_empty());
+    }
+
+    #[test]
+    fn tui_section_is_read_and_checked() {
+        let config: Config =
+            toml::from_str("[tui]\nprefix = \"ctrl+q\"\nshell = \"pwsh\"\n").unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.tui.prefix.as_deref(), Some("ctrl+q"));
+        assert_eq!(config.tui.shell.as_deref(), Some("pwsh"));
+
+        let bad: Config = toml::from_str("[tui]\nprefix = \"ctrl+c\"\n").unwrap();
+        assert!(matches!(bad.validate(), Err(ConfigError::BadTuiSetting(_))));
+        assert!(toml::from_str::<Config>("[tui]\ncolour = 1\n").is_err());
+    }
+
+    #[test]
+    fn editing_keeps_the_tui_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, "[tui]\n# my key\nprefix = \"ctrl+q\"\n").unwrap();
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_workspace("api", &Workspace::new(tmp.path().to_path_buf()))
+            .unwrap();
+        file.save().unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my key\nprefix = \"ctrl+q\""));
+        assert!(Config::load(&path).unwrap().workspaces.contains_key("api"));
     }
 
     #[test]

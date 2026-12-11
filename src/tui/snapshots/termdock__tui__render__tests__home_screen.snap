@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 2              │ No sessions yet
+ + New workspace           │
+›★  api                 now│
+ ✎  docs                now│  termdock
+                           │
+                           │  Pick a workspace on the left and press Enter to open a
+                           │  shell or a CLI in it.
+                           │  Or press Ctrl+] then n to start a session in any folder.
+                           │
+                           │  Ctrl+] then ? shows every command. Sessions are the real
+                           │  CLIs, untouched.
+                           │
+                           │
+                           │
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

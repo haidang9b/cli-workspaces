@@ -6,7 +6,7 @@ Guidance for Claude Code when working in this repository.
 
 **termdock** is a single Rust binary that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It has five features:
 
-1. **Multi-session TUI** (the core, not built yet): run several CLI sessions as tabs in one terminal, switch between them, and see which one is waiting for input. Git status of the active tab's folder sits in the bottom-right corner.
+1. **Multi-session TUI** (done; `termdock` with no command): a managing frame around real terminals. Workspaces on the left with a **+ New workspace** button, sessions as tabs on top, git status of the active tab's folder in the bottom-right corner, and the focused session's real terminal in the middle. Tabs show which session is waiting for input.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace only remembers a folder: opening one starts a plain shell there (a colored Windows Terminal tab when possible), never an AI CLI. `termdock run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `termdock run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
@@ -32,7 +32,7 @@ termdock must look, to every provider, exactly like the user running the officia
 
 Primary platform: **Windows 11** (PowerShell / Windows Terminal). It must also build and run on Linux and macOS.
 
-Status: M0 (doctor), M1 (launcher + profiles) and M1.5 (workspaces) are done and tested. Next is M2, the TUI.
+Status: M0 (doctor), M1 (launcher + profiles), M1.5 (workspaces) and M2 (the TUI) are done and tested. Next is M3, session history.
 
 ### Why Rust
 Chosen for runtime performance in the TUI. It has no GC pauses while relaying PTY output, uses little memory per session, and has mature crates for PTYs (`portable-pty`, from WezTerm, with solid Windows ConPTY support) and terminal emulation (`vt100`). The cost is slower compiles and a steeper learning curve than Go, and we accept it.
@@ -80,8 +80,8 @@ termdock ws list | show <n> | icons | colors
 termdock ws add <n> [DIR] [--icon I] [--color C] | set <n> [--dir] [--icon|--no-icon] [--color|--no-color]
 termdock ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
 termdock config path
+termdock                                 # the TUI (no command)
 # planned
-termdock                                 # open the TUI (M2)
 termdock history [query] [--tool T] [--project DIR]   # M3
 termdock resume <session-id>             # M3
 termdock sync [--tool T] [--apply]       # M4, dry-run diff by default
@@ -110,8 +110,13 @@ src/
   term.rs        # colored output for plain commands (ANSI on Windows, NO_COLOR, TTY check)
   git.rs         # read-only git: status (branch, ahead/behind, counts) + repo_info (root, remote, subdir)
   state.rs       # state.json in the data dir: when each workspace was last used (recent list)
-  pty/           # (M2) PTY session: spawn (portable-pty), reader thread, vt100 parser
-  tui/           # (M2) ratatui app: state, event loop, rendering, key bindings
+  pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
+                 #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
+  tui/           # mod.rs: terminal setup/restore, input thread, event loop
+                 # app.rs: all state + key/mouse/output handling   render.rs: drawing (pure)
+                 # layout.rs: geometry shared by drawing and mouse hit-tests
+                 # keys.rs: key/mouse -> xterm bytes, prefix key   form.rs: text input, menus, workspace form
+                 # activity.rs: the waiting-for-input heuristic
   history/       # (M3) tool session files -> common SessionMeta; search; resume
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
@@ -145,7 +150,7 @@ No async runtime in v1. Each PTY session gets a reader thread that sends output 
 
 ## Tool facts
 
-These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1, Copilot CLI data dir present). ❓ means not verified yet.
+These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1 (since updated itself to 0.73.0; rows not re-checked), Copilot CLI data dir present). ❓ means not verified yet.
 
 | | Claude Code | GitHub Copilot CLI | Gemini CLI | Codex CLI (not installed) |
 |---|---|---|---|---|
@@ -193,8 +198,13 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 ### TUI
 - While the TUI is active, nothing but ratatui writes to stdout/stderr. Logs go to a file through `tracing` + `tracing-appender`.
 - Always restore the terminal (raw mode off, leave the alternate screen) on normal exit **and on panic**. Install a panic hook.
-- Keys pass through to the focused session by default. A configurable prefix key switches into hub commands. Pick a default that doesn't clash with claude/gemini/codex shortcuts, and check each tool.
-- "Waiting for input" detection is a heuristic (output idle for N ms, BEL char, plus the adapter's `idle_hint`). Keep it in one place so it can be tuned.
+- Keys pass through to the focused session by default. The prefix key (default **Ctrl+]**, `[tui] prefix` in config.toml) makes the next key a termdock command. Ctrl+A/Ctrl+B are taken by shells and Claude Code, and VS Code's terminal grabs Ctrl+Q on Windows. Pressing the prefix twice sends it to the session.
+- The only bytes termdock writes to a session on its own are standard terminal answers to the program's queries (cursor position `CSI 6n`, status `CSI 5n`, device attributes `CSI c` / `CSI > c`), in `pty::Responder`. portable-pty creates the ConPTY with `PSEUDOCONSOLE_INHERIT_CURSOR`, so Windows waits for the cursor-position answer before the program starts. Never add anything else that writes to a session unprompted.
+- Windows delivers a paste as a burst of key events (crossterm reads console input records), so `app::paste_text` treats a burst of plain keys containing Enter as one paste, sent bracketed when the program asked for bracketed paste (ESC is stripped from the body).
+- The vt100 screen is drawn by `render::draw_screen` (our own; `tui-term` isn't used, to avoid coupling vt100 and ratatui versions).
+- Background tabs never redraw unless their badge changes. Redraws are capped at ~60 fps, and git status runs on a background thread.
+- "Waiting for input" detection is a heuristic in `tui/activity.rs`: new output you haven't seen, then quiet for 1.5 s, or a BEL. Keep it in one place so it can be tuned. An adapter `idle_hint` can be added later.
+- Tests: `render.rs` snapshot tests (insta, `src/tui/snapshots/`) for frames; `tests/tui_e2e.rs` runs the real binary in a PTY, creates a workspace, opens a shell tab, runs `echo`, and quits. Run it with `-- --nocapture` to see the screens.
 
 ### Parsing session files
 The formats are undocumented and change. Parse line by line, skip lines that fail (log them at `debug`), and keep going. One bad file must never fail the whole index. Test against fixtures in `tests/fixtures/<tool>/`, and scrub them of real content first.
@@ -207,7 +217,7 @@ The formats are undocumented and change. Parse line by line, skip lines that fai
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode only), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tui-term` (vt100 widget for ratatui), `tracing`, `tracing-subscriber`, `tracing-appender`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode only), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 
@@ -216,7 +226,7 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M0 Scaffold** (done): cargo project, clap skeleton, `Paths`, file logging, and `termdock doctor` (lists detected CLIs, versions, config and session paths; also verifies the ❓ rows above).
 - **M1 Launcher + profiles** (done): termdock `config.toml`, `profile add/list/show/rm`, `termdock run <tool> --profile P`. No secrets.
 - **M1.5 Workspaces** (done): `termdock ws ...` with built-in or custom icons in the workspace color, recent-first order, and repository + branch in `ws list` / `ws show`.
-- **M2 Multi-session TUI**: tabs of PTY sessions (a plain shell or an AI CLI), a new-session picker (workspace + tool + profile), focus switching, a waiting-for-input badge, close/restart a tab. Layout:
+- **M2 Multi-session TUI** (done): tabs of PTY sessions (a plain shell or an AI CLI), a new-session picker (workspace + tool + profile), focus switching, a waiting-for-input badge, close/restart a tab. Layout:
 
   ```
   +-- Workspaces ------+-- [🚀 api: shell] [🚀 api: claude*] [📚 docs: gemini] --------+
@@ -225,10 +235,10 @@ Build these in order. Each one is usable on its own. Terminal management is the 
   |   📚 docs    3h    |                                                            |
   |   🧪 sandbox 2d    |                                                            |
   +--------------------+------------------------------------------------------------+
-  | Ctrl+A prefix: n new  w workspaces  1-9 switch  x close    main ^1 ~2 ?1 (git) |
+  | Ctrl+] prefix: n new  w workspaces  1-9 switch  x close    main ^1 ~2 ?1 (git) |
   +---------------------------------------------------------------------------------+
   ```
-  - **Left sidebar**: workspaces, most recently used first (from `state.json`), each with its icon and color. Enter opens a shell tab there; selecting one also offers "start claude/copilot/gemini/codex here".
+  - **Left sidebar**: workspaces, most recently used first (from `state.json`), each with its icon and color. Enter opens a menu: a shell, each installed CLI, or a profile, started in that folder.
   - **[+ New workspace] button** at the top of the sidebar: click it (mouse) or press the hotkey. It asks for name, folder (default: current), icon and color, then saves it the same way `termdock ws add` does.
   - **Bottom-right**: git status of the active tab's folder (`git::GitStatus` display), refreshed every few seconds on a background thread, never blocking the UI thread.
   - Tab titles use the workspace's icon and color.

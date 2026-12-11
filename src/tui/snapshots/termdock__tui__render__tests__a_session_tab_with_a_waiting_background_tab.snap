@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 2              │ 1 ✎ docs: shell ● │ 2 ★ api: shell │
+ + New workspace           │C:\work\api> bold
+›★  api                 now│
+ ✎  docs                now│
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+ Ctrl+] then: n new · w workspaces · 1-9 tab · x close · ? help

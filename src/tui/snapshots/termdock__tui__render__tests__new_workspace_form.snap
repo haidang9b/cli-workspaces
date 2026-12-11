@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+ New work┌ New workspace ───────────────────────────────────────────────────┐
+           │ Name     shop                                                    │
+ Save a fol│ Folder   /work/shop                                              │
+ in, then o│ Icon     rocket-ish                                              │
+           │ Color    purple ■■                                               │ you work
+           │                                                                  │
+           │ Preview  rocket-ish shop                                         │folder.
+           │                                                                  │
+           │ workspace name "shop!" is invalid                                │he real
+           │                                                                  │
+           │                                                                  │
+           │ Enter save · Tab/↑↓ next field · Esc cancel · Ctrl+U clear       │
+           └──────────────────────────────────────────────────────────────────┘
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

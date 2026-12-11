@@ -45,7 +45,10 @@ fn real_main() -> Result<i32> {
     let _log_guard = logging::init(&paths.logs_dir());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "termdock started");
 
-    match cli.command {
+    let Some(command) = cli.command else {
+        return termdock::tui::run(&paths);
+    };
+    match command {
         Command::Doctor(args) => doctor::cmd(&paths, args.json)?,
         Command::Run(args) => {
             return launcher::cmd(

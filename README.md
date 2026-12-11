@@ -1,8 +1,18 @@
 # termdock
 
-**Manage the terminals you run AI coding CLIs in.** Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI: termdock saves the folders you work in as named, colored workspaces, starts the real CLIs in the right place with the right settings, and shows you each folder's git repository and branch.
+**Manage the terminals you run AI coding CLIs in.** Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI: termdock gives them one window with your workspaces on the left, every session as a tab, and the git status in the corner. It saves the folders you work in as named, colored workspaces, starts the real CLIs in the right place with the right settings, and shows you each folder's git repository and branch.
 
 termdock **only manages terminals**. It never replaces a CLI, never talks to an AI service, never stores a key or token, and never types into a session for you. See [Safety and privacy](#safety-and-privacy).
+
+```
+ Workspaces 3              │ 1 ★ api: claude │ 2 ★ api: shell ● │ 3 ✎ docs: gemini … │
+ + New workspace           │
+›★  api                 2m │  ▐▛███▛█   Claude Code
+ ✎  docs                3h │  (the real CLI's screen, exactly as it draws it)
+ 🧪 scratch             2d │
+                           │  ❯ _
+ Ctrl+] then: n new · w workspaces · 1-9 tab · x close · ? help    shop (api) main ^1 ~2 ?1
+```
 
 ```
 > termdock ws list
@@ -20,7 +30,7 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 | Workspaces: named folders with icon + color, recent first, repo + branch | ✅ ready |
 | `run`: start a CLI with a profile and/or in a workspace | ✅ ready |
 | Profiles: start folder, separate config folder, args, plain env vars | ✅ ready |
-| Multi-session terminal UI: tabs, workspace sidebar, git status bottom-right | 🚧 next |
+| Terminal manager (`termdock`): workspace list, session tabs, git status bottom-right | ✅ ready |
 | Session history across CLIs, search, resume | planned |
 | Sync instructions and MCP servers to every CLI | planned |
 
@@ -67,7 +77,46 @@ termdock ws open shop
 
 :: Start Claude Code in that workspace's folder
 termdock run claude -w shop
+
+:: Or do all of it in one window: the terminal manager
+termdock
 ```
+
+## The terminal manager
+
+Run `termdock` with no command. termdock draws the frame; the middle is the real terminal of the session you're looking at.
+
+- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. **+ New workspace** asks for a name, a folder (the current one by default), an icon and a color; ←/→ browse the built-in icons and colors, and a preview shows the result. It saves exactly like `termdock ws add`.
+- **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended (press `r` to restart it, `x` to close it).
+- **Middle: the session.** Every key you press goes straight to the program, except the prefix key. A multi-line paste arrives as one paste, so a long prompt isn't sent line by line. Shift+Enter sends a line feed, which claude, gemini and codex take as "new line".
+- **Bottom right: git.** The repository and status of the active tab's folder (or of the selected workspace while you're in the list), refreshed every 3 seconds. The marks are the same as in [Repository and branch](#repository-and-branch).
+
+### Keys
+
+Press **Ctrl+]**, let go, then:
+
+| Key | Does |
+|---|---|
+| `n` | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
+| `w` | Go to the workspace list |
+| `a` | New workspace |
+| `1`-`9` | Go to tab 1-9 |
+| `←` `→` | Previous / next tab |
+| `x` | Close the tab (asks first if its program is still running) |
+| `r` | Restart a tab whose program ended |
+| `b` | Show / hide the workspace list |
+| `[` | Scroll back through the session's history: ↑↓ PgUp PgDn Home End, any other key returns |
+| `?` | Show the keys |
+| `q` | Quit (asks first if anything is still running) |
+| `Ctrl+]` | Send Ctrl+] itself to the program |
+
+In the workspace list: ↑/↓ choose, Enter open, `a` new workspace, Esc back to the tab, `q` quit.
+
+**Mouse:** click workspaces, **+ New workspace**, tabs and menu items. The wheel scrolls a session's history, or goes to the program if the program uses the mouse. Hold **Shift** while dragging to select text.
+
+Don't like Ctrl+]? Set `prefix` in the [`[tui]` settings](#files-and-settings), for example `"ctrl+q"`.
+
+Quitting termdock ends the programs in its tabs. Claude Code saves conversations as it goes, so `claude --resume` brings one back.
 
 ## Workspaces
 
@@ -207,7 +256,13 @@ color = "#a855f7"
 tool = "claude"
 config_dir = 'D:\claude-work'
 args = ["--verbose"]
+
+[tui]
+prefix = "ctrl+q"    # key that starts a command in the terminal manager (default "ctrl+]")
+shell = "pwsh"       # shell for shell tabs and `ws open --here` (default: %COMSPEC%, i.e. cmd.exe)
 ```
+
+`prefix` can be Ctrl plus a letter, `space`, or one of `\ ] ^ _`. Keys programs need (Ctrl+C, Ctrl+D, Enter, Tab, Backspace) aren't allowed.
 
 Environment variables:
 
@@ -225,7 +280,7 @@ termdock is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exac
 - **No AI or API traffic.** termdock makes no network calls at all.
 - **No credentials.** It never reads, copies or reuses a CLI's login files or tokens. Each CLI logs in by itself.
 - **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles refuse them.
-- **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you.
+- **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you. The only bytes it sends a program on its own are the standard answers every terminal gives when a program asks (cursor position, terminal type). Windows' console needs them to start.
 - **Read-only where it matters.** git is only read; the CLIs' config and session files are only checked for existence.
 - **Local only.** Everything stays on your machine.
 
@@ -238,6 +293,12 @@ termdock is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exac
 **`ws open` doesn't open a new tab.** New tabs need Windows Terminal (it sets `WT_SESSION`) with `wt.exe` on PATH. Otherwise the shell opens in the current window.
 
 **The repository column shows `-` or `(git not found)`.** The folder isn't in a git repository, or `git` isn't on PATH.
+
+**Ctrl+] does nothing in the terminal manager.** Some terminals or keyboard layouts don't send it. Pick another key with `prefix` under `[tui]` in `config.toml`. In VS Code's terminal, avoid `ctrl+q`, which VS Code keeps for itself on Windows.
+
+**`termdock` says it needs an interactive terminal.** The terminal manager only runs in a real terminal window, not with its output piped or redirected. Use a subcommand in scripts.
+
+**A program in a tab looks wrong.** Press Ctrl+] then `b` to give it the full width, and check the log in `%LOCALAPPDATA%\termdock\logs\` (run with `TERMDOCK_LOG=debug` for more). As a workaround, `termdock run <tool>` or `termdock ws open` give the program the whole terminal.
 
 **`'build.cmd' is not recognized`.** Some shells (including Claude Code's) set `NoDefaultCurrentDirectoryInExePath`, so call it as `.\build.cmd`.
 

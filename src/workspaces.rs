@@ -213,6 +213,27 @@ pub struct WorkspaceOptions {
 
 /// Save a folder (default: the current one) as a workspace.
 pub fn add(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<()> {
+    let created = create(paths, name, options)?;
+    println!(
+        "Saved workspace {} -> {}",
+        created.workspace.label(name),
+        created.workspace.dir.display()
+    );
+    if !created.same_folder_as.is_empty() {
+        println!("Same folder as: {}", created.same_folder_as.join(", "));
+    }
+    Ok(())
+}
+
+/// A workspace that was just saved.
+pub struct Created {
+    pub workspace: Workspace,
+    /// Other workspaces pointing at the same folder.
+    pub same_folder_as: Vec<String>,
+}
+
+/// Save a new workspace without printing anything. Shared by `ws add` and the TUI.
+pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Created> {
     validate_workspace_name(name)?;
     let config = Config::load(&paths.config_file())?;
     ensure!(
@@ -229,21 +250,16 @@ pub fn add(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<()> {
     file.set_workspace(name, &workspace)?;
     file.save()?;
     mark_used(paths, name);
-    let shared = config
+    let same_folder_as = config
         .workspaces
         .iter()
         .filter(|(_, other)| other.dir == workspace.dir)
-        .map(|(other, _)| other.as_str())
-        .collect::<Vec<_>>();
-    println!(
-        "Saved workspace {} -> {}",
-        workspace.label(name),
-        workspace.dir.display()
-    );
-    if !shared.is_empty() {
-        println!("Same folder as: {}", shared.join(", "));
-    }
-    Ok(())
+        .map(|(other, _)| other.clone())
+        .collect();
+    Ok(Created {
+        workspace,
+        same_folder_as,
+    })
 }
 
 pub struct SetOptions {
@@ -331,7 +347,7 @@ pub fn open(paths: &Paths, name: &str, here: bool) -> Result<i32> {
         return Ok(status.code().unwrap_or(1));
     }
 
-    let mut shell = Command::new(default_shell());
+    let mut shell = Command::new(shell_program(&config, paths)?);
     shell
         .current_dir(&workspace.dir)
         .env("TERMDOCK_WORKSPACE", name);
@@ -378,12 +394,32 @@ pub fn wt_new_tab_args(name: &str, workspace: &Workspace) -> Vec<OsString> {
     args
 }
 
-fn default_shell() -> OsString {
-    if cfg!(windows) {
+/// The shell to start: `[tui] shell` from the config if set, otherwise
+/// `%COMSPEC%` on Windows and `$SHELL` elsewhere.
+pub fn shell_program(config: &Config, paths: &Paths) -> Result<PathBuf> {
+    if let Some(shell) = &config.tui.shell {
+        let as_path = PathBuf::from(shell);
+        if as_path.is_absolute() {
+            ensure!(
+                as_path.is_file(),
+                "shell {shell:?} (from [tui] shell) doesn't exist"
+            );
+            return Ok(as_path);
+        }
+        return detect::find_binary(shell, paths)
+            .with_context(|| format!("shell {shell:?} (from [tui] shell) isn't on PATH"));
+    }
+    let fallback = if cfg!(windows) {
         std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into())
     } else {
         std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
+    };
+    let fallback = PathBuf::from(fallback);
+    if fallback.is_absolute() {
+        return Ok(fallback);
     }
+    let name = fallback.to_string_lossy().into_owned();
+    detect::find_binary(&name, paths).with_context(|| format!("shell {name:?} isn't on PATH"))
 }
 
 /// Make `dir` absolute (relative to `cwd`) and check it is a folder.

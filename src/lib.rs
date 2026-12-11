@@ -16,6 +16,8 @@ pub mod launcher;
 pub mod logging;
 pub mod paths;
 pub mod profiles;
+pub mod pty;
 pub mod state;
 pub mod term;
+pub mod tui;
 pub mod workspaces;

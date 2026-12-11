@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+ New workspace           │
+                           │
+ Save a folder you work    │  termdock
+ in, then open it here.    │
+                           │  Press Enter on  + New workspace  to save a folder you work
+                           │  in.
+                           │  Or press Ctrl+] then n to start a session in any folder.
+                           │
+                           │  Ctrl+] then ? shows every command. Sessions are the real
+                           │  CLIs, untouched.
+                           │
+                           │
+                           │
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

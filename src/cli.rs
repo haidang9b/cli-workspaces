@@ -17,12 +17,14 @@ use crate::profiles::parse_env_pair;
     long_about = "termdock launches and organizes the real AI coding CLIs \
                   (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). \
                   It never replaces them, never calls a model API, and never \
-                  touches their login credentials.",
-    arg_required_else_help = true
+                  touches their login credentials.\n\n\
+                  Run `termdock` with no command to open the terminal manager: \
+                  your workspaces on the left, sessions as tabs, git status in the corner."
 )]
 pub struct Cli {
+    /// Leave out to open the terminal manager (TUI).
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -183,7 +185,7 @@ mod tests {
     fn run_passes_args_after_double_dash() {
         let cli =
             Cli::try_parse_from(["termdock", "run", "claude", "--", "--resume", "x"]).unwrap();
-        let Command::Run(run) = cli.command else {
+        let Some(Command::Run(run)) = cli.command else {
             panic!("expected run")
         };
         assert_eq!(run.tool, Some(ToolId::Claude));
@@ -191,9 +193,15 @@ mod tests {
     }
 
     #[test]
+    fn no_command_means_the_tui() {
+        let cli = Cli::try_parse_from(["termdock"]).unwrap();
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
     fn ws_is_an_alias_for_workspace() {
         let cli = Cli::try_parse_from(["termdock", "ws", "rename", "a", "b"]).unwrap();
-        let Command::Workspace(ws) = cli.command else {
+        let Some(Command::Workspace(ws)) = cli.command else {
             panic!("expected workspace")
         };
         assert!(matches!(ws.command, WorkspaceCommand::Rename { .. }));
