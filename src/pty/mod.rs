@@ -87,9 +87,10 @@ pub enum PtyError {
     UnsafeArgument { program: String, arg: String },
 }
 
-/// A running (or finished) program and the screen it has drawn.
-pub struct Session {
-    parser: vt100::Parser<Responder>,
+/// A program running in a pseudo-terminal: raw bytes in and out. The desktop
+/// app uses this directly (xterm.js does the terminal emulation there); the
+/// TUI wraps it in a [`Session`] that keeps a screen.
+pub struct Pty {
     io: Option<Io>,
     exit_code: Option<u32>,
 }
@@ -100,7 +101,7 @@ struct Io {
     input: mpsc::Sender<Vec<u8>>,
 }
 
-impl Session {
+impl Pty {
     /// Start `spec` in a new pseudo-terminal. `on_event` runs on the reader
     /// thread. `node` is used to run npm `.cmd` shims directly on Windows.
     pub fn spawn(
@@ -172,53 +173,25 @@ impl Session {
             .map_err(|err| PtyError::Open(err.to_string()))?;
 
         tracing::info!(program = %program.display(), cwd = %spec.cwd.display(), "session started");
-        let mut session = Self::detached(size);
-        session.io = Some(Io {
-            master: pair.master,
-            child,
-            input,
-        });
-        Ok(session)
-    }
-
-    /// A screen with no program behind it. Used by tests.
-    pub fn detached(size: Size) -> Self {
-        let (rows, cols) = size.nonzero();
-        Self {
-            parser: vt100::Parser::new_with_callbacks(
-                rows,
-                cols,
-                SCROLLBACK_LINES,
-                Responder::default(),
-            ),
-            io: None,
+        Ok(Self {
+            io: Some(Io {
+                master: pair.master,
+                child,
+                input,
+            }),
             exit_code: None,
-        }
-    }
-
-    /// Feed program output into the screen, and answer any terminal queries in it.
-    pub fn feed(&mut self, bytes: &[u8]) {
-        self.parser.process(bytes);
-        let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
-        if !replies.is_empty() {
-            self.send(replies);
-        }
+        })
     }
 
     /// Write input to the program.
-    pub fn send(&mut self, bytes: Vec<u8>) {
+    pub fn send(&self, bytes: Vec<u8>) {
         if let Some(io) = &self.io {
             // A closed writer means the program is gone; the exit shows up in `try_wait`.
             let _ = io.input.send(bytes);
         }
     }
 
-    pub fn resize(&mut self, size: Size) {
-        let (rows, cols) = size.nonzero();
-        if self.parser.screen().size() == (rows, cols) {
-            return;
-        }
-        self.parser.set_size(rows, cols);
+    pub fn resize(&self, size: Size) {
         if let Some(io) = &self.io
             && let Err(err) = io.master.resize(size.pty())
         {
@@ -254,6 +227,90 @@ impl Session {
                 .spawn(move || drop(io));
         }
     }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// A program in a pseudo-terminal plus the screen it has drawn (for the TUI).
+pub struct Session {
+    parser: vt100::Parser<Responder>,
+    pty: Option<Pty>,
+}
+
+impl Session {
+    /// Start `spec`; see [`Pty::spawn`].
+    pub fn spawn(
+        spec: &SpawnSpec,
+        size: Size,
+        node: Option<&Path>,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> Result<Self, PtyError> {
+        let pty = Pty::spawn(spec, size, node, on_event)?;
+        let mut session = Self::detached(size);
+        session.pty = Some(pty);
+        Ok(session)
+    }
+
+    /// A screen with no program behind it. Used by tests.
+    pub fn detached(size: Size) -> Self {
+        let (rows, cols) = size.nonzero();
+        Self {
+            parser: vt100::Parser::new_with_callbacks(
+                rows,
+                cols,
+                SCROLLBACK_LINES,
+                Responder::default(),
+            ),
+            pty: None,
+        }
+    }
+
+    /// Feed program output into the screen, and answer any terminal queries in it.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.process(bytes);
+        let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
+        if !replies.is_empty() {
+            self.send(replies);
+        }
+    }
+
+    /// Write input to the program.
+    pub fn send(&mut self, bytes: Vec<u8>) {
+        if let Some(pty) = &self.pty {
+            pty.send(bytes);
+        }
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        let (rows, cols) = size.nonzero();
+        if self.parser.screen().size() == (rows, cols) {
+            return;
+        }
+        self.parser.set_size(rows, cols);
+        if let Some(pty) = &self.pty {
+            pty.resize(size);
+        }
+    }
+
+    /// The exit code once the program has ended.
+    pub fn try_wait(&mut self) -> Option<u32> {
+        self.pty.as_mut().and_then(Pty::try_wait)
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        self.pty.as_mut().is_some_and(Pty::is_running)
+    }
+
+    /// End the program; the screen stays.
+    pub fn close(&mut self) {
+        if let Some(pty) = &mut self.pty {
+            pty.close();
+        }
+    }
 
     pub fn screen(&self) -> &vt100::Screen {
         self.parser.screen()
@@ -275,12 +332,6 @@ impl Session {
     /// The folder the program last reported as current (OSC 7 or OSC 9;9).
     pub fn reported_cwd(&self) -> Option<&Path> {
         self.parser.callbacks().cwd.as_deref()
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.close();
     }
 }
 

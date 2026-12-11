@@ -6,15 +6,91 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 
 use crate::adapters::{self, Adapter, ToolId};
 use crate::config::{Config, Profile};
 use crate::detect;
 use crate::paths::Paths;
+use crate::pty::SpawnSpec;
+use crate::workspaces;
+
+/// What a terminal session runs: a plain shell, or a CLI (optionally with a profile).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Launch {
+    Shell,
+    Tool {
+        tool: ToolId,
+        #[serde(default)]
+        profile: Option<String>,
+    },
+}
+
+impl Launch {
+    /// "shell", "claude", "claude:work"
+    pub fn label(&self) -> String {
+        match self {
+            Launch::Shell => "shell".to_owned(),
+            Launch::Tool {
+                tool,
+                profile: None,
+            } => tool.to_string(),
+            Launch::Tool {
+                tool,
+                profile: Some(profile),
+            } => format!("{tool}:{profile}"),
+        }
+    }
+}
+
+/// What to start for `launch` in `dir`, for a terminal session (TUI tab or
+/// desktop tab). The folder always wins over a profile's `cwd`. Shells get
+/// `TERMDOCK_WORKSPACE` when they belong to a workspace.
+pub fn session_spec(
+    paths: &Paths,
+    config: &Config,
+    dir: &Path,
+    workspace: Option<&str>,
+    launch: &Launch,
+) -> Result<SpawnSpec> {
+    let mut env: Vec<(String, OsString)> = Vec::new();
+    if let Some(name) = workspace {
+        env.push(("TERMDOCK_WORKSPACE".to_owned(), name.into()));
+    }
+    match launch {
+        Launch::Shell => Ok(SpawnSpec {
+            program: workspaces::shell_program(config, paths)?,
+            args: Vec::new(),
+            cwd: dir.to_path_buf(),
+            env,
+        }),
+        Launch::Tool { tool, profile } => {
+            let profile = profile
+                .as_deref()
+                .map(|name| config.profile(name).map(|p| (name, p)))
+                .transpose()?;
+            let plan = plan(Some(*tool), profile, &[], |adapter| {
+                detect::find_binary(adapter.binary_name(), paths)
+            })?;
+            if let Some(dir) = profile.and_then(|(_, p)| p.config_dir.as_ref()) {
+                // First run with a new config dir: the tool runs its own login inside it.
+                fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            }
+            env.extend(plan.env);
+            Ok(SpawnSpec {
+                program: plan.program,
+                args: plan.args,
+                cwd: dir.to_path_buf(),
+                env,
+            })
+        }
+    }
+}
 
 /// Everything needed to start one tool process.
 #[derive(Debug)]

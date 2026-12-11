@@ -1,0 +1,58 @@
+// The window's own title bar (the native one is turned off in tauri.conf.json),
+// styled like VS Code's: icon and name on the left, what you're looking at in
+// the middle, a sidebar toggle, and minimize / maximize / close on the right.
+// Dragging the empty parts moves the window and double-clicking maximizes it
+// (Tauri's data-tauri-drag-region). Close goes through the normal close
+// request, so termdock still asks before ending running sessions.
+
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+
+const $ = (id) => document.getElementById(id);
+
+let shownTitle = null;
+
+/** Wire the buttons. `onToggleSidebar` is app.js's sidebar toggle. */
+export function initTitlebar({ onToggleSidebar }) {
+  const press = (id, action) => {
+    const button = $(id);
+    // Keep focus where it was (usually a terminal) when a title bar button is clicked.
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => {
+      Promise.resolve(action()).catch((err) => console.error(`title bar: ${id}`, err));
+    });
+  };
+  press('win-min', () => appWindow.minimize());
+  press('win-max', () => appWindow.toggleMaximize());
+  press('win-close', () => appWindow.close());
+  press('toggle-sidebar', () => onToggleSidebar());
+
+  const syncMaximized = async () => {
+    const maximized = await appWindow.isMaximized();
+    document.body.classList.toggle('maximized', maximized);
+    const label = maximized ? 'Restore' : 'Maximize';
+    $('win-max').title = label;
+    $('win-max').setAttribute('aria-label', label);
+  };
+  appWindow.onResized(() => {
+    syncMaximized().catch(() => {});
+  });
+  syncMaximized().catch(() => {});
+
+  // Dim the title bar while another window is active, like native ones.
+  const syncFocus = () => document.body.classList.toggle('window-inactive', !document.hasFocus());
+  window.addEventListener('focus', syncFocus);
+  window.addEventListener('blur', syncFocus);
+  syncFocus();
+}
+
+/**
+ * Show what the user is looking at, e.g. "api: claude — D:\code\api", in the
+ * title bar and as the window title (taskbar, Alt+Tab).
+ */
+export function setContextTitle(text) {
+  if (text === shownTitle) return;
+  shownTitle = text;
+  $('titlebar-title').textContent = text;
+  $('titlebar-title').title = text;
+  appWindow.setTitle(text ? `${text} — termdock` : 'termdock').catch(() => {});
+}

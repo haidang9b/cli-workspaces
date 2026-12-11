@@ -2,7 +2,9 @@
 rem termdock build helper, for cmd.exe.
 rem   build.cmd                 debug build
 rem   build.cmd release         release build  -> target\release\termdock.exe
+rem   build.cmd app             release build of the desktop window -> target\release\termdock-app.exe
 rem   build.cmd run [args]      cargo run -- [args]
+rem   build.cmd run-app         build and open the desktop window (debug)
 rem   build.cmd test [name]     cargo test [name]
 rem   build.cmd fmt             cargo fmt
 rem   build.cmd check           fmt --check + clippy -D warnings + test
@@ -34,12 +36,14 @@ goto collect
 :dispatch
 if /i "%TASK%"=="build"   goto build
 if /i "%TASK%"=="release" goto release
+if /i "%TASK%"=="app"     goto app
 if /i "%TASK%"=="run"     goto run
+if /i "%TASK%"=="run-app" goto runapp
 if /i "%TASK%"=="test"    goto test
 if /i "%TASK%"=="fmt"     goto fmt
 if /i "%TASK%"=="check"   goto check
 if /i "%TASK%"=="clean"   goto clean
-echo Unknown task "%TASK%". Use: build, release, run, test, fmt, check, clean
+echo Unknown task "%TASK%". Use: build, release, app, run, run-app, test, fmt, check, clean
 exit /b 1
 
 :build
@@ -50,8 +54,16 @@ exit /b %errorlevel%
 cargo build --release%ARGS%
 exit /b %errorlevel%
 
+:app
+cargo build --release -p termdock-app%ARGS%
+exit /b %errorlevel%
+
 :run
 cargo run --%ARGS%
+exit /b %errorlevel%
+
+:runapp
+cargo run -p termdock-app%ARGS%
 exit /b %errorlevel%
 
 :test
@@ -66,9 +78,9 @@ exit /b %errorlevel%
 echo == cargo fmt --check
 cargo fmt --all -- --check || exit /b 1
 echo == cargo clippy
-cargo clippy --all-targets -- -D warnings || exit /b 1
+cargo clippy --workspace --all-targets -- -D warnings || exit /b 1
 echo == cargo test
-cargo test || exit /b 1
+cargo test --workspace || exit /b 1
 echo == all checks passed
 exit /b 0
 

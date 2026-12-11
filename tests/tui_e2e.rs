@@ -22,7 +22,7 @@ impl Driver {
     fn start(home: &std::path::Path, cwd: &std::path::Path) -> Self {
         let spec = SpawnSpec {
             program: PathBuf::from(env!("CARGO_BIN_EXE_termdock")),
-            args: Vec::<OsString>::new(),
+            args: vec![OsString::from("tui")],
             cwd: cwd.to_path_buf(),
             env: vec![("TERMDOCK_HOME".into(), home.as_os_str().to_owned())],
         };

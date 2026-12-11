@@ -4,9 +4,12 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-**termdock** is a single Rust binary that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It has five features:
+**termdock** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`termdock`, which also has an in-terminal TUI) and a **desktop window** (`termdock-app`, Tauri). It has five features:
 
-1. **Multi-session TUI** (done; `termdock` with no command): a managing frame around real terminals. Workspaces on the left with a **+ New workspace** button, sessions as tabs on top, git status of the active tab's folder in the bottom-right corner, and the focused session's real terminal in the middle. Tabs show which session is waiting for input.
+1. **Terminal manager** (done), in two forms sharing one core:
+   - **Desktop window** (`termdock-app`; `termdock` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top, git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
+   - **TUI** (`termdock tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
+   Tabs show which session is waiting for input.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace only remembers a folder: opening one starts a plain shell there (a colored Windows Terminal tab when possible), never an AI CLI. `termdock run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `termdock run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
@@ -32,7 +35,7 @@ termdock must look, to every provider, exactly like the user running the officia
 
 Primary platform: **Windows 11** (PowerShell / Windows Terminal). It must also build and run on Linux and macOS.
 
-Status: M0 (doctor), M1 (launcher + profiles), M1.5 (workspaces) and M2 (the TUI) are done and tested. Next is M3, session history.
+Status: M0 (doctor), M1 (launcher + profiles), M1.5 (workspaces), M2 (the TUI) and M2.5 (the desktop window) are done. Next is M3, session history.
 
 ### Why Rust
 Chosen for runtime performance in the TUI. It has no GC pauses while relaying PTY output, uses little memory per session, and has mature crates for PTYs (`portable-pty`, from WezTerm, with solid Windows ConPTY support) and terminal emulation (`vt100`). The cost is slower compiles and a steeper learning curve than Go, and we accept it.
@@ -58,11 +61,13 @@ Builds run from **cmd** (Command Prompt) through `build.cmd`. The commands are t
 ```cmd
 build.cmd                    :: cargo build (debug)
 build.cmd release            :: cargo build --release  -> target\release\termdock.exe
+build.cmd app                :: desktop window, release -> target\release\termdock-app.exe
 build.cmd run doctor         :: cargo run -- doctor   (anything after "run" goes to termdock)
+build.cmd run-app            :: build and open the desktop window (debug build, with a console)
 build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
 build.cmd fmt                :: cargo fmt
-build.cmd check              :: fmt --check + clippy -D warnings + test (run before calling a task done)
+build.cmd check              :: fmt --check + clippy -D warnings + test, both crates (run before calling a task done)
 ```
 
 From the Bash tool, call it as `cmd.exe //d //c ".\\build.cmd <args>"`. Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`, so cmd won't run a script from the current folder unless it's written `.\build.cmd`.
@@ -80,7 +85,8 @@ termdock ws list | show <n> | icons | colors
 termdock ws add <n> [DIR] [--icon I] [--color C] | set <n> [--dir] [--icon|--no-icon] [--color|--no-color]
 termdock ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
 termdock config path
-termdock                                 # the TUI (no command)
+termdock tui                             # the terminal manager inside this terminal
+termdock                                 # (no command) opens the desktop window, termdock-app
 # planned
 termdock history [query] [--tool T] [--project DIR]   # M3
 termdock resume <session-id>             # M3
@@ -89,7 +95,11 @@ termdock sync [--tool T] [--apply]       # M4, dry-run diff by default
 
 ## Architecture
 
-Start as **one binary crate**. Split it into a Cargo workspace (core lib / tui / bin) only if compile times become painful.
+A Cargo workspace with two crates:
+- the root crate `termdock`: the core library (everything below in `src/`) plus the CLI/TUI binary;
+- `desktop/` (`termdock-app`): the Tauri 2 window. It depends on the core library and adds only the window
+  glue, so the CLI never pulls in the GUI stack. The desktop binary is a separate exe because it uses the
+  Windows GUI subsystem (no console window) and the CLI must stay a console program.
 
 ```
 src/
@@ -120,6 +130,20 @@ src/
   history/       # (M3) tool session files -> common SessionMeta; search; resume
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
+tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
+
+desktop/                 # termdock-app (Tauri 2)
+  src/main.rs    # window setup, exit-poll thread (emits `session-exit`), close-with-running-sessions guard
+  src/api.rs     # #[tauri::command]s: overview, save/remove workspace, pick_folder, git_status, sessions
+  src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
+  tauri.conf.json (decorations off: the UI draws its own title bar), icons/
+  capabilities/default.json  # core:default + the window calls the title bar needs (minimize,
+                 #   toggle-maximize, close, start-dragging, set-title). Nothing else.
+  ui/            # plain HTML/CSS/JS ES modules, no bundler. ui/README.md is the contract between them:
+                 # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
+                 # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
+                 # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
+                 # min/max/close, window title), style.css, vendor/xterm/ (xterm.js 6, vendored, MIT)
 ```
 
 termdock's own files (via `directories::BaseDirs`):
@@ -146,7 +170,12 @@ pub trait Adapter {
 Adding a CLI means adding one adapter file and registering it in `adapters::all()`. No other module should need to change.
 
 ### Threading model
-No async runtime in v1. Each PTY session gets a reader thread that sends output bytes over a channel to the TUI thread. The TUI thread owns all state, feeds the bytes into that session's `vt100::Parser`, and redraws. Add tokio only when there is a concrete need.
+Desktop: Tauri runs its own async runtime. Commands that block (git, folder picker, spawning) are `async` and
+use `spawn_blocking` where needed; sync commands run on the main thread, so keep them trivial (write/resize).
+Each session has a reader thread (portable-pty) feeding a batching thread that sends raw bytes over a Tauri
+`Channel` (ordered); xterm.js does all terminal emulation in the window. One thread polls for exits.
+
+CLI/TUI: no async runtime in v1. Each PTY session gets a reader thread that sends output bytes over a channel to the TUI thread. The TUI thread owns all state, feeds the bytes into that session's `vt100::Parser`, and redraws. Add tokio only when there is a concrete need.
 
 ## Tool facts
 
@@ -206,6 +235,26 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - "Waiting for input" detection is a heuristic in `tui/activity.rs`: new output you haven't seen, then quiet for 1.5 s, or a BEL. Keep it in one place so it can be tuned. An adapter `idle_hint` can be added later.
 - Tests: `render.rs` snapshot tests (insta, `src/tui/snapshots/`) for frames; `tests/tui_e2e.rs` runs the real binary in a PTY, creates a workspace, opens a shell tab, runs `echo`, and quits. Run it with `-- --nocapture` to see the screens.
 
+### Desktop window
+- Same hard rules as everything else. The UI writes to a session only what xterm.js emits from `onData` /
+  `onBinary` (the user's keys and pastes, and xterm.js's standard answers to terminal queries, which ConPTY
+  needs at startup). No buttons or features that send text to a session.
+- No network: the CSP allows only `'self'` and Tauri IPC. No CDNs, web fonts or remote images. xterm.js is vendored.
+- Workspace names, folders, profile names and program titles are untrusted text in the UI: build DOM with
+  `textContent`, never `innerHTML` with data. No inline scripts or handlers (CSP).
+- Every workspace change goes through the same library functions as the CLI (`workspaces::create / update /
+  rename_quietly / forget`), so validation and the no-secrets rules are identical.
+- Commands that capture output (`detect::capture`, used for git and versions) set `CREATE_NO_WINDOW`, or every
+  git call from the GUI process would flash a console window.
+- The native title bar is off (`decorations: false`); `ui/titlebar.js` draws a VS Code-style one. Its close
+  button goes through the normal close request, so the running-sessions guard in `main.rs` still applies.
+  Tauri keeps edge resizing and the shadow for frameless windows on Windows.
+- App shortcuts are Ctrl+Shift+letter (like Windows Terminal) plus Ctrl+Tab / Ctrl+1-9, handled in a
+  capture-phase listener so the terminal never sees them. Ctrl+C copies only when there's a selection.
+- After a page reload the old sessions are unreachable, so the UI calls `reset_sessions` at start.
+- Test the real window by launching it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`
+  and driving it over the Chrome DevTools Protocol (evaluate JS, dispatch keys, take screenshots).
+
 ### Parsing session files
 The formats are undocumented and change. Parse line by line, skip lines that fail (log them at `debug`), and keep going. One bad file must never fail the whole index. Test against fixtures in `tests/fixtures/<tool>/`, and scrub them of real content first.
 
@@ -217,7 +266,7 @@ The formats are undocumented and change. Parse line by line, skip lines that fai
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode only), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode only), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons vendored in `desktop/ui/vendor/xterm`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 
@@ -242,5 +291,6 @@ Build these in order. Each one is usable on its own. Terminal management is the 
   - **[+ New workspace] button** at the top of the sidebar: click it (mouse) or press the hotkey. It asks for name, folder (default: current), icon and color, then saves it the same way `termdock ws add` does.
   - **Bottom-right**: git status of the active tab's folder (`git::GitStatus` display), refreshed every few seconds on a background thread, never blocking the UI thread.
   - Tab titles use the workspace's icon and color.
-- **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a TUI history panel that opens a resumed session in a new tab. Start with an in-memory scan.
+- **M2.5 Desktop window** (done): `termdock-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `termdock` with no command opens it; the TUI moved to `termdock tui`.
+- **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a history panel (desktop and TUI) that opens a resumed session in a new tab. Start with an in-memory scan.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

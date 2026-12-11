@@ -18,17 +18,20 @@ use crate::profiles::parse_env_pair;
                   (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). \
                   It never replaces them, never calls a model API, and never \
                   touches their login credentials.\n\n\
-                  Run `termdock` with no command to open the terminal manager: \
-                  your workspaces on the left, sessions as tabs, git status in the corner."
+                  Run `termdock` with no command to open the termdock window: \
+                  your workspaces on the left, sessions as tabs, git status in the corner. \
+                  `termdock tui` opens the same thing inside this terminal."
 )]
 pub struct Cli {
-    /// Leave out to open the terminal manager (TUI).
+    /// Leave out to open the termdock desktop window.
     #[command(subcommand)]
     pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Open the terminal manager inside this terminal (workspaces, tabs, git status)
+    Tui,
     /// Show which AI CLIs are installed, their versions, and where they keep config and sessions
     Doctor(DoctorArgs),
     /// Start a CLI in this terminal, optionally with a profile
@@ -193,9 +196,11 @@ mod tests {
     }
 
     #[test]
-    fn no_command_means_the_tui() {
+    fn no_command_means_the_desktop_app_and_tui_is_a_command() {
         let cli = Cli::try_parse_from(["termdock"]).unwrap();
         assert!(cli.command.is_none());
+        let cli = Cli::try_parse_from(["termdock", "tui"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Tui)));
     }
 
     #[test]

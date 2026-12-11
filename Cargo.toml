@@ -34,6 +34,10 @@ which = "8.0.7"
 insta = "1.49.0"
 tempfile = "3.27.0"
 
+[workspace]
+# The desktop app lives in its own crate so the CLI doesn't pull in the GUI stack.
+members = ["desktop"]
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

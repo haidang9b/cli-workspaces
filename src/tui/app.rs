@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -21,9 +21,9 @@ use crate::color::Rgb;
 use crate::config::Config;
 use crate::detect;
 use crate::git;
-use crate::launcher;
+use crate::launcher::{self, Launch};
 use crate::paths::Paths;
-use crate::pty::{self, Session, Size, SpawnSpec};
+use crate::pty::{self, Session, Size};
 use crate::state::State;
 use crate::workspaces::{self, WorkspaceOptions};
 
@@ -73,32 +73,6 @@ pub struct Target {
     pub name: String,
     pub icon: Option<String>,
     pub rgb: Option<Rgb>,
-}
-
-/// What a session runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Launch {
-    Shell,
-    Tool {
-        tool: ToolId,
-        profile: Option<String>,
-    },
-}
-
-impl Launch {
-    pub fn label(&self) -> String {
-        match self {
-            Launch::Shell => "shell".to_owned(),
-            Launch::Tool {
-                tool,
-                profile: None,
-            } => tool.to_string(),
-            Launch::Tool {
-                tool,
-                profile: Some(profile),
-            } => format!("{tool}:{profile}"),
-        }
-    }
 }
 
 pub struct Tab {
@@ -1047,40 +1021,13 @@ impl App {
     }
 
     fn spawn(&self, id: u64, target: &Target, launch: &Launch) -> Result<Session> {
-        let mut env: Vec<(String, std::ffi::OsString)> = Vec::new();
-        if let Some(name) = &target.workspace {
-            env.push(("TERMDOCK_WORKSPACE".to_owned(), name.into()));
-        }
-        let spec = match launch {
-            Launch::Shell => SpawnSpec {
-                program: workspaces::shell_program(&self.config, &self.paths)?,
-                args: Vec::new(),
-                cwd: target.dir.clone(),
-                env,
-            },
-            Launch::Tool { tool, profile } => {
-                let profile = profile
-                    .as_deref()
-                    .map(|name| self.config.profile(name).map(|p| (name, p)))
-                    .transpose()?;
-                let plan = launcher::plan(Some(*tool), profile, &[], |adapter| {
-                    detect::find_binary(adapter.binary_name(), &self.paths)
-                })?;
-                if let Some(dir) = profile.and_then(|(_, p)| p.config_dir.as_ref()) {
-                    // First run with a new config dir: the tool runs its own login inside it.
-                    fs::create_dir_all(dir)
-                        .with_context(|| format!("creating {}", dir.display()))?;
-                }
-                env.extend(plan.env);
-                // The folder picked in the TUI wins over a profile's cwd.
-                SpawnSpec {
-                    program: plan.program,
-                    args: plan.args,
-                    cwd: target.dir.clone(),
-                    env,
-                }
-            }
-        };
+        let spec = launcher::session_spec(
+            &self.paths,
+            &self.config,
+            &target.dir,
+            target.workspace.as_deref(),
+            launch,
+        )?;
         let tx = self.tx.clone();
         let session = Session::spawn(
             &spec,

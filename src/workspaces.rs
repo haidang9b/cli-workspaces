@@ -272,6 +272,13 @@ pub struct SetOptions {
 
 /// Change a workspace's folder, icon or color.
 pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
+    let workspace = update(paths, name, options)?;
+    println!("Updated workspace {}.", workspace.label(name));
+    Ok(())
+}
+
+/// Change a workspace's folder, icon or color without printing. Shared with the desktop app.
+pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspace> {
     let config = Config::load(&paths.config_file())?;
     let mut workspace = config.workspace(name)?.clone();
     if let Some(dir) = &options.dir {
@@ -292,25 +299,36 @@ pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
     let mut file = ConfigFile::open(&paths.config_file())?;
     file.set_workspace(name, &workspace)?;
     file.save()?;
-    println!("Updated workspace {}.", workspace.label(name));
-    Ok(())
+    Ok(workspace)
 }
 
 pub fn rename(paths: &Paths, old: &str, new: &str) -> Result<()> {
-    let mut file = ConfigFile::open(&paths.config_file())?;
-    file.rename_workspace(old, new)?;
-    file.save()?;
-    update_state(paths, |state| state.rename_workspace(old, new));
+    rename_quietly(paths, old, new)?;
     println!("Renamed workspace {old:?} to {new:?}.");
     Ok(())
 }
 
+/// Rename without printing; keeps the recent-list entry. Shared with the desktop app.
+pub fn rename_quietly(paths: &Paths, old: &str, new: &str) -> Result<()> {
+    let mut file = ConfigFile::open(&paths.config_file())?;
+    file.rename_workspace(old, new)?;
+    file.save()?;
+    update_state(paths, |state| state.rename_workspace(old, new));
+    Ok(())
+}
+
 pub fn remove(paths: &Paths, name: &str) -> Result<()> {
+    forget(paths, name)?;
+    println!("Forgot workspace {name:?}. The folder itself was not touched.");
+    Ok(())
+}
+
+/// Remove a workspace from the config without printing. The folder is never touched.
+pub fn forget(paths: &Paths, name: &str) -> Result<()> {
     let mut file = ConfigFile::open(&paths.config_file())?;
     ensure!(file.remove_workspace(name), "no workspace named {name:?}");
     file.save()?;
     update_state(paths, |state| state.forget_workspace(name));
-    println!("Forgot workspace {name:?}. The folder itself was not touched.");
     Ok(())
 }
 

@@ -30,7 +30,8 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 | Workspaces: named folders with icon + color, recent first, repo + branch | ✅ ready |
 | `run`: start a CLI with a profile and/or in a workspace | ✅ ready |
 | Profiles: start folder, separate config folder, args, plain env vars | ✅ ready |
-| Terminal manager (`termdock`): workspace list, session tabs, git status bottom-right | ✅ ready |
+| Desktop window (`termdock-app`, or just `termdock`): workspaces, session tabs, git status, real terminals inside | ✅ ready |
+| The same inside a terminal (`termdock tui`) | ✅ ready |
 | Session history across CLIs, search, resume | planned |
 | Sync instructions and MCP servers to every CLI | planned |
 
@@ -45,16 +46,20 @@ termdock is built from source. On Windows you need:
    ```
 3. **git** on PATH, for the repository and branch columns (optional).
 
-Then build and put `termdock.exe` somewhere on your PATH:
+Then build both programs and put them in the same folder on your PATH:
 
 ```cmd
 cd D:\Learning\bash-workspace
 .\build.cmd release
+.\build.cmd app
 copy target\release\termdock.exe %USERPROFILE%\.local\bin\
+copy target\release\termdock-app.exe %USERPROFILE%\.local\bin\
 termdock --version
 ```
 
-`%USERPROFILE%\.local\bin` is where Claude Code installs itself, so it's usually on PATH already. Any folder on PATH works.
+`%USERPROFILE%\.local\bin` is where Claude Code installs itself, so it's usually on PATH already. Any folder on PATH works. `termdock` looks for `termdock-app.exe` next to itself.
+
+The desktop window uses Microsoft Edge WebView2, which comes with Windows 11. The first `.\build.cmd app` takes a few minutes. To pin it to Start, right-click `termdock-app.exe` and choose **Pin to Start**.
 
 ## Quick start
 
@@ -78,13 +83,46 @@ termdock ws open shop
 :: Start Claude Code in that workspace's folder
 termdock run claude -w shop
 
-:: Or do all of it in one window: the terminal manager
+:: Or do all of it in one window
 termdock
+
+:: The same, inside this terminal
+termdock tui
 ```
 
-## The terminal manager
+## The desktop window
 
-Run `termdock` with no command. termdock draws the frame; the middle is the real terminal of the session you're looking at.
+Run `termdock` with no command (or start `termdock-app.exe` from the Start menu) to open the window. It starts in the folder you ran `termdock` from.
+
+- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Click a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. Double-click opens a shell right away. The **⋯** button (or right-click) edits or removes a workspace. Removing one never touches the folder.
+- **+ New workspace** asks for a name, a folder (type it or click **Browse…**), an icon and a color, with a live preview. It saves exactly like `termdock ws add`, with the same checks.
+- **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended: press Enter in it to start it again. Middle-click closes a tab.
+- **Middle: the session**, a real terminal. Every key goes straight to the program, except the shortcuts below. Pastes arrive as one paste.
+- **Bottom right: git.** The repository and status of the active tab's folder, refreshed every 3 seconds.
+- **Title bar:** the active tab and its folder in the middle, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| Ctrl+Shift+T | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
+| Ctrl+Shift+N | New workspace |
+| Ctrl+Shift+W | Close the tab (asks first if its program is still running) |
+| Ctrl+Shift+B | Show / hide the workspaces |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PgDn / Ctrl+PgUp) |
+| Ctrl+1 … Ctrl+9 | Go to tab 1-9 |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text |
+| Ctrl+C | Copies when text is selected; otherwise goes to the program as usual |
+| Ctrl+Shift+C | Copy the selection |
+| Ctrl+V, Ctrl+Shift+V | Paste |
+
+Right-click in a terminal also copies the selection. In the workspace list: ↑/↓ choose, Enter opens, F2 edits, Delete removes.
+
+Closing the window ends the programs in its tabs, so it asks first while any are still running. Claude Code saves conversations as it goes, so `claude --resume` brings one back.
+
+## Inside a terminal: termdock tui
+
+Run `termdock tui` for the same thing inside a terminal, for example over SSH or in VS Code's terminal. termdock draws the frame; the middle is the real terminal of the session you're looking at.
 
 - **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. **+ New workspace** asks for a name, a folder (the current one by default), an icon and a color; ←/→ browse the built-in icons and colors, and a preview shows the result. It saves exactly like `termdock ws add`.
 - **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended (press `r` to restart it, `x` to close it).
@@ -258,7 +296,7 @@ config_dir = 'D:\claude-work'
 args = ["--verbose"]
 
 [tui]
-prefix = "ctrl+q"    # key that starts a command in the terminal manager (default "ctrl+]")
+prefix = "ctrl+q"    # key that starts a command in `termdock tui` (default "ctrl+]")
 shell = "pwsh"       # shell for shell tabs and `ws open --here` (default: %COMSPEC%, i.e. cmd.exe)
 ```
 
@@ -294,9 +332,11 @@ termdock is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exac
 
 **The repository column shows `-` or `(git not found)`.** The folder isn't in a git repository, or `git` isn't on PATH.
 
-**Ctrl+] does nothing in the terminal manager.** Some terminals or keyboard layouts don't send it. Pick another key with `prefix` under `[tui]` in `config.toml`. In VS Code's terminal, avoid `ctrl+q`, which VS Code keeps for itself on Windows.
+**Ctrl+] does nothing in `termdock tui`.** Some terminals or keyboard layouts don't send it. Pick another key with `prefix` under `[tui]` in `config.toml`. In VS Code's terminal, avoid `ctrl+q`, which VS Code keeps for itself on Windows.
 
-**`termdock` says it needs an interactive terminal.** The terminal manager only runs in a real terminal window, not with its output piped or redirected. Use a subcommand in scripts.
+**`termdock tui` says it needs an interactive terminal.** It only runs in a real terminal window, not with its output piped or redirected. Use a subcommand in scripts.
+
+**`termdock` says the window isn't installed.** Copy `termdock-app.exe` into the same folder as `termdock.exe` (see [Install](#install)), or run `termdock tui`.
 
 **A program in a tab looks wrong.** Press Ctrl+] then `b` to give it the full width, and check the log in `%LOCALAPPDATA%\termdock\logs\` (run with `TERMDOCK_LOG=debug` for more). As a workaround, `termdock run <tool>` or `termdock ws open` give the program the whole terminal.
 

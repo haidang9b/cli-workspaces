@@ -1,0 +1,114 @@
+//! termdock's desktop window: your workspaces on the left, sessions as tabs,
+//! git status in the corner, and the real terminals inside (xterm.js).
+//!
+//! Like the CLI, it only manages terminals: it starts the real, installed
+//! CLIs, passes your keys through, stores no secrets, and makes no network calls.
+
+// No console window behind the app in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod sessions;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use termdock::paths::Paths;
+
+use api::Desktop;
+
+/// How often session exits are checked.
+const EXIT_POLL: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Serialize)]
+struct SessionExit {
+    id: u64,
+    code: u32,
+}
+
+fn main() {
+    let mut paths = match Paths::from_env() {
+        Ok(paths) => paths,
+        Err(err) => {
+            eprintln!("termdock-app: {err:#}");
+            std::process::exit(1);
+        }
+    };
+    let _log_guard = termdock::logging::init(&paths.logs_dir());
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "termdock-app started");
+
+    // `termdock` passes the folder it was run from. Started from the Start
+    // menu, the current folder means nothing, so use the home folder.
+    let start_dir = std::env::var_os("TERMDOCK_LAUNCH_CWD")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| paths.home.clone());
+    paths.cwd.clone_from(&start_dir);
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Desktop {
+            paths,
+            sessions: sessions::Sessions::default(),
+            start_dir,
+            quitting: AtomicBool::new(false),
+        })
+        .invoke_handler(tauri::generate_handler![
+            api::overview,
+            api::save_workspace,
+            api::remove_workspace,
+            api::pick_folder,
+            api::git_status,
+            api::open_session,
+            api::write_session,
+            api::write_session_bytes,
+            api::resize_session,
+            api::close_session,
+            api::reset_sessions,
+            api::quit,
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            thread::Builder::new()
+                .name("session-exits".into())
+                .spawn(move || {
+                    loop {
+                        thread::sleep(EXIT_POLL);
+                        for (id, code) in handle.state::<Desktop>().sessions.take_exits() {
+                            let _ = handle.emit("session-exit", SessionExit { id, code });
+                        }
+                    }
+                })?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let desk = window.state::<Desktop>();
+                let running = desk.sessions.running();
+                if running > 0 && !desk.quitting.load(Ordering::SeqCst) {
+                    // Let the window ask; it calls `quit` if the user agrees.
+                    api.prevent_close();
+                    let _ = window.emit("confirm-quit", running);
+                }
+            }
+        })
+        .build(tauri::generate_context!());
+
+    match app {
+        Ok(app) => app.run(|handle, event| {
+            if let RunEvent::Exit = event {
+                handle.state::<Desktop>().sessions.close_all();
+                tracing::info!("termdock-app closed");
+            }
+        }),
+        Err(err) => {
+            tracing::error!(%err, "couldn't start the window");
+            eprintln!("termdock-app: {err}");
+            std::process::exit(1);
+        }
+    }
+}

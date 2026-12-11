@@ -45,6 +45,14 @@ pub fn read_version(binary: &Path, timeout: Duration) -> Option<String> {
 /// fill the pipe and hang. On timeout the process is killed.
 pub fn capture(mut command: Command, timeout: Duration) -> Option<String> {
     let program = command.get_program().to_string_lossy().into_owned();
+    // From the desktop app (which has no console) every git call would
+    // otherwise flash a console window. Output still comes through the pipes.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

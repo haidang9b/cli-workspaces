@@ -894,9 +894,10 @@ fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Posit
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::launcher::Launch;
     use crate::paths::Paths;
     use crate::pty::Session;
-    use crate::tui::app::{Launch, Msg};
+    use crate::tui::app::Msg;
     use crate::workspaces::{self, WorkspaceOptions};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;

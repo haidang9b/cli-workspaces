@@ -1,11 +1,13 @@
-use anyhow::Result;
+use std::process::{Command as Process, Stdio};
+
+use anyhow::{Context, Result};
 use clap::Parser;
 
 use termdock::cli::{Cli, Command, ConfigCommand, ProfileCommand, WorkspaceCommand};
 use termdock::paths::Paths;
 use termdock::profiles::{self, AddOptions};
 use termdock::workspaces::{self, SetOptions, WorkspaceOptions};
-use termdock::{doctor, launcher, logging};
+use termdock::{detect, doctor, launcher, logging};
 
 fn main() {
     quiet_on_closed_stdout();
@@ -46,9 +48,10 @@ fn real_main() -> Result<i32> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "termdock started");
 
     let Some(command) = cli.command else {
-        return termdock::tui::run(&paths);
+        return open_desktop_app(&paths);
     };
     match command {
+        Command::Tui => return termdock::tui::run(&paths),
         Command::Doctor(args) => doctor::cmd(&paths, args.json)?,
         Command::Run(args) => {
             return launcher::cmd(
@@ -114,5 +117,34 @@ fn real_main() -> Result<i32> {
         },
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
+    Ok(0)
+}
+
+/// Start the desktop app (`termdock-app`) in this folder and return right away.
+fn open_desktop_app(paths: &Paths) -> Result<i32> {
+    let name = if cfg!(windows) {
+        "termdock-app.exe"
+    } else {
+        "termdock-app"
+    };
+    let beside_us = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(name))
+        .filter(|path| path.is_file());
+    let app = beside_us
+        .or_else(|| detect::find_binary("termdock-app", paths))
+        .context(
+            "the termdock window (termdock-app) isn't installed next to termdock; \
+             build it with `.\\build.cmd app`, or use `termdock tui` to work inside this terminal",
+        )?;
+    Process::new(&app)
+        .current_dir(&paths.cwd)
+        .env("TERMDOCK_LAUNCH_CWD", &paths.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("starting {}", app.display()))?;
+    println!("Opening the termdock window.");
     Ok(0)
 }
