@@ -1,0 +1,21 @@
+//! termdock: manage the terminals you run AI coding CLIs in.
+//!
+//! termdock only ever launches and watches the real CLIs. It never talks to a
+//! model API, never touches a tool's login credentials, and never types into a
+//! session on its own. See CLAUDE.md, "Account safety".
+
+pub mod adapters;
+pub mod cli;
+pub mod color;
+pub mod config;
+pub mod detect;
+pub mod doctor;
+pub mod git;
+pub mod icon;
+pub mod launcher;
+pub mod logging;
+pub mod paths;
+pub mod profiles;
+pub mod state;
+pub mod term;
+pub mod workspaces;

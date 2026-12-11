@@ -1,0 +1,161 @@
+//! One adapter per CLI. Every tool-specific fact (binary name, where it keeps
+//! config and sessions, how to resume) lives in its adapter and nowhere else.
+//!
+//! Adapters describe the tools. They never read or touch a tool's login
+//! credentials, and `known_paths` must never list a credential file.
+
+mod claude;
+mod codex;
+mod copilot;
+mod gemini;
+
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::paths::Paths;
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolId {
+    Claude,
+    Copilot,
+    Gemini,
+    Codex,
+}
+
+impl ToolId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolId::Claude => "claude",
+            ToolId::Copilot => "copilot",
+            ToolId::Gemini => "gemini",
+            ToolId::Codex => "codex",
+        }
+    }
+}
+
+impl fmt::Display for ToolId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathKind {
+    File,
+    Dir,
+}
+
+/// A config or session location a tool uses, shown by `doctor`.
+#[derive(Debug, Clone, Serialize)]
+pub struct KnownPath {
+    pub label: &'static str,
+    pub path: PathBuf,
+    pub kind: PathKind,
+}
+
+impl KnownPath {
+    pub fn file(label: &'static str, path: PathBuf) -> Self {
+        Self {
+            label,
+            path,
+            kind: PathKind::File,
+        }
+    }
+
+    pub fn dir(label: &'static str, path: PathBuf) -> Self {
+        Self {
+            label,
+            path,
+            kind: PathKind::Dir,
+        }
+    }
+}
+
+pub trait Adapter: Send + Sync {
+    fn id(&self) -> ToolId;
+
+    /// Human-readable name, e.g. "Claude Code".
+    fn display_name(&self) -> &'static str;
+
+    /// The command name looked up on PATH, e.g. "claude".
+    fn binary_name(&self) -> &'static str {
+        self.id().as_str()
+    }
+
+    /// Config and session locations. Never credential files.
+    fn known_paths(&self, paths: &Paths) -> Vec<KnownPath>;
+
+    /// The tool's official env vars for an API key or token. termdock never
+    /// stores these; it uses the list only to refuse them in profiles.
+    fn api_key_vars(&self) -> &'static [&'static str];
+
+    /// The tool's official env var for using a different config dir, if it has
+    /// one. Profiles use it to keep separate accounts apart; each one logs in
+    /// through the tool's own login flow.
+    fn config_dir_var(&self) -> Option<&'static str>;
+}
+
+/// Every supported tool, in display order.
+pub fn all() -> Vec<Box<dyn Adapter>> {
+    vec![
+        Box::new(claude::Claude),
+        Box::new(copilot::Copilot),
+        Box::new(gemini::Gemini),
+        Box::new(codex::Codex),
+    ]
+}
+
+pub fn get(id: ToolId) -> Box<dyn Adapter> {
+    match id {
+        ToolId::Claude => Box::new(claude::Claude),
+        ToolId::Copilot => Box::new(copilot::Copilot),
+        ToolId::Gemini => Box::new(gemini::Gemini),
+        ToolId::Codex => Box::new(codex::Codex),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_returns_the_matching_adapter() {
+        for adapter in all() {
+            assert_eq!(get(adapter.id()).id(), adapter.id());
+        }
+    }
+
+    #[test]
+    fn no_adapter_lists_a_credential_file() {
+        let paths = Paths::under(std::path::Path::new("root"));
+        for adapter in all() {
+            for known in adapter.known_paths(&paths) {
+                let text = known.path.to_string_lossy().to_lowercase();
+                assert!(
+                    !text.contains("credential")
+                        && !text.contains("token")
+                        && !text.contains("auth"),
+                    "{} lists a credential-like path: {}",
+                    adapter.id(),
+                    known.path.display()
+                );
+            }
+        }
+    }
+}

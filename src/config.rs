@@ -1,0 +1,655 @@
+//! termdock's own config file (`config.toml`): profiles, workspaces and settings.
+//!
+//! Reads go through serde. Writes go through `toml_edit`, so comments and
+//! formatting the user added by hand survive.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table};
+
+use crate::adapters::{self, ToolId};
+use crate::color::{self, Rgb};
+use crate::icon;
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Profile>,
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, Workspace>,
+}
+
+/// A saved folder you work in. Several workspaces may share one folder.
+/// Opening a workspace starts a plain shell there, never an AI CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub dir: PathBuf,
+    /// A built-in icon name (see `icon::BUILT_IN`), drawn in the workspace's
+    /// color, or short custom text such as `AP` or an emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// A color name (see `color::NAMED`) or `#RRGGBB`. Colors the icon, the
+    /// name and the terminal tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Longest icon allowed, in chars. Enough for emoji with modifiers.
+pub const MAX_ICON_CHARS: usize = 8;
+
+/// How to start one tool. Profiles keep separate, legitimate accounts or
+/// setups apart (for example work vs personal). The user always picks one by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub tool: ToolId,
+    /// Directory to start the tool in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Separate config dir for the tool, via its official override env var.
+    /// The tool's own login flow runs inside it the first time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<PathBuf>,
+    /// Extra args, put before any args given on the command line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Plain, non-secret env vars for the tool. Anything that looks like a
+    /// key, token or password is refused: termdock never stores secrets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum ConfigError {
+    #[error("{kind} name {name:?} is invalid: use 1-64 letters, digits, '-' and '_'")]
+    BadName { kind: &'static str, name: String },
+    #[error("workspace {workspace:?}: {reason}")]
+    BadWorkspace { workspace: String, reason: String },
+    #[error(
+        "profile {profile:?}: {what} looks like a key, token or password. termdock never \
+         stores secrets; log in through the tool itself, or set it in your own environment"
+    )]
+    LooksSecret { profile: String, what: String },
+    #[error(
+        "profile {profile:?}: {tool} has no known config-dir override, so `config_dir` can't be used"
+    )]
+    NoConfigDirOverride { profile: String, tool: ToolId },
+}
+
+fn validate_name(kind: &'static str, name: &str) -> Result<(), ConfigError> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(ConfigError::BadName {
+            kind,
+            name: name.to_owned(),
+        })
+    }
+}
+
+pub fn validate_profile_name(name: &str) -> Result<(), ConfigError> {
+    validate_name("profile", name)
+}
+
+pub fn validate_workspace_name(name: &str) -> Result<(), ConfigError> {
+    validate_name("workspace", name)
+}
+
+impl Workspace {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            icon: None,
+            color: None,
+        }
+    }
+
+    /// The icon's symbol, with built-in names resolved.
+    pub fn symbol(&self) -> Option<&str> {
+        self.icon.as_deref().map(icon::resolve)
+    }
+
+    /// The workspace's color, if it has a valid one.
+    pub fn rgb(&self) -> Option<Rgb> {
+        self.color
+            .as_deref()
+            .and_then(|text| color::parse(text).ok())
+    }
+
+    /// The name as shown to people: icon first, if there is one.
+    pub fn label(&self, name: &str) -> String {
+        match self.symbol() {
+            Some(symbol) => format!("{symbol} {name}"),
+            None => name.to_owned(),
+        }
+    }
+
+    pub fn validate(&self, name: &str) -> Result<(), ConfigError> {
+        validate_workspace_name(name)?;
+        let bad = |reason: String| ConfigError::BadWorkspace {
+            workspace: name.to_owned(),
+            reason,
+        };
+        if !self.dir.is_absolute() {
+            return Err(bad(format!(
+                "dir {} must be an absolute path",
+                self.dir.display()
+            )));
+        }
+        if let Some(icon) = &self.icon {
+            let count = icon::resolve(icon).chars().count();
+            if count == 0 || count > MAX_ICON_CHARS {
+                return Err(bad(format!(
+                    "icon must be a built-in name or 1-{MAX_ICON_CHARS} characters; \
+                     built-ins: {}",
+                    icon::names()
+                )));
+            }
+            // ';' separates commands in Windows Terminal's `wt` command line.
+            if icon.chars().any(|c| c.is_control() || c == ';' || c == '"') {
+                return Err(bad(
+                    "icon can't contain control characters, ';' or '\"'".to_owned()
+                ));
+            }
+        }
+        if let Some(text) = &self.color {
+            color::parse(text).map_err(bad)?;
+        }
+        Ok(())
+    }
+}
+
+impl Profile {
+    pub fn new(tool: ToolId) -> Self {
+        Self {
+            tool,
+            cwd: None,
+            config_dir: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        }
+    }
+
+    /// Enforce the account-safety rules from CLAUDE.md on one profile.
+    pub fn validate(&self, name: &str) -> Result<(), ConfigError> {
+        validate_profile_name(name)?;
+        let adapter = adapters::get(self.tool);
+        let secret = |what: String| ConfigError::LooksSecret {
+            profile: name.to_owned(),
+            what,
+        };
+        for (key, value) in &self.env {
+            if looks_like_secret_name(key) {
+                return Err(secret(format!("env var {key}")));
+            }
+            if looks_like_token(value) {
+                return Err(secret(format!("the value of env var {key}")));
+            }
+        }
+        for arg in &self.args {
+            let flag = arg.trim_start_matches('-').split('=').next().unwrap_or("");
+            if (arg.starts_with('-') && looks_like_secret_name(flag)) || looks_like_token(arg) {
+                return Err(secret(format!("argument {:?}", redact(arg))));
+            }
+        }
+        if self.config_dir.is_some() && adapter.config_dir_var().is_none() {
+            return Err(ConfigError::NoConfigDirOverride {
+                profile: name.to_owned(),
+                tool: self.tool,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Env var or flag names that usually hold secrets.
+pub fn looks_like_secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase().replace('-', "_");
+    let official = adapters::all()
+        .iter()
+        .any(|adapter| adapter.api_key_vars().iter().any(|var| *var == upper));
+    official
+        || [
+            "TOKEN",
+            "SECRET",
+            "PASSWORD",
+            "PASSWD",
+            "CREDENTIAL",
+            "AUTH",
+            "COOKIE",
+            "API_KEY",
+            "APIKEY",
+            "PRIVATE_KEY",
+        ]
+        .iter()
+        .any(|word| upper.contains(word))
+        || upper.ends_with("_KEY")
+        || upper == "KEY"
+}
+
+/// Values that look like a real key or token from a well-known provider.
+pub fn looks_like_token(value: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "sk_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "AIza",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "ya29.",
+    ];
+    let value = value.trim();
+    value.len() >= 12 && PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+}
+
+/// First few characters only, for error messages.
+fn redact(text: &str) -> String {
+    let shown: String = text.chars().take(4).collect();
+    if text.chars().count() > 4 {
+        format!("{shown}...")
+    } else {
+        shown
+    }
+}
+
+impl Config {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        self.profiles
+            .iter()
+            .try_for_each(|(name, profile)| profile.validate(name))?;
+        self.workspaces
+            .iter()
+            .try_for_each(|(name, workspace)| workspace.validate(name))
+    }
+
+    /// Load `path`. A missing file is an empty config.
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        let config: Self =
+            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn profile(&self, name: &str) -> Result<&Profile> {
+        self.profiles
+            .get(name)
+            .with_context(|| format!("no profile named {name:?}; see `termdock profile list`"))
+    }
+
+    pub fn workspace(&self, name: &str) -> Result<&Workspace> {
+        self.workspaces
+            .get(name)
+            .with_context(|| format!("no workspace named {name:?}; see `termdock ws list`"))
+    }
+}
+
+const PROFILES: &str = "profiles";
+const WORKSPACES: &str = "workspaces";
+
+/// Edits `config.toml` in place, keeping comments and layout.
+pub struct ConfigFile {
+    path: PathBuf,
+    doc: DocumentMut,
+}
+
+impl ConfigFile {
+    pub fn open(path: &Path) -> Result<Self> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        let doc = text
+            .parse::<DocumentMut>()
+            .with_context(|| format!("parsing {}", path.display()))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            doc,
+        })
+    }
+
+    /// Add or replace a profile.
+    pub fn set_profile(&mut self, name: &str, profile: &Profile) -> Result<()> {
+        profile.validate(name)?;
+        self.set_entry(PROFILES, name, profile)
+    }
+
+    /// Remove a profile. Returns whether it existed.
+    pub fn remove_profile(&mut self, name: &str) -> bool {
+        self.section(PROFILES).remove(name).is_some()
+    }
+
+    /// Add or replace a workspace.
+    pub fn set_workspace(&mut self, name: &str, workspace: &Workspace) -> Result<()> {
+        workspace.validate(name)?;
+        self.set_entry(WORKSPACES, name, workspace)
+    }
+
+    /// Remove a workspace. Returns whether it existed.
+    pub fn remove_workspace(&mut self, name: &str) -> bool {
+        self.section(WORKSPACES).remove(name).is_some()
+    }
+
+    /// Rename a workspace, keeping its settings and any comments inside it.
+    pub fn rename_workspace(&mut self, old: &str, new: &str) -> Result<()> {
+        validate_workspace_name(new)?;
+        let section = self.section(WORKSPACES);
+        anyhow::ensure!(
+            !section.contains_key(new),
+            "a workspace named {new:?} already exists"
+        );
+        let item = section
+            .remove(old)
+            .with_context(|| format!("no workspace named {old:?}"))?;
+        section.insert(new, item);
+        Ok(())
+    }
+
+    fn set_entry(&mut self, section: &str, name: &str, value: &impl Serialize) -> Result<()> {
+        let rendered = toml::to_string(value).context("serializing config entry")?;
+        let table = rendered
+            .parse::<DocumentMut>()
+            .context("re-parsing serialized config entry")?
+            .as_table()
+            .clone();
+        self.section(section).insert(name, Item::Table(table));
+        Ok(())
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let text = self.doc.to_string();
+        // Never write something we can't read back.
+        let parsed: Config = toml::from_str(&text).context("refusing to save an invalid config")?;
+        parsed.validate()?;
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let tmp = self.path.with_extension("toml.tmp");
+        fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+        fs::rename(&tmp, &self.path).with_context(|| format!("replacing {}", self.path.display()))
+    }
+
+    fn section(&mut self, key: &str) -> &mut Table {
+        let item = self.doc.entry(key).or_insert_with(|| {
+            let mut table = Table::new();
+            table.set_implicit(true);
+            Item::Table(table)
+        });
+        if !item.is_table() {
+            *item = Item::Table(Table::new());
+        }
+        item.as_table_mut().expect("just made sure it is a table")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile_with(f: impl FnOnce(&mut Profile)) -> Profile {
+        let mut profile = Profile::new(ToolId::Claude);
+        f(&mut profile);
+        profile
+    }
+
+    #[test]
+    fn missing_file_is_empty_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config::load(&tmp.path().join("nope.toml")).unwrap();
+        assert!(config.profiles.is_empty());
+    }
+
+    #[test]
+    fn set_save_load_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let work = profile_with(|p| {
+            p.cwd = Some(PathBuf::from("D:/work"));
+            p.config_dir = Some(PathBuf::from("D:/claude-work"));
+            p.args = vec!["--verbose".into()];
+            p.env.insert("FOO".into(), "bar".into());
+        });
+
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_profile("work", &work).unwrap();
+        file.save().unwrap();
+
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.profile("work").unwrap(), &work);
+    }
+
+    #[test]
+    fn editing_keeps_hand_written_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(
+            &path,
+            "# my notes\n[profiles.home]\ntool = \"gemini\" # personal\n",
+        )
+        .unwrap();
+
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_profile("work", &Profile::new(ToolId::Claude))
+            .unwrap();
+        file.save().unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my notes"), "{text}");
+        assert!(text.contains("# personal"), "{text}");
+        assert_eq!(Config::load(&path).unwrap().profiles.len(), 2);
+    }
+
+    #[test]
+    fn remove_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_profile("a", &Profile::new(ToolId::Claude))
+            .unwrap();
+        assert!(file.remove_profile("a"));
+        assert!(!file.remove_profile("a"));
+    }
+
+    fn abs(path: &str) -> PathBuf {
+        std::path::absolute(path).unwrap()
+    }
+
+    #[test]
+    fn workspaces_round_trip_and_may_share_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut api = Workspace::new(abs("work/api"));
+        api.icon = Some("🚀".into());
+        api.color = Some("blue".into());
+        let review = Workspace::new(abs("work/api"));
+
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.set_workspace("api", &api).unwrap();
+        file.set_workspace("api-review", &review).unwrap();
+        file.save().unwrap();
+
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.workspace("api").unwrap(), &api);
+        assert_eq!(config.workspace("api-review").unwrap().dir, api.dir);
+        assert_eq!(api.label("api"), "🚀 api");
+        let mut star = Workspace::new(abs("x"));
+        star.icon = Some("star".into());
+        assert_eq!(star.label("s"), "★ s");
+        assert_eq!(review.label("api-review"), "api-review");
+    }
+
+    #[test]
+    fn rename_workspace_keeps_settings_and_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let dir = abs("work/api").display().to_string().replace('\\', "/");
+        fs::write(
+            &path,
+            format!("[workspaces.old]\ndir = \"{dir}\"\ncolor = \"green\" # my pick\n"),
+        )
+        .unwrap();
+
+        let mut file = ConfigFile::open(&path).unwrap();
+        file.rename_workspace("old", "new").unwrap();
+        file.save().unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my pick"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert!(config.workspace("old").is_err());
+        assert_eq!(
+            config.workspace("new").unwrap().color.as_deref(),
+            Some("green")
+        );
+    }
+
+    #[test]
+    fn rename_refuses_to_clobber_or_use_a_bad_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut file = ConfigFile::open(&tmp.path().join("config.toml")).unwrap();
+        file.set_workspace("a", &Workspace::new(abs("x"))).unwrap();
+        file.set_workspace("b", &Workspace::new(abs("x"))).unwrap();
+        assert!(file.rename_workspace("a", "b").is_err());
+        assert!(file.rename_workspace("a", "bad name").is_err());
+        assert!(file.rename_workspace("missing", "c").is_err());
+    }
+
+    #[test]
+    fn workspace_validation() {
+        let ok = Workspace::new(abs("x"));
+        assert!(ok.validate("w").is_ok());
+
+        let relative = Workspace::new(PathBuf::from("relative/dir"));
+        assert!(relative.validate("w").is_err());
+
+        for icon in ["", "123456789", "a;b", "a\nb"] {
+            let mut ws = Workspace::new(abs("x"));
+            ws.icon = Some(icon.into());
+            assert!(
+                ws.validate("w").is_err(),
+                "icon {icon:?} should be rejected"
+            );
+        }
+        for color in ["notacolor", "#12345", "#gggggg"] {
+            let mut ws = Workspace::new(abs("x"));
+            ws.color = Some(color.into());
+            assert!(
+                ws.validate("w").is_err(),
+                "color {color:?} should be rejected"
+            );
+        }
+        let mut ws = Workspace::new(abs("x"));
+        ws.icon = Some("⚙️".into());
+        ws.color = Some("#1E90FF".into());
+        assert!(ws.validate("w").is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_profile_names() {
+        for name in ["", "has space", "slash/name", "dot.name"] {
+            assert!(
+                validate_profile_name(name).is_err(),
+                "{name:?} should be rejected"
+            );
+        }
+        assert!(validate_profile_name("work_2-b").is_ok());
+    }
+
+    #[test]
+    fn rejects_secret_looking_env_names() {
+        for var in [
+            "ANTHROPIC_API_KEY",
+            "openai_api_key",
+            "GH_TOKEN",
+            "MY_SECRET",
+            "DB_PASSWORD",
+            "AWS_SECRET_ACCESS_KEY",
+            "SOME_KEY",
+        ] {
+            let p = profile_with(|p| {
+                p.env.insert(var.into(), "x".into());
+            });
+            assert!(
+                matches!(p.validate("x"), Err(ConfigError::LooksSecret { .. })),
+                "{var} should be rejected"
+            );
+        }
+        let fine = profile_with(|p| {
+            p.env
+                .insert("NODE_OPTIONS".into(), "--max-old-space-size=4096".into());
+            p.env.insert("KEYBOARD".into(), "us".into());
+        });
+        assert!(fine.validate("x").is_ok());
+    }
+
+    #[test]
+    fn rejects_token_looking_values_and_args() {
+        let value = profile_with(|p| {
+            p.env
+                .insert("HARMLESS".into(), "ghp_abcdefghijklmnop".into());
+        });
+        assert!(value.validate("x").is_err());
+
+        for args in [
+            vec!["--api-key", "x"],
+            vec!["--token=abc"],
+            vec!["sk-ant-abcdefghijkl"],
+        ] {
+            let p = profile_with(|p| p.args = args.iter().map(|a| a.to_string()).collect());
+            let err = p.validate("x").unwrap_err().to_string();
+            assert!(
+                !err.contains("abcdefghijkl"),
+                "error must not echo the secret: {err}"
+            );
+        }
+
+        let fine =
+            profile_with(|p| p.args = vec!["--verbose".into(), "--model".into(), "opus".into()]);
+        assert!(fine.validate("x").is_ok());
+    }
+
+    #[test]
+    fn rejects_config_dir_for_tools_without_an_override() {
+        let mut p = Profile::new(ToolId::Gemini);
+        p.config_dir = Some(PathBuf::from("x"));
+        assert!(matches!(
+            p.validate("x"),
+            Err(ConfigError::NoConfigDirOverride { .. })
+        ));
+    }
+
+    #[test]
+    fn load_rejects_a_hand_written_api_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(
+            &path,
+            "[profiles.w]\ntool = \"claude\"\nenv = { ANTHROPIC_API_KEY = \"sk\" }\n",
+        )
+        .unwrap();
+        assert!(Config::load(&path).is_err());
+    }
+}

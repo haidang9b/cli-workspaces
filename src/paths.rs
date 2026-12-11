@@ -1,0 +1,122 @@
+//! Every filesystem root termdock uses.
+//!
+//! Nothing else in the crate reads `HOME`, `PATH` or the platform dirs directly.
+//! That way tests can point everything at a temp dir with [`Paths::under`] and
+//! never touch the real `~/.claude`, `~/.gemini` and so on.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+const APP: &str = "termdock";
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// The user's home dir. Tool dirs such as `~/.claude` hang off it.
+    pub home: PathBuf,
+    /// termdock's own config dir: `%APPDATA%\termdock` on Windows.
+    pub config_dir: PathBuf,
+    /// termdock's data dir (logs, backups, indexes): `%LOCALAPPDATA%\termdock` on Windows.
+    pub data_dir: PathBuf,
+    /// The PATH used to find tool binaries.
+    pub search_path: Option<OsString>,
+    /// Working directory for relative lookups.
+    pub cwd: PathBuf,
+}
+
+impl Paths {
+    /// The real paths for the current user. If `TERMDOCK_HOME` is set,
+    /// termdock keeps its own config and data under it instead (portable
+    /// installs, trying things out). The CLIs' own folders are never moved.
+    pub fn from_env() -> Result<Self> {
+        let base = directories::BaseDirs::new().context("could not find the home directory")?;
+        let (config_dir, data_dir) = match std::env::var_os("TERMDOCK_HOME") {
+            Some(root) if !root.is_empty() => {
+                let root = PathBuf::from(root);
+                (root.join("config"), root.join("data"))
+            }
+            _ => (base.config_dir().join(APP), base.data_local_dir().join(APP)),
+        };
+        Ok(Self {
+            home: base.home_dir().to_path_buf(),
+            config_dir,
+            data_dir,
+            search_path: std::env::var_os("PATH"),
+            cwd: std::env::current_dir().context("could not read the current directory")?,
+        })
+    }
+
+    /// Paths rooted entirely inside `root`, for tests. Binaries are searched
+    /// only in `root/bin`.
+    pub fn under(root: &Path) -> Self {
+        Self {
+            home: root.join("home"),
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            search_path: Some(root.join("bin").into_os_string()),
+            cwd: root.to_path_buf(),
+        }
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+
+    /// termdock's own config file (profiles, workspaces, settings).
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
+    /// Machine-written state, such as when each workspace was last used.
+    pub fn state_file(&self) -> PathBuf {
+        self.data_dir.join("state.json")
+    }
+
+    /// A path under the home dir, written with `/` separators: `in_home(".claude/settings.json")`.
+    pub fn in_home(&self, relative: &str) -> PathBuf {
+        relative
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .fold(self.home.clone(), |path, part| path.join(part))
+    }
+}
+
+/// `canonicalize` on Windows returns `\\?\D:\...`; people and tools expect `D:\...`.
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_home_joins_each_segment() {
+        let paths = Paths::under(Path::new("root"));
+        assert_eq!(
+            paths.in_home(".claude/settings.json"),
+            Path::new("root")
+                .join("home")
+                .join(".claude")
+                .join("settings.json")
+        );
+    }
+
+    #[test]
+    fn under_keeps_everything_inside_root() {
+        let root = Path::new("root");
+        let paths = Paths::under(root);
+        for dir in [&paths.home, &paths.config_dir, &paths.data_dir, &paths.cwd] {
+            assert!(
+                dir.starts_with(root),
+                "{} escaped the test root",
+                dir.display()
+            );
+        }
+    }
+}

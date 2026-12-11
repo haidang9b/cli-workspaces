@@ -1,0 +1,38 @@
+[package]
+name = "termdock"
+version = "0.1.0"
+edition = "2024"
+description = "Manage the terminals you run AI coding CLIs in (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). Wraps the real CLIs; never replaces them."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "termdock"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
+directories = "6.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2.0.21"
+toml = "1.2.3"
+toml_edit = "0.25.21"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unicode-width = "0.2.3"
+which = "8.0.7"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }

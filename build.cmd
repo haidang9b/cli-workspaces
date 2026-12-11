@@ -1,0 +1,77 @@
+@echo off
+rem termdock build helper, for cmd.exe.
+rem   build.cmd                 debug build
+rem   build.cmd release         release build  -> target\release\termdock.exe
+rem   build.cmd run [args]      cargo run -- [args]
+rem   build.cmd test [name]     cargo test [name]
+rem   build.cmd fmt             cargo fmt
+rem   build.cmd check           fmt --check + clippy -D warnings + test
+rem   build.cmd clean           cargo clean
+setlocal
+cd /d "%~dp0"
+
+where cargo >nul 2>nul
+if errorlevel 1 (
+  if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+    set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+  ) else (
+    echo cargo not found. Install Rust first: winget install Rustlang.Rustup
+    exit /b 1
+  )
+)
+
+set "TASK=%~1"
+if "%TASK%"=="" set "TASK=build"
+
+rem Collect everything after the task name into ARGS.
+set "ARGS="
+:collect
+shift
+if "%~1"=="" goto dispatch
+set ARGS=%ARGS% %1
+goto collect
+
+:dispatch
+if /i "%TASK%"=="build"   goto build
+if /i "%TASK%"=="release" goto release
+if /i "%TASK%"=="run"     goto run
+if /i "%TASK%"=="test"    goto test
+if /i "%TASK%"=="fmt"     goto fmt
+if /i "%TASK%"=="check"   goto check
+if /i "%TASK%"=="clean"   goto clean
+echo Unknown task "%TASK%". Use: build, release, run, test, fmt, check, clean
+exit /b 1
+
+:build
+cargo build%ARGS%
+exit /b %errorlevel%
+
+:release
+cargo build --release%ARGS%
+exit /b %errorlevel%
+
+:run
+cargo run --%ARGS%
+exit /b %errorlevel%
+
+:test
+cargo test%ARGS%
+exit /b %errorlevel%
+
+:fmt
+cargo fmt --all
+exit /b %errorlevel%
+
+:check
+echo == cargo fmt --check
+cargo fmt --all -- --check || exit /b 1
+echo == cargo clippy
+cargo clippy --all-targets -- -D warnings || exit /b 1
+echo == cargo test
+cargo test || exit /b 1
+echo == all checks passed
+exit /b 0
+
+:clean
+cargo clean
+exit /b %errorlevel%

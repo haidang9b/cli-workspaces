@@ -1,0 +1,257 @@
+# termdock
+
+**Manage the terminals you run AI coding CLIs in.** Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI: termdock saves the folders you work in as named, colored workspaces, starts the real CLIs in the right place with the right settings, and shows you each folder's git repository and branch.
+
+termdock **only manages terminals**. It never replaces a CLI, never talks to an AI service, never stores a key or token, and never types into a session for you. See [Safety and privacy](#safety-and-privacy).
+
+```
+> termdock ws list
+</> termdock    just now  github.com/me/termdock        main ^1 ~2   D:\code\termdock
+★ api          2h ago    github.com/me/shop (api)      dev clean    D:\code\shop\api
+AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
+🧪 scratch      3d ago    -                             (no repo)    C:\Users\me\scratch
+```
+
+## Status
+
+| Feature | State |
+|---|---|
+| `doctor`: find installed CLIs, versions, config and session folders | ✅ ready |
+| Workspaces: named folders with icon + color, recent first, repo + branch | ✅ ready |
+| `run`: start a CLI with a profile and/or in a workspace | ✅ ready |
+| Profiles: start folder, separate config folder, args, plain env vars | ✅ ready |
+| Multi-session terminal UI: tabs, workspace sidebar, git status bottom-right | 🚧 next |
+| Session history across CLIs, search, resume | planned |
+| Sync instructions and MCP servers to every CLI | planned |
+
+## Install
+
+termdock is built from source. On Windows you need:
+
+1. **Rust**: `winget install Rustlang.Rustup`
+2. **Visual Studio C++ Build Tools** (Rust needs its linker). Run this and click **Yes** on the admin prompt:
+   ```cmd
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+3. **git** on PATH, for the repository and branch columns (optional).
+
+Then build and put `termdock.exe` somewhere on your PATH:
+
+```cmd
+cd D:\Learning\bash-workspace
+.\build.cmd release
+copy target\release\termdock.exe %USERPROFILE%\.local\bin\
+termdock --version
+```
+
+`%USERPROFILE%\.local\bin` is where Claude Code installs itself, so it's usually on PATH already. Any folder on PATH works.
+
+## Quick start
+
+```cmd
+:: What's installed?
+termdock doctor
+
+:: Save the folder you're in as a workspace, with an icon and a color
+cd D:\code\shop
+termdock ws add shop --icon star --color orange
+
+:: A second workspace on the same folder is fine
+termdock ws add shop-review --icon AP --color purple
+
+:: See them all, most recently used first, with repo and branch
+termdock ws list
+
+:: Open a plain shell there (a colored tab in Windows Terminal)
+termdock ws open shop
+
+:: Start Claude Code in that workspace's folder
+termdock run claude -w shop
+```
+
+## Workspaces
+
+A workspace is a **name for a folder**, plus an icon and a color. It only remembers the folder. Opening a workspace starts a plain shell there, never an AI CLI. Removing a workspace never touches the folder.
+
+| Command | What it does |
+|---|---|
+| `termdock ws add <name> [FOLDER] [--icon I] [--color C]` | Save a folder. `FOLDER` defaults to the current one. |
+| `termdock ws list` | All workspaces, most recently used first, with repository, branch and status. |
+| `termdock ws show <name>` | Everything about one: folder, icon, color, repository, repo root, subfolder, branch. |
+| `termdock ws set <name> [--dir D] [--icon I \| --no-icon] [--color C \| --no-color]` | Change a workspace. |
+| `termdock ws rename <old> <new>` | Rename. Settings and recent-use history move with it. |
+| `termdock ws rm <name>` | Forget it. The folder is not touched. |
+| `termdock ws path <name>` | Print the folder, for scripts. |
+| `termdock ws open <name> [--here]` | Open a shell in the folder. Inside Windows Terminal you get a new tab titled with the icon and name, colored with the workspace color. `--here`, or any other terminal, runs the shell in the current window; type `exit` to come back. |
+| `termdock ws icons` / `termdock ws colors` | Preview the built-in icons and colors. |
+
+`ws` is short for `workspace`; both work. Names use letters, digits, `-` and `_`.
+
+**Using it** marks a workspace as recently used: `ws add`, `ws open`, and `run -w`.
+
+### Icons and colors
+
+- **Built-in icons** are single-color symbols drawn **in the workspace's color**: `dot ●`, `star ★`, `heart ♥`, `diamond ◆`, `flag ⚑`, `home ⌂`, `gear ⚙`, `cloud ☁`, `check ✔`, `flask ⚗`, `atom ⚛`, `lambda λ`, `code </>`, `term >_`, and more. Run `termdock ws icons` for the full list.
+- **Custom icons**: any 1-8 characters. Letters like `--icon AP` are drawn in the workspace color; an emoji like `--icon 🧪` keeps its own colors.
+- **Colors**: `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `purple`, `pink`, `gray`, or any `#RRGGBB`. The color is used for the icon and name in `ws list` and for the Windows Terminal tab.
+
+Colors show only when the output goes to a terminal. Set `NO_COLOR=1` to turn them off.
+
+### Repository and branch
+
+For each workspace folder that's inside a git repository, `ws list` and `ws show` show:
+
+- **Repository**: `host/owner/repo` from the `origin` remote (or the first remote), or the repo folder's name if it has no remote. If the workspace is a subfolder of the repo, the subfolder is shown too: `github.com/me/shop (api)`.
+- **Branch and status**: `main ^1 v2 +3 ~4 ?5 !1`
+
+  | Mark | Meaning |
+  |---|---|
+  | `^1` | 1 commit ahead of upstream (to push) |
+  | `v2` | 2 commits behind upstream (to pull) |
+  | `+3` | 3 staged files |
+  | `~4` | 4 modified, unstaged files |
+  | `?5` | 5 untracked files or folders |
+  | `!1` | 1 file with a merge conflict |
+  | `clean` | nothing to commit |
+
+  A detached HEAD shows the commit instead, like `(4f2a9c8)`.
+
+termdock only *reads* git (`git --no-optional-locks status`), so it never locks or changes your repository. If a remote URL contains a user name or token (`https://user:token@github.com/...`), it's removed before anything is shown.
+
+### Jumping to a workspace folder
+
+A program can't change your shell's current folder, so use one of these:
+
+```powershell
+# PowerShell
+Set-Location (termdock ws path shop)
+```
+
+```cmd
+:: cmd, typed at the prompt
+for /f "delims=" %d in ('termdock ws path shop') do cd /d "%d"
+
+:: cmd, inside a .cmd/.bat file: double the %
+for /f "delims=" %%d in ('termdock ws path shop') do cd /d "%%d"
+```
+
+Or just `termdock ws open shop`.
+
+## Running CLIs
+
+```cmd
+termdock run claude                     :: same as typing `claude`
+termdock run claude -w shop             :: ...in the "shop" workspace's folder
+termdock run gemini -- --resume latest  :: everything after -- goes to the CLI
+termdock run -p work                    :: the profile picks the CLI
+termdock run -p work -w shop -- -c      :: profile + workspace + CLI args
+```
+
+termdock finds the CLI on your PATH (including npm `.cmd` shims such as `gemini.cmd`), starts it in your current window, and steps aside. Ctrl+C goes to the CLI. When the CLI exits, termdock exits with the same code.
+
+A workspace given with `-w` wins over a profile's start folder.
+
+## Profiles
+
+A profile is a saved way to start one CLI: its start folder, a separate config folder, extra args, and plain env vars.
+
+```cmd
+termdock profile add work --tool claude --config-dir D:\claude-work --arg --verbose
+termdock profile add home --tool gemini --cwd D:\personal --env NODE_OPTIONS=--no-warnings
+termdock profile list
+termdock profile show work
+termdock profile rm home
+```
+
+**Separate accounts with `--config-dir`** (Claude Code and Codex only, through their official `CLAUDE_CONFIG_DIR` / `CODEX_HOME`): the profile gets its own config folder, and the first `termdock run -p work` asks you to log in through the CLI's **own** login. termdock never sees or stores that login.
+
+**Profiles never hold secrets.** These are refused, and nothing is saved:
+
+- env vars whose names look secret: `ANTHROPIC_API_KEY`, `GH_TOKEN`, anything containing `TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, `API_KEY`, `..._KEY`, and so on
+- values that look like real keys: `sk-...`, `ghp_...`, `github_pat_...`, `AIza...`
+- args such as `--api-key x` or `--token=...`
+
+If you use an API key, set it in your own environment (for example in Windows' environment variables). The CLI inherits it as usual; termdock doesn't read or record it.
+
+## doctor
+
+```cmd
+termdock doctor          :: readable report
+termdock doctor --json   :: for scripts
+```
+
+Lists each supported CLI: whether it's on PATH, its version, and whether its settings, MCP config and session folders exist. It only runs `<cli> --version` and checks whether paths exist; it never opens the CLIs' files. Node-based CLIs (Gemini, Copilot) can take 15+ seconds to report a version on a cold start; termdock waits up to 30.
+
+## Files and settings
+
+| What | Where (Windows) |
+|---|---|
+| Config: profiles and workspaces | `%APPDATA%\termdock\config.toml` (`termdock config path` prints it) |
+| Recently used workspaces | `%LOCALAPPDATA%\termdock\state.json` |
+| Logs (7 days kept) | `%LOCALAPPDATA%\termdock\logs\` |
+
+`config.toml` is safe to edit by hand; termdock keeps your comments and layout when it saves:
+
+```toml
+[workspaces.shop]
+dir = 'D:\code\shop'
+icon = "star"        # built-in icon, drawn in orange
+color = "orange"
+
+[workspaces.shop-review]
+dir = 'D:\code\shop'  # same folder, different workspace
+icon = "AP"
+color = "#a855f7"
+
+[profiles.work]
+tool = "claude"
+config_dir = 'D:\claude-work'
+args = ["--verbose"]
+```
+
+Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `TERMDOCK_HOME` | Keep termdock's config and data in `<dir>\config` and `<dir>\data` instead. Good for a portable install or for trying things out. The CLIs' own folders are never moved. |
+| `TERMDOCK_LOG` | Log level: `info` (default), `debug`, `trace`, or a filter like `termdock=debug`. |
+| `NO_COLOR` | Any value turns off colored output. |
+
+## Safety and privacy
+
+termdock is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exactly like you running their official CLI by hand. Nothing in it could get an account flagged:
+
+- **It wraps, never rewrites.** It starts the real, installed CLIs and passes your keystrokes through untouched. It has no chat of its own.
+- **No AI or API traffic.** termdock makes no network calls at all.
+- **No credentials.** It never reads, copies or reuses a CLI's login files or tokens. Each CLI logs in by itself.
+- **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles refuse them.
+- **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you.
+- **Read-only where it matters.** git is only read; the CLIs' config and session files are only checked for existence.
+- **Local only.** Everything stays on your machine.
+
+## Troubleshooting
+
+**`doctor` shows "(could not read; it may be slow to start)" for Gemini or Copilot.** That's a cold start. Run `doctor` again.
+
+**No colors.** Colors only appear when output goes straight to a terminal, and not when `NO_COLOR` is set. In the old console host, colors need Windows 10 or newer.
+
+**`ws open` doesn't open a new tab.** New tabs need Windows Terminal (it sets `WT_SESSION`) with `wt.exe` on PATH. Otherwise the shell opens in the current window.
+
+**The repository column shows `-` or `(git not found)`.** The folder isn't in a git repository, or `git` isn't on PATH.
+
+**`'build.cmd' is not recognized`.** Some shells (including Claude Code's) set `NoDefaultCurrentDirectoryInExePath`, so call it as `.\build.cmd`.
+
+## Development
+
+```cmd
+.\build.cmd               :: debug build
+.\build.cmd release       :: optimized build -> target\release\termdock.exe
+.\build.cmd run ws list   :: build and run with args
+.\build.cmd test [name]   :: tests, optionally filtered by name
+.\build.cmd fmt           :: format
+.\build.cmd check         :: fmt check + clippy (warnings are errors) + all tests
+```
+
+VS Code is set up in `.vscode/`: rust-analyzer with clippy, build/test tasks through `build.cmd` (Ctrl+Shift+B builds), and an MSVC debugger launch config. Use `TERMDOCK_HOME` while trying things so your real config stays clean.
+
+Architecture, rules and the roadmap for contributors (and Claude Code) are in [CLAUDE.md](CLAUDE.md).
