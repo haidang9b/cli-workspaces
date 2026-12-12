@@ -42,10 +42,22 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 
 ### Download (Windows 10 and 11)
 
-Each version is on the [Releases page](https://github.com/haidang9b/cli-workspaces/releases) with its notes and a Windows build. You need Windows 11, or Windows 10 version 1809 or later (`winver` shows yours), on x64.
+Each version is on the [Releases page](https://github.com/haidang9b/cli-workspaces/releases) with its notes and two downloads: an installer and a portable zip. You need Windows 11, or Windows 10 version 1809 or later (`winver` shows yours), on x64.
+
+#### Installer (recommended)
+
+1. Download `cliws-<version>-windows-x64-setup.exe` from the latest release and run it. It installs for your account only, so it asks for no admin rights.
+2. Keep **Add cliws to my PATH** ticked, so any terminal can run `cliws`.
+3. Open **CLI Workspaces** from the Start menu, or run `cliws` in a new terminal window.
+
+It installs into `%LOCALAPPDATA%\Programs\cli-workspaces`. **Update:** run the newer installer; it replaces the old version (close the window first, or let the installer close it). **Uninstall:** Settings > Apps > CLI Workspaces, which also takes it out of your PATH. Your workspaces and profiles stay in `%APPDATA%\cli-workspaces` until you delete that folder.
+
+#### Portable zip
+
+No installer, nothing in Settings > Apps: two programs in a folder.
 
 1. Download `cliws-<version>-windows-x64.zip` from the latest release.
-2. Install it for your account (no admin needed): paste this into PowerShell. It unzips the newest download into `%LOCALAPPDATA%\Programs\cli-workspaces` and adds that folder to your PATH.
+2. Paste this into PowerShell. It unzips the newest download into `%LOCALAPPDATA%\Programs\cli-workspaces` (the installer's folder) and adds that folder to your PATH.
    ```powershell
    $zip = Get-ChildItem "$env:USERPROFILE\Downloads\cliws-*-windows-x64.zip" |
        Sort-Object LastWriteTime | Select-Object -Last 1
@@ -71,8 +83,10 @@ Or unzip it by hand and put `cliws.exe` and `cliws-app.exe` together in any fold
 
 **Update:** download the new zip and run step 2 again. **Uninstall:** delete `%LOCALAPPDATA%\Programs\cli-workspaces` and take it out of your PATH (Start, then "Edit environment variables for your account"). Your workspaces and profiles stay in `%APPDATA%\cli-workspaces` until you delete that folder too.
 
-- **Not code-signed yet.** `Unblock-File` above keeps SmartScreen quiet. If you unzip by hand and Windows warns before the first start, choose **More info**, then **Run anyway**.
-- **WebView2.** The window runs on the Microsoft Edge WebView2 Runtime. Windows 11 has it, and so do most Windows 10 PCs, since Edge updates install it. If `cliws` doesn't open a window, install it with `winget install Microsoft.EdgeWebView2Runtime`. `cliws tui` needs no WebView2.
+#### Either way
+
+- **Not code-signed yet.** Windows SmartScreen may warn before the installer or the first start: choose **More info**, then **Run anyway**. (`Unblock-File` in the zip steps avoids it.)
+- **WebView2.** The window runs on the Microsoft Edge WebView2 Runtime. Windows 11 has it, and so do most Windows 10 PCs, since Edge updates install it. The installer tells you if it's missing. Install it with `winget install Microsoft.EdgeWebView2Runtime`. `cliws tui` needs no WebView2.
 - **On Windows 10**, Settings offers Acrylic but not Mica, which is Windows 11 only. `cliws ws open` opens a colored tab only inside [Windows Terminal](https://aka.ms/terminal) (`winget install Microsoft.WindowsTerminal`); in other consoles it starts the shell right there.
 
 ### Build from source
@@ -480,10 +494,10 @@ CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it look
 .\build.cmd test [name]   :: tests, optionally filtered by name
 .\build.cmd fmt           :: format
 .\build.cmd check         :: fmt check + clippy (warnings are errors) + all tests
-.\build.cmd dist          :: release build of both programs, zipped, with release notes, in dist\
+.\build.cmd dist          :: release build of both programs, zipped, with release notes, in dist\ (no installer)
 ```
 
-Releases come from git tags. Date the version's section in [CHANGELOG.md](CHANGELOG.md), commit, and push a tag `v<version>`: GitHub Actions ([release.yml](.github/workflows/release.yml)) checks and builds it and makes a draft release with the zip and that section as its notes. The steps are in [CLAUDE.md](CLAUDE.md) under Versioning.
+Releases come from git tags. Date the version's section in [CHANGELOG.md](CHANGELOG.md), commit, and push a tag `v<version>`: GitHub Actions ([release.yml](.github/workflows/release.yml)) checks and builds it and makes a draft release with the installer, the zip and that section as its notes. The installer ([cliws-setup.iss](scripts/cliws-setup.iss), Inno Setup) is built only there, so you don't need Inno Setup on your PC. The steps are in [CLAUDE.md](CLAUDE.md) under Versioning.
 
 VS Code is set up in `.vscode/`: rust-analyzer with clippy, build/test tasks through `build.cmd` (Ctrl+Shift+B builds), and an MSVC debugger launch config. Use `CLIWS_HOME` while trying things so your real config stays clean.
 

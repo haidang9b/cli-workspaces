@@ -5,11 +5,11 @@
 #   git tag v0.3.0 && git push origin v0.3.0
 # This runs build.cmd check, builds both programs with scripts/dist.ps1 (the same
 # script `build.cmd dist` runs for a manual release), and creates a *draft*
-# release with the zip and that CHANGELOG.md section as its notes. Look it over
-# on GitHub's Releases page and press Publish.
+# release with the installer, the zip and that CHANGELOG.md section as its
+# notes. Look it over on GitHub's Releases page and press Publish.
 #
-# Test build: Actions > Release > Run workflow builds the zip and attaches it
-# to the run as an artifact, with no release.
+# Test build: Actions > Release > Run workflow builds the installer and the zip
+# and attaches them to the run as an artifact, with no release.
 name: Release
 
 on:
@@ -43,13 +43,18 @@ jobs:
         shell: cmd
         run: .\build.cmd check
 
+      # Inno Setup builds the installer here only, never on a dev PC.
+      - name: Inno Setup (for the installer)
+        run: choco install innosetup --no-progress -y
+
       - name: Build and package
         env:
           # The tag, for a tag push; empty for a test build.
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          $tagArgs = if ($env:TAG) { @('-Tag', $env:TAG) } else { @() }
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dist.ps1 @tagArgs
+          $distArgs = @('-Installer')
+          if ($env:TAG) { $distArgs += @('-Tag', $env:TAG) }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dist.ps1 @distArgs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Keep the build
@@ -57,6 +62,7 @@ jobs:
         with:
           name: cliws-windows-x64
           path: |
+            dist/*-setup.exe
             dist/*.zip
             dist/*-notes.md
           if-no-files-found: error
@@ -74,5 +80,7 @@ jobs:
                  --notes-file "dist/cliws-$version-notes.md")
           # v0.3.0-beta.1 and the like are pre-releases.
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "dist/cliws-$version-windows-x64.zip" \
+          gh release create "$TAG" \
+            "dist/cliws-$version-windows-x64-setup.exe" \
+            "dist/cliws-$version-windows-x64.zip" \
             --repo "$GITHUB_REPOSITORY" "${flags[@]}"

@@ -12,17 +12,21 @@
 
   It writes, in dist\:
 
-    cliws-<version>-windows-x64.zip   cliws.exe, cliws-app.exe, README.md, CHANGELOG.md
-                                      (and LICENSE once there is one)
-    cliws-<version>-notes.md          the release notes: this version's CHANGELOG.md
-                                      section, then how to install, then the zip's SHA-256
+    cliws-<version>-windows-x64.zip         the portable version: cliws.exe, cliws-app.exe,
+                                            README.md, CHANGELOG.md, LICENSE
+    cliws-<version>-windows-x64-setup.exe   the installer, only with -Installer
+    cliws-<version>-notes.md                the release notes: this version's CHANGELOG.md
+                                            section, how to install, and SHA-256 sums
 
-  .github/workflows/release.yml runs this same script on GitHub, so a manual
-  release and an automatic one are built the same way. Windows PowerShell 5.1
-  compatible.
+  The installer (scripts\cliws-setup.iss) is built only by GitHub Actions:
+  .github/workflows/release.yml installs Inno Setup on the runner and runs this
+  script with -Installer. Inno Setup isn't needed, or looked for, on a dev PC.
+  Windows PowerShell 5.1 compatible.
 #>
 param(
-    [string]$Tag = ''
+    [string]$Tag = '',
+    # Also build the installer with Inno Setup (the release workflow does).
+    [switch]$Installer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,39 +127,91 @@ foreach ($exe in @($cli, $app)) {
     }
 }
 
-# --- Package ------------------------------------------------------------------
+# --- Package: the zip ----------------------------------------------------------
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 $name = "cliws-$version-windows-x64"
 $zip = Join-Path $dist "$name.zip"
+$setup = Join-Path $dist "$name-setup.exe"
 $notes = Join-Path $dist "cliws-$version-notes.md"
-foreach ($old in @($zip, $notes)) {
+foreach ($old in @($zip, $setup, $notes)) {
     if (Test-Path $old) { Remove-Item -LiteralPath $old -Force }
 }
 
 $files = @($cli, $app, (Join-Path $root 'README.md'), (Join-Path $root 'CHANGELOG.md'))
 $license = Join-Path $root 'LICENSE'
 if (Test-Path $license) { $files += $license }
-else { Write-Warning 'No LICENSE file: the zip ships without one' }
+else { Write-Problem 'No LICENSE file: the downloads would ship without one' }
 Compress-Archive -Path $files -DestinationPath $zip -CompressionLevel Optimal
 
-$sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+# --- Package: the installer (Inno Setup, scripts\cliws-setup.iss) ---------------
+
+function Find-Iscc {
+    $command = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($command) { return $command.Path }
+    foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
+        if (-not $base) { continue }
+        $candidate = Join-Path $base 'Inno Setup 6\ISCC.exe'
+        if (Test-Path $candidate) { return $candidate }
+    }
+    return $null
+}
+
+if ($Installer) {
+    $iscc = Find-Iscc
+    if (-not $iscc) { throw 'Inno Setup (ISCC.exe) not found. The release workflow installs it: choco install innosetup' }
+    Write-Host '== Inno Setup: the installer'
+    # Windows file versions are numbers only: 0.3.0-beta.1 -> 0.3.0.
+    $fileVersion = ($version -split '[-+]')[0]
+    Invoke-Checked $iscc @('/Q', "/DAppVersion=$version", "/DFileVersion=$fileVersion",
+        "/DSourceDir=$root", "/DOutputDir=$dist", (Join-Path $root 'scripts\cliws-setup.iss'))
+    if (-not (Test-Path $setup)) { throw "Inno Setup didn't write $setup" }
+} else {
+    $setup = $null # built on GitHub only
+}
+
+# --- Release notes ---------------------------------------------------------------
+
+function Get-Sha256([string]$Path) {
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+}
+
+$downloads = @()
+$hashes = @()
+if ($setup) {
+    $downloads += "- **``$name-setup.exe``**, the installer: installs for your account without admin rights, adds CLI Workspaces to the Start menu and ``cliws`` to your PATH, and updates an older version in place. Uninstall it from Settings > Apps."
+    $hashes += "- ``$name-setup.exe``: ``$(Get-Sha256 $setup)``"
+}
+$downloads += "- **``$name.zip``**, the portable version: unzip it and put ``cliws.exe`` and ``cliws-app.exe`` together in a folder on your PATH."
+$hashes += "- ``$name.zip``: ``$(Get-Sha256 $zip)``"
+
+$howToStart = 'run `cliws` in a new terminal'
+if ($setup) { $howToStart = 'open CLI Workspaces from the Start menu, or ' + $howToStart }
 
 $install = @"
 ---
 
-**Install** (Windows 10 1809 or later, or Windows 11; x64): download ``$name.zip`` below, unzip it, and put ``cliws.exe`` and ``cliws-app.exe`` together in a folder on your PATH, such as ``%USERPROFILE%\.local\bin``. Run ``cliws`` to open the window, or ``cliws tui`` to stay in the terminal. The window uses Microsoft Edge WebView2, which comes with Windows 11. A copy-paste PowerShell install, Windows 10 notes, updating and uninstalling: [README, Download](https://github.com/haidang9b/cli-workspaces#download-windows-10-and-11).
+**Download** (Windows 10 1809 or later, or Windows 11; x64):
 
-The programs aren't code-signed yet, so Windows SmartScreen may warn before the first start: choose **More info**, then **Run anyway**. Or run ``Unblock-File $name.zip`` in PowerShell before unzipping.
+$($downloads -join "`n")
 
-SHA-256 of ``$name.zip``: ``$sha256``
+Then $howToStart (``cliws tui`` keeps it in the terminal). The window uses Microsoft Edge WebView2, which Windows 11 and most Windows 10 PCs already have. Step by step, with Windows 10 notes: [README, Download](https://github.com/haidang9b/cli-workspaces#download-windows-10-and-11).
+
+The programs aren't code-signed yet, so Windows SmartScreen may warn before the first start: choose **More info**, then **Run anyway**.
+
+SHA-256:
+
+$($hashes -join "`n")
 "@
 [System.IO.File]::WriteAllText($notes, ($body + "`n`n" + ($install -replace "`r`n", "`n") + "`n"), $utf8)
 
-$size = '{0:N1} MB' -f ((Get-Item -LiteralPath $zip).Length / 1MB)
-Write-Host "== $zip ($size)"
-Write-Host "   SHA-256 $sha256"
+foreach ($file in @($setup, $zip)) {
+    if (-not $file) { continue }
+    $size = '{0:N1} MB' -f ((Get-Item -LiteralPath $file).Length / 1MB)
+    Write-Host "== $file ($size)"
+    Write-Host "   SHA-256 $(Get-Sha256 $file)"
+}
 Write-Host "== $notes"
 if (-not $isRelease) {
     Write-Host '   A test build. For a release: build.cmd dist -Tag v<version> (see CHANGELOG.md)'

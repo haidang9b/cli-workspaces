@@ -56,9 +56,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   split panes are rounded boxes, and menus and dialogs are rounder.
 - **Versioning**: one version for both programs, shown in the window; the
   build's git commit in `--version`.
-- **Downloads**: each version is released on GitHub with a Windows build,
-  `cliws-<version>-windows-x64.zip`, holding both programs. No Rust needed to
-  install, and no Visual C++ Redistributable needed to run them.
+- **Downloads**: each version is released on GitHub with an installer,
+  `cliws-<version>-windows-x64-setup.exe` (for your account only, no admin
+  rights: Start menu entry, `cliws` on your PATH, updates in place, uninstall
+  from Settings > Apps), and a portable `cliws-<version>-windows-x64.zip`.
+  No Rust needed to install, and no Visual C++ Redistributable needed to run
+  them.
 - **New name: CLI Workspaces** (was termdock). The command is `cliws` and the
   window `cliws-app`. Config and data moved to `%APPDATA%\cli-workspaces` and
   `%LOCALAPPDATA%\cli-workspaces`: copy the old `termdock` folders there to
