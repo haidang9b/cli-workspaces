@@ -40,7 +40,19 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 
 ## Install
 
-CLI Workspaces is built from source. On Windows you need:
+### Download (Windows)
+
+Each version is on the [Releases page](https://github.com/haidang9b/cli-workspaces/releases) with its notes and a Windows build:
+
+1. Download `cliws-<version>-windows-x64.zip` from the latest release.
+2. Unzip it and put `cliws.exe` and `cliws-app.exe` together in a folder on your PATH, such as `%USERPROFILE%\.local\bin`.
+3. Run `cliws --version` to check, then `cliws` to open the window.
+
+It needs Windows 10 1809 or later (or Windows 11), x64. The programs aren't code-signed yet, so SmartScreen may warn before the first start: choose **More info**, then **Run anyway**, or run `Unblock-File` on the zip in PowerShell before unzipping it. To update, replace both files with the new ones.
+
+### Build from source
+
+On Windows you need:
 
 1. **Rust**: `winget install Rustlang.Rustup`
 2. **Visual Studio C++ Build Tools** (Rust needs its linker). Run this and click **Yes** on the admin prompt:
@@ -52,7 +64,8 @@ CLI Workspaces is built from source. On Windows you need:
 Then build both programs, `cliws` (the command) and `cliws-app` (the window), and put them in the same folder on your PATH:
 
 ```cmd
-cd D:\Learning\bash-workspace
+git clone https://github.com/haidang9b/cli-workspaces.git
+cd cli-workspaces
 .\build.cmd release
 .\build.cmd app
 copy target\release\cliws.exe %USERPROFILE%\.local\bin\
@@ -442,7 +455,10 @@ CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it look
 .\build.cmd test [name]   :: tests, optionally filtered by name
 .\build.cmd fmt           :: format
 .\build.cmd check         :: fmt check + clippy (warnings are errors) + all tests
+.\build.cmd dist          :: release build of both programs, zipped, with release notes, in dist\
 ```
+
+Releases come from git tags. Date the version's section in [CHANGELOG.md](CHANGELOG.md), commit, and push a tag `v<version>`: GitHub Actions ([release.yml](.github/workflows/release.yml)) checks and builds it and makes a draft release with the zip and that section as its notes. The steps are in [CLAUDE.md](CLAUDE.md) under Versioning.
 
 VS Code is set up in `.vscode/`: rust-analyzer with clippy, build/test tasks through `build.cmd` (Ctrl+Shift+B builds), and an MSVC debugger launch config. Use `CLIWS_HOME` while trying things so your real config stays clean.
 

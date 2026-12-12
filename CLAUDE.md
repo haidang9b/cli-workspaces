@@ -69,6 +69,7 @@ build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
 build.cmd fmt                :: cargo fmt
 build.cmd check              :: fmt --check + clippy -D warnings + test, both crates (run before calling a task done)
+build.cmd dist [-Tag vX.Y.Z] :: release build of both, zip + release notes in dist\ (see Versioning > Releases)
 ```
 
 From the Bash tool, call it as `cmd.exe //d //c ".\\build.cmd <args>"`. Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`, so cmd won't run a script from the current folder unless it's written `.\build.cmd`.
@@ -141,6 +142,8 @@ src/
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
+scripts/dist.ps1         # release build + zip + release notes (build.cmd dist)
+.github/workflows/release.yml  # tag vX.Y.Z -> check, dist.ps1, draft GitHub release
 
 desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/main.rs    # window setup, exit-poll thread (emits `session-exit`), close-with-running-sessions guard
@@ -294,6 +297,26 @@ One version for both crates: `[workspace.package] version` in the root Cargo.tom
 in both packages; tauri.conf.json has no version, so Tauri reads Cargo's). The root `build.rs` adds the git
 commit (`-dirty` with uncommitted changes) for `cliws --version`, the logs and the window. Until 1.0 each
 milestone bumps the minor version; record changes in CHANGELOG.md.
+
+### Releases
+Each version is a GitHub release with a Windows build (`cliws-<version>-windows-x64.zip`: both exes, README,
+CHANGELOG) whose notes are that version's CHANGELOG.md section plus install steps and the zip's SHA-256.
+Write CHANGELOG entries for people using the app. `scripts/dist.ps1` does the build and packaging for both
+ways of releasing; `build.cmd dist` runs it, and `build.cmd dist -Tag vX.Y.Z` is strict (tag = Cargo version,
+clean tree, dated CHANGELOG heading).
+1. Set the version in the root Cargo.toml (if it changed), and turn `## X.Y.Z (unreleased)` into
+   `## X.Y.Z (YYYY-MM-DD)` with today's date. Run `build.cmd check`, commit, push.
+2. Push the tag: `git tag vX.Y.Z` then `git push origin vX.Y.Z`. `.github/workflows/release.yml` runs `build.cmd
+   check` and `dist.ps1 -Tag` on `windows-latest` and creates a **draft** release; publish it on GitHub after
+   a look. Tags with a `-` (`v0.3.0-beta.1`) become pre-releases. Actions > Release > Run workflow makes a
+   test build (artifact only, no release).
+3. Without Actions: `build.cmd dist -Tag vX.Y.Z`, then on GitHub draft a release for the tag, paste
+   `dist\cliws-X.Y.Z-notes.md` as the notes and attach the zip.
+4. Start the next section: `## X.Y+1.0 (unreleased)`.
+
+Downloaded exes must start on a clean PC: both link the VC runtime statically (`static_vc_runtime()` in the
+root build.rs; tauri-build does it for cliws-app) and `dist.ps1` fails if either imports `vcruntime140.dll`.
+The exes aren't code-signed.
 
 ## Key crates
 

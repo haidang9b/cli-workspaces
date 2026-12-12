@@ -56,6 +56,34 @@ fn main() {
     };
     println!("cargo:rustc-env=CLIWS_COMMIT={commit}");
     println!("cargo:rustc-env=CLIWS_LONG_VERSION={long}");
+
+    static_vc_runtime();
+}
+
+/// Link the Visual C++ runtime into `cliws.exe` so a downloaded copy starts on
+/// a PC without the VC++ Redistributable (`vcruntime140.dll`). The Universal
+/// CRT stays a DLL: it is part of Windows 10 and 11. This is what Tauri does
+/// for `cliws-app.exe` (`static_vcruntime`); `scripts/dist.ps1` checks that
+/// neither exe imports `vcruntime140.dll`.
+fn static_vc_runtime() {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    for lib in [
+        "libvcruntimed.lib",
+        "vcruntime.lib",
+        "vcruntimed.lib",
+        "libcmtd.lib",
+        "msvcrt.lib",
+        "msvcrtd.lib",
+        "libucrt.lib",
+        "libucrtd.lib",
+    ] {
+        println!("cargo:rustc-link-arg=/NODEFAULTLIB:{lib}");
+    }
+    for lib in ["libcmt.lib", "libvcruntime.lib", "ucrt.lib"] {
+        println!("cargo:rustc-link-arg=/DEFAULTLIB:{lib}");
+    }
 }
 
 /// Trimmed stdout of a successful git command, or `None` if git failed, isn't

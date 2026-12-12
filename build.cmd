@@ -8,6 +8,7 @@ rem   build.cmd run-app         build and open the desktop window (debug)
 rem   build.cmd test [name]     cargo test [name]
 rem   build.cmd fmt             cargo fmt
 rem   build.cmd check           fmt --check + clippy -D warnings + test
+rem   build.cmd dist [-Tag vX.Y.Z]  release build of both + zip and release notes in dist\
 rem   build.cmd clean           cargo clean
 setlocal
 cd /d "%~dp0"
@@ -42,8 +43,9 @@ if /i "%TASK%"=="run-app" goto runapp
 if /i "%TASK%"=="test"    goto test
 if /i "%TASK%"=="fmt"     goto fmt
 if /i "%TASK%"=="check"   goto check
+if /i "%TASK%"=="dist"    goto dist
 if /i "%TASK%"=="clean"   goto clean
-echo Unknown task "%TASK%". Use: build, release, app, run, run-app, test, fmt, check, clean
+echo Unknown task "%TASK%". Use: build, release, app, run, run-app, test, fmt, check, dist, clean
 exit /b 1
 
 :build
@@ -83,6 +85,11 @@ echo == cargo test
 cargo test --workspace || exit /b 1
 echo == all checks passed
 exit /b 0
+
+:dist
+rem scripts\dist.ps1 checks the version, builds, and writes the zip and notes.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dist.ps1%ARGS%
+exit /b %errorlevel%
 
 :clean
 cargo clean

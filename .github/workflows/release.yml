@@ -1,0 +1,78 @@
+# Builds CLI Workspaces for Windows and makes a GitHub release.
+#
+# Release: date the version's section in CHANGELOG.md ("## 0.3.0 (2027-01-20)"),
+# commit, then push a tag named after the version in Cargo.toml:
+#   git tag v0.3.0 && git push origin v0.3.0
+# This runs build.cmd check, builds both programs with scripts/dist.ps1 (the same
+# script `build.cmd dist` runs for a manual release), and creates a *draft*
+# release with the zip and that CHANGELOG.md section as its notes. Look it over
+# on GitHub's Releases page and press Publish.
+#
+# Test build: Actions > Release > Run workflow builds the zip and attaches it
+# to the run as an artifact, with no release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustc --version
+
+      - name: Check (fmt, clippy, tests)
+        shell: cmd
+        run: .\build.cmd check
+
+      - name: Build and package
+        env:
+          # The tag, for a tag push; empty for a test build.
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          $tagArgs = if ($env:TAG) { @('-Tag', $env:TAG) } else { @() }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dist.ps1 @tagArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v6
+        with:
+          name: cliws-windows-x64
+          path: |
+            dist/*.zip
+            dist/*-notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create the draft release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          flags=(--draft --verify-tag --title "CLI Workspaces $version"
+                 --notes-file "dist/cliws-$version-notes.md")
+          # v0.3.0-beta.1 and the like are pre-releases.
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "dist/cliws-$version-windows-x64.zip" \
+            --repo "$GITHUB_REPOSITORY" "${flags[@]}"
