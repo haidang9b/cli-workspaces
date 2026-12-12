@@ -1326,6 +1326,71 @@ mark.search-hit {
   pointer-events: auto;
 }
 
+/* Tooltips (tooltip.js): one element for every item's tooltip, above menus and dialogs.
+   Lines after the first are dimmer; a trailing "(Ctrl+Shift+T)" becomes a key hint. */
+
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2000;
+  max-width: min(420px, calc(100vw - 12px));
+  padding: 6px 9px 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  background: #262a33; /* a step above menus (--elevated), so it reads over them too */
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.tooltip-enter {
+  animation: td-tip 0.12s var(--ease);
+}
+
+@keyframes td-tip {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+.tooltip-line + .tooltip-line {
+  margin-top: 1px;
+}
+
+/* With more lines under it, the first is the heading. */
+.tooltip-line:first-child:not(:only-child) {
+  font-weight: 600;
+}
+
+.tooltip-more {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.tooltip-keys {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  background: var(--hover-tint);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-enter {
+    animation: none;
+  }
+}
+
 /* Menus */
 
 .menu {

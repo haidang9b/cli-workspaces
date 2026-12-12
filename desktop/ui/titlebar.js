@@ -5,6 +5,8 @@
 // (Tauri's data-tauri-drag-region). Close goes through the normal close
 // request, so CLI Workspaces still asks before ending running sessions.
 
+import { setTip } from './tooltip.js';
+
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
 const $ = (id) => document.getElementById(id);
@@ -60,7 +62,7 @@ export function setContextTitle(text) {
   if (text === shownTitle) return;
   shownTitle = text;
   $('titlebar-title').textContent = text;
-  $('titlebar-title').title = text;
+  setTip($('titlebar-title'), text);
   if (nativeTimer) return; // the pending update will pick up the latest text
   const wait = Math.max(0, nativeAt + NATIVE_TITLE_MS - Date.now());
   nativeTimer = setTimeout(syncNativeTitle, wait);

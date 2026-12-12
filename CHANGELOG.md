@@ -21,6 +21,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   "Đà Nẵng"), matches a workspace by its name, its folder, or the name of its
   folder on disk, and marks what matched. Press ↓ to go to the results, Enter
   to open the first one, Esc to clear.
+- **Tooltips that stay put**: hovering a tab while Claude Code (or another
+  program that animates its title) was working made the tooltip blink on and
+  off. Tooltips are now drawn by the window: they stay open and update as the
+  title changes, and match the window's look, with key hints such as
+  `Ctrl+Shift+T` shown as keys.
 
 ## 0.2.0 (2026-12-12)
 

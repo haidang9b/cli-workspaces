@@ -157,7 +157,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
-                 # min/max/close, window title), icons.js (line SVGs built with DOM calls), style.css,
+                 # min/max/close, window title), icons.js (line SVGs built with DOM calls),
+                 # tooltip.js (the window's own tooltips for every `title`), style.css,
                  # vendor/xterm/ (xterm.js 6, vendored, MIT)
 ```
 
@@ -264,6 +265,9 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - The native title bar is off (`decorations: false`); `ui/titlebar.js` draws a VS Code-style one. Its close
   button goes through the normal close request, so the running-sessions guard in `main.rs` still applies.
   Tauri keeps edge resizing and the shadow for frameless windows on Windows.
+- Tooltips are the window's own (`ui/tooltip.js`): every `title` becomes `data-tip` as soon as it's set, and
+  one styled element shows it, updated in place. Native ones blinked whenever a title changed, which tab
+  titles do many times a second while a CLI animates its terminal title. Use `setTip` for text that changes.
 - App shortcuts are Ctrl+Shift+letter (like Windows Terminal) plus Ctrl+Tab / Ctrl+1-9, handled in a
   capture-phase listener so the terminal never sees them. Ctrl+C copies only when there's a selection.
 - Folders: the sidebar is `overview.tree` (from `folders::tree`) minus the contents of closed folders (closed

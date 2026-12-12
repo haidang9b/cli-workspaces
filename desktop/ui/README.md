@@ -35,6 +35,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
+| `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
 
 ## Backend data (from `api.js`)
 
@@ -117,6 +118,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
         …one .terminal-pane per tab, appended by app.js
     footer#statusbar.statusbar > #status-left.status-left, #status-right.status-right
   #overlay-root          dialogs.js renders menus and dialogs here
+  div#tooltip.tooltip    tooltip.js adds it: the tooltip of the hovered item (role=tooltip, above everything)
 ```
 
 ### Elements app.js builds (style.css must style them)
@@ -169,6 +171,24 @@ Terminal pane (terminals.js fills it): `<div class="terminal-pane" hidden>` plac
 inside `#terminal-host` (a rounded card with background `--bg`) with padding `8px 4px 4px 10px` and no background
 of its own. Split tabs: `.tab-view.multi` is inset 5px and each `.split-pane` is a rounded box, 6px apart. Inside: an `.xterm-mount` div
 (flex 1) and, after exit, an `.exit-bar` at the bottom: text + `button.primary` "Restart" + `button` "Close tab".
+
+## Tooltips (tooltip.js)
+
+The window draws its own tooltips; the browser never shows one. Native tooltips hide and start over
+whenever the title changes, and tab, pane and title-bar titles change several times a second while a
+program animates its terminal title (Claude Code's spinner), so they blinked.
+
+- Keep writing `title` (in HTML or `node.title = …`): a MutationObserver moves every `title` to `data-tip`
+  (and `aria-description`) as soon as it's set, before the browser can show it. Text that changes often goes
+  through `setTip(node, text)` instead, which sets `data-tip` directly. `<option>`s keep their `title`.
+- One `#tooltip` element shows the innermost hovered item with a non-empty `data-tip`: after 500 ms, or at
+  once within 400 ms of another one hiding (moving along the tabs). It updates in place when the text
+  changes or the item is rebuilt under the pointer, keeping its left edge so it doesn't jitter.
+- Placed below the item (above when there's no room), centered on the pointer, kept 6 px inside the window.
+  Hidden by leaving the item or the window, a click or drag (not again until the pointer leaves that item),
+  a key, the wheel, a resize or the window losing focus; moving the pointer brings it back after a key.
+- Text: `\n` starts a line; lines after the first are `.tooltip-more` (dimmer). A line ending in a key combo,
+  like "New session (Ctrl+Shift+T)", shows it as `span.tooltip-keys`.
 
 ## Theme (CSS custom properties on :root)
 
@@ -342,8 +362,9 @@ export class TerminalSession {
   `<target.name>: <focused pane>`, where a pane is its user name, else its program's title (OSC 0/2 from xterm.js
   `onTitleChange`, tidied by `tidyTitle`: `C:\...\cmd.exe - ping  x` → `cmd - ping x`), else
   `shell | claude | claude:work`. A title change updates the tab, pane header and window title in place
-  (`onPaneTitle`; no tab bar rebuild); the native window title is throttled to 2/s (titlebar.js). Tooltip: the
-  whole title, the program's title when the name hides it, what was started, the folder, "Double-click to rename".
+  (`onPaneTitle`; no tab bar rebuild); the native window title is throttled to 2/s (titlebar.js). Tooltip
+  (`setTip`, so a showing one updates in place): the whole title, the program's title when the name hides it,
+  what was started, the folder, "Double-click to rename".
 - Rename: double-click a tab (counted with `event.detail`, because each click rebuilds the tab bar and no
   `dblclick` comes), its right-click menu, or Ctrl+Shift+R; double-click or right-click a pane header for a pane.
   An `input.rename-input` replaces the title in place (`state.renaming`; `renderTabs` moves it, with its text and

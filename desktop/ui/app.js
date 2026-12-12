@@ -14,6 +14,7 @@ import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, s
 import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
+import { initTooltips, setTip } from './tooltip.js';
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -1935,7 +1936,7 @@ function paintPaneHeader(pane) {
   const lines = [pane.name ? `${pane.name} (${paneLabel(pane)})` : label];
   if (program) lines.push(program);
   lines.push('Double-click to rename');
-  pane.header.title = lines.join('\n');
+  setTip(pane.header, lines.join('\n'));
   if (pane.pickerTitle) pane.pickerTitle.textContent = pane.tab.panes.length > 1 ? `Pane ${index + 1}` : 'Empty';
 }
 
@@ -2341,7 +2342,7 @@ function tabElement(tab, active) {
   element.setAttribute('aria-selected', String(active));
   element.dataset.id = String(tab.tabId);
   if (tab.target.hex) element.style.setProperty('--ws-color', tab.target.hex);
-  element.title = tabTooltip(tab);
+  setTip(element, tabTooltip(tab));
 
   if (tab.target.symbol) element.append(el('span', 'tab-icon', tab.target.symbol));
   if (tab.panes.length > 1) {
@@ -2426,8 +2427,7 @@ function paintBadgeSpan(span, kind, title) {
   const className = badge.className ? `${base} ${badge.className}` : base;
   if (span.className !== className) span.className = className;
   if (span.textContent !== badge.text) span.textContent = badge.text;
-  const text = title ?? badge.title;
-  if (span.title !== text) span.title = text;
+  setTip(span, title ?? badge.title);
 }
 
 function paintBadge(element, tab, time) {
@@ -2671,7 +2671,8 @@ function paintTabTitle(tab) {
   const element = tabElementFor(tab);
   if (element) {
     setText(element.querySelector('.tab-title'), tabTitle(tab));
-    if (element.title !== tabTooltip(tab)) element.title = tabTooltip(tab);
+    // Updates a showing tooltip in place (a native one would blink with every change).
+    setTip(element, tabTooltip(tab));
   }
   if (tab === activeTab()) renderContextTitle();
 }
@@ -3285,6 +3286,7 @@ function startTimers() {
 // Start
 
 async function start() {
+  initTooltips();
   dom.statusLeft.setAttribute('aria-live', 'polite');
   const layoutIcon = icon('layout', 'tab-layout-icon');
   if (layoutIcon) dom.tabLayout.append(layoutIcon);
