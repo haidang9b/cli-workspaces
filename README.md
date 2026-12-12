@@ -40,15 +40,40 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 
 ## Install
 
-### Download (Windows)
+### Download (Windows 10 and 11)
 
-Each version is on the [Releases page](https://github.com/haidang9b/cli-workspaces/releases) with its notes and a Windows build:
+Each version is on the [Releases page](https://github.com/haidang9b/cli-workspaces/releases) with its notes and a Windows build. You need Windows 11, or Windows 10 version 1809 or later (`winver` shows yours), on x64.
 
 1. Download `cliws-<version>-windows-x64.zip` from the latest release.
-2. Unzip it and put `cliws.exe` and `cliws-app.exe` together in a folder on your PATH, such as `%USERPROFILE%\.local\bin`.
-3. Run `cliws --version` to check, then `cliws` to open the window.
+2. Install it for your account (no admin needed): paste this into PowerShell. It unzips the newest download into `%LOCALAPPDATA%\Programs\cli-workspaces` and adds that folder to your PATH.
+   ```powershell
+   $zip = Get-ChildItem "$env:USERPROFILE\Downloads\cliws-*-windows-x64.zip" |
+       Sort-Object LastWriteTime | Select-Object -Last 1
+   $dir = "$env:LOCALAPPDATA\Programs\cli-workspaces"
 
-It needs Windows 10 1809 or later (or Windows 11), x64. The programs aren't code-signed yet, so SmartScreen may warn before the first start: choose **More info**, then **Run anyway**, or run `Unblock-File` on the zip in PowerShell before unzipping it. To update, replace both files with the new ones.
+   Unblock-File $zip.FullName                                 # no SmartScreen warning
+   Expand-Archive $zip.FullName -DestinationPath $dir -Force  # -Force replaces an older version
+
+   # Add the folder to your PATH, the first time only
+   $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+   if (($path -split ';') -notcontains $dir) {
+       [Environment]::SetEnvironmentVariable('Path', ("$path".TrimEnd(';') + ";$dir").TrimStart(';'), 'User')
+   }
+   ```
+3. Open a new terminal, so it sees the new PATH, and check:
+   ```powershell
+   cliws --version   # e.g. cliws 0.2.0 (39af124)
+   cliws doctor      # the AI CLIs it found
+   cliws             # opens the window
+   ```
+
+Or unzip it by hand and put `cliws.exe` and `cliws-app.exe` together in any folder on your PATH: `cliws` looks for `cliws-app.exe` next to itself.
+
+**Update:** download the new zip and run step 2 again. **Uninstall:** delete `%LOCALAPPDATA%\Programs\cli-workspaces` and take it out of your PATH (Start, then "Edit environment variables for your account"). Your workspaces and profiles stay in `%APPDATA%\cli-workspaces` until you delete that folder too.
+
+- **Not code-signed yet.** `Unblock-File` above keeps SmartScreen quiet. If you unzip by hand and Windows warns before the first start, choose **More info**, then **Run anyway**.
+- **WebView2.** The window runs on the Microsoft Edge WebView2 Runtime. Windows 11 has it, and so do most Windows 10 PCs, since Edge updates install it. If `cliws` doesn't open a window, install it with `winget install Microsoft.EdgeWebView2Runtime`. `cliws tui` needs no WebView2.
+- **On Windows 10**, Settings offers Acrylic but not Mica, which is Windows 11 only. `cliws ws open` opens a colored tab only inside [Windows Terminal](https://aka.ms/terminal) (`winget install Microsoft.WindowsTerminal`); in other consoles it starts the shell right there.
 
 ### Build from source
 

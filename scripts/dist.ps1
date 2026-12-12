@@ -145,7 +145,7 @@ $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvaria
 $install = @"
 ---
 
-**Install** (Windows 10 1809 or later, or Windows 11; x64): download ``$name.zip`` below, unzip it, and put ``cliws.exe`` and ``cliws-app.exe`` together in a folder on your PATH, such as ``%USERPROFILE%\.local\bin``. Run ``cliws`` to open the window, or ``cliws tui`` to stay in the terminal. The window uses Microsoft Edge WebView2, which comes with Windows 11.
+**Install** (Windows 10 1809 or later, or Windows 11; x64): download ``$name.zip`` below, unzip it, and put ``cliws.exe`` and ``cliws-app.exe`` together in a folder on your PATH, such as ``%USERPROFILE%\.local\bin``. Run ``cliws`` to open the window, or ``cliws tui`` to stay in the terminal. The window uses Microsoft Edge WebView2, which comes with Windows 11. A copy-paste PowerShell install, Windows 10 notes, updating and uninstalling: [README, Download](https://github.com/haidang9b/cli-workspaces#download-windows-10-and-11).
 
 The programs aren't code-signed yet, so Windows SmartScreen may warn before the first start: choose **More info**, then **Run anyway**. Or run ``Unblock-File $name.zip`` in PowerShell before unzipping.
 
