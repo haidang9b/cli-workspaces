@@ -13,6 +13,15 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.3.0 (unreleased)
+
+- **Search the sidebar**: a search box above the workspace list (Ctrl+Shift+F,
+  or just start typing in the list) filters workspaces, folders and recent
+  folders as you type. It ignores case and accents ("da nang" finds
+  "Đà Nẵng"), matches a workspace by its name, its folder, or the name of its
+  folder on disk, and marks what matched. Press ↓ to go to the results, Enter
+  to open the first one, Esc to clear.
+
 ## 0.2.0 (2026-12-12)
 
 - **Desktop window** (`cliws-app`; `cliws` with no command opens it):

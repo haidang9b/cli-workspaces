@@ -103,6 +103,9 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
       .sidebar-head > .sidebar-title "Workspaces", #ws-count.count,
                       .sidebar-tools > button#new-folder, button#open-folder (.icon-button.sidebar-tool)
       button#new-workspace.new-workspace "+ New workspace"
+      #sidebar-search.sidebar-search (role=search) > svg.search-svg (added by app.js),
+                      input#ws-search.ws-search (type=search), button#ws-search-clear.ws-search-clear [hidden]
+      p#ws-search-empty.search-empty [hidden]   "No workspace or folder matches …"
       ul#workspace-list.workspace-list (role=tree, tabindex=0)
       section#recent-section.recent-section [hidden] [.closed]
         button#recent-toggle.recent-toggle > .recent-chevron, .sidebar-title "Recent folders"
@@ -306,6 +309,17 @@ export class TerminalSession {
   `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
   steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
   edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
+  **Search** (`#ws-search`, Ctrl+Shift+F, or Ctrl+F outside a terminal, or just type a letter in the list):
+  filters as you type, `#sidebar.searching` while it does. Words are matched case- and accent-insensitively
+  ("da nang" finds "Đà Nẵng"); every word must be in the workspace's name, its sidebar folder's path, or the
+  name of its folder on disk (not the whole path: "d" would match everything on D:). A folder matches by its
+  path, so everything inside a matching folder shows. The tree shows the matches plus the folders above them,
+  all open (closing one lasts until the search changes; the saved closed folders are untouched); matches are
+  marked with `mark.search-hit` in `.ws-name` / `.folder-name` / `.recent-name`; `#ws-count` says `3/12`.
+  Recent folders are filtered by name too (all of them, not only the first 5). In the box: ↓ → the first
+  result, Enter → its Open menu (first workspace; opening something there clears the search), Esc clears, Esc again → back to the terminal. In the list:
+  Backspace edits the search, Esc ends it; ending it opens the folders above the selected item. Saving,
+  creating or moving an item the search would hide ends the search.
   Workspaces: Click a workspace → select it and
   open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
   "not installed" when missing), then each profile ("Claude Code · profile work"). Picking opens a tab there.
@@ -366,7 +380,8 @@ export class TerminalSession {
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
-  Ctrl+Shift+R (rename the active tab),
+  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
+  other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.

@@ -51,6 +51,14 @@
         </span>
       </div>
       <button id="new-workspace" class="new-workspace" title="New workspace (Ctrl+Shift+N)">+ New workspace</button>
+      <div id="sidebar-search" class="sidebar-search" role="search">
+        <input id="ws-search" class="ws-search" type="search" placeholder="Search workspaces and folders"
+               aria-label="Search workspaces and folders" title="Search workspaces and folders (Ctrl+Shift+F)"
+               autocomplete="off" spellcheck="false">
+        <button id="ws-search-clear" class="ws-search-clear icon-button" type="button" tabindex="-1"
+                title="Clear the search (Esc)" aria-label="Clear the search" hidden>×</button>
+      </div>
+      <p id="ws-search-empty" class="search-empty" role="status" hidden></p>
       <ul id="workspace-list" class="workspace-list" role="tree" tabindex="0" aria-label="Workspaces"></ul>
       <section id="recent-section" class="recent-section" hidden>
         <button id="recent-toggle" class="recent-toggle" aria-expanded="true" aria-controls="recent-list" title="Folders you opened without saving them as workspaces">
@@ -74,6 +82,7 @@
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> new session ·
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> new workspace ·
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> open folder ·
+            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> search ·
             <kbd>Ctrl</kbd>+<kbd>Tab</kbd> switch tabs
           </p>
           <p class="welcome-note">Every tab is the real CLI or shell, untouched. CLI Workspaces stores no keys or tokens and makes no network calls.</p>

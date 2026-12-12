@@ -44,6 +44,11 @@ const ICONS = {
     ['circle', { cx: 5.5, cy: 8, r: 1.8 }],
     ['circle', { cx: 10.5, cy: 12, r: 1.8 }],
   ],
+  // Search: a magnifying glass.
+  search: [
+    ['circle', { cx: 7, cy: 7, r: 4.5 }],
+    ['path', { d: 'M10.4 10.4 14 14' }],
+  ],
   // Repository: a book.
   repo: [
     ['path', { d: 'M12.5 11.5V1.5H5A1.5 1.5 0 0 0 3.5 3v10A1.5 1.5 0 0 0 5 14.5h7.5v-3H5A1.5 1.5 0 0 0 3.5 13' }],

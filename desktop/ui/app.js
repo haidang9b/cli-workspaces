@@ -75,6 +75,10 @@ const dom = {
   sidebar: byId('sidebar'),
   wsCount: byId('ws-count'),
   newWorkspace: byId('new-workspace'),
+  sidebarSearch: byId('sidebar-search'),
+  search: byId('ws-search'),
+  searchClear: byId('ws-search-clear'),
+  searchEmpty: byId('ws-search-empty'),
   newFolder: byId('new-folder'),
   openFolder: byId('open-folder'),
   openSettings: byId('open-settings'),
@@ -118,6 +122,10 @@ const state = {
   selectedFolder: null,
   /** Folders shown closed in the sidebar (paths). */
   collapsed: loadCollapsed(),
+  /** The sidebar search as typed, and its words folded for matching (see foldText); no words: no search. */
+  search: { text: '', words: [] },
+  /** Folders closed while searching (every folder starts open); forgotten when the search changes. */
+  searchCollapsed: new Set(),
   recentHidden: readStorage(STORAGE.recentHidden) === 'true',
   recentKey: null,
   /** What's being dragged in the sidebar: { kind: 'workspace', name } or { kind: 'folder', path }. */
@@ -419,9 +427,10 @@ function launchItems(overview) {
 }
 
 /** The Open menu for a folder: pick a shell, a tool or a profile, and open a tab there. */
+/** The Open menu for a workspace or folder. Resolves to true when something was opened. */
 async function openLaunchMenu(target, anchor) {
   const overview = await ensureOverview();
-  if (folderMissing(target)) return;
+  if (folderMissing(target)) return false;
   const items = launchItems(overview);
   const ws = target.workspace ? findWorkspace(target.workspace) : null;
   if (ws?.hasLayout) {
@@ -436,9 +445,10 @@ async function openLaunchMenu(target, anchor) {
     );
   }
   const choice = await showMenu({ anchor, title: target.name, subtitle: target.dir, items });
-  if (!choice) return;
+  if (!choice) return false;
   if (choice.saved) await openSavedLayout(choice.saved);
   else await openTab(target, choice);
+  return true;
 }
 
 /** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
@@ -545,7 +555,7 @@ async function newWorkspace({ folder, dir, name } = {}) {
   state.selected = savedName;
   state.selectedFolder = null;
   await refreshOverview();
-  updateSelection({ scroll: true });
+  revealSelection();
   if (!activeTab()) refreshGit();
   showMessage(`Saved workspace ${savedName}. Click it to open a shell or a CLI there.`, 'good');
   return savedName;
@@ -602,7 +612,7 @@ async function editWorkspace(name) {
   state.selectedFolder = null;
   await refreshOverview();
   renderTabs();
-  updateSelection({ scroll: true });
+  revealSelection();
   if (!activeTab()) refreshGit();
   showMessage(`Saved workspace ${savedName}.`, 'good');
 }
@@ -641,7 +651,9 @@ function expandTo(path) {
   let changed = false;
   const parts = String(path).split('/');
   for (let i = 1; i <= parts.length; i += 1) {
-    if (state.collapsed.delete(parts.slice(0, i).join('/'))) changed = true;
+    const folder = parts.slice(0, i).join('/');
+    if (state.collapsed.delete(folder)) changed = true;
+    state.searchCollapsed.delete(folder);
   }
   if (changed) saveCollapsed();
 }
@@ -663,10 +675,12 @@ function renameCollapsed(oldPath, newPath) {
   saveCollapsed();
 }
 
-function toggleFolder(path, open = state.collapsed.has(path)) {
-  if (open) state.collapsed.delete(path);
-  else state.collapsed.add(path);
-  saveCollapsed();
+function toggleFolder(path, open = isCollapsed(path)) {
+  // While searching, closing a folder lasts only until the search changes.
+  const closed = searching() ? state.searchCollapsed : state.collapsed;
+  if (open) closed.delete(path);
+  else closed.add(path);
+  if (!searching()) saveCollapsed();
   renderSidebar();
 }
 
@@ -674,7 +688,7 @@ function toggleFolder(path, open = state.collapsed.has(path)) {
 async function manageFolder(path, anchor) {
   const folder = findFolder(path);
   if (!folder) return;
-  const open = !state.collapsed.has(path);
+  const open = !isCollapsed(path);
   const choice = await showMenu({
     anchor,
     title: folder.name,
@@ -711,7 +725,7 @@ async function newFolder(parent = state.selectedFolder) {
   state.selectedFolder = savedPath;
   state.selected = null;
   await refreshOverview();
-  updateSelection({ scroll: true });
+  revealSelection();
   showMessage(`Created folder ${savedPath}. Drag workspaces onto it, or right-click it for New workspace here.`, 'good');
 }
 
@@ -734,7 +748,7 @@ async function editFolder(path) {
   state.selectedFolder = savedPath;
   state.selected = null;
   await refreshOverview();
-  updateSelection({ scroll: true });
+  revealSelection();
   showMessage(savedPath === path ? `Saved folder ${path}.` : `Moved folder ${path} to ${savedPath}.`, 'good');
 }
 
@@ -779,7 +793,7 @@ async function moveInto(drag, folder) {
     state.selected = drag.name;
     state.selectedFolder = null;
     await refreshOverview();
-    updateSelection({ scroll: true });
+    revealSelection();
     showMessage(folder ? `Moved ${drag.name} to ${folder}.` : `Moved ${drag.name} to the top level.`, 'good');
     return;
   }
@@ -793,7 +807,7 @@ async function moveInto(drag, folder) {
   state.selectedFolder = saved;
   state.selected = null;
   await refreshOverview();
-  updateSelection({ scroll: true });
+  revealSelection();
   showMessage(`Moved folder ${source.path} to ${saved}.`, 'good');
 }
 
@@ -821,16 +835,18 @@ function recentItem(recent) {
   more.type = 'button';
   more.tabIndex = -1;
   more.title = 'Open, save as a workspace, or remove from this list';
-  item.append(glyph, el('span', 'recent-name', recent.name || recent.dir), el('span', 'ws-used', recent.used || ''), more);
+  item.append(glyph, nameSpan('recent-name', recent.name || recent.dir), el('span', 'ws-used', recent.used || ''), more);
   return item;
 }
 
 function renderRecent() {
-  const recent = (state.overview?.recentDirs ?? []).slice(0, RECENT_SHOWN);
+  const all = state.overview?.recentDirs ?? [];
+  // A search looks through all of them, not only the few shown without one.
+  const recent = searching() ? all.filter(recentMatches) : all.slice(0, RECENT_SHOWN);
   dom.recentSection.hidden = recent.length === 0;
   dom.recentSection.classList.toggle('closed', state.recentHidden);
   dom.recentToggle.setAttribute('aria-expanded', String(!state.recentHidden));
-  const key = JSON.stringify(recent);
+  const key = JSON.stringify([state.search.words, recent]);
   if (key === state.recentKey) return;
   state.recentKey = key;
   dom.recentList.replaceChildren(...recent.map(recentItem));
@@ -956,22 +972,249 @@ async function openSettings() {
 // ---------------------------------------------------------------------------
 // Sidebar
 
-/** The tree rows the sidebar shows: everything but the contents of closed folders. */
-function visibleRows() {
-  const rows = [];
+/** Whether a folder shows closed. While searching, every folder starts open. */
+function isCollapsed(path) {
+  return (searching() ? state.searchCollapsed : state.collapsed).has(path);
+}
+
+/** `rows` (in tree order) minus the contents of closed folders. */
+function openRows(rows) {
+  const open = [];
   let hiddenBelow = Infinity; // depth of a closed folder whose contents are being skipped
-  for (const row of state.overview?.tree ?? []) {
+  for (const row of rows) {
     const depth = Number(row?.depth) || 0;
     if (depth > hiddenBelow) continue;
     hiddenBelow = Infinity;
-    rows.push(row);
-    if (row.kind === 'folder' && state.collapsed.has(row.path)) hiddenBelow = depth;
+    open.push(row);
+    if (row.kind === 'folder' && isCollapsed(row.path)) hiddenBelow = depth;
   }
-  return rows;
+  return open;
+}
+
+// Sidebar search: filters the workspace tree and the recent folders as you type.
+
+/**
+ * `text` in lower case without accents ("Đà Nẵng" -> "da nang"), for matching, plus where each
+ * character of it came from in `text` (from `from[i]` up to `to[i]`), for marking the matches.
+ */
+function foldText(text) {
+  let folded = '';
+  const from = [];
+  const to = [];
+  let at = 0;
+  for (const ch of String(text ?? '')) {
+    const plain = ch.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/đ/g, 'd');
+    for (let i = 0; i < plain.length; i += 1) {
+      from.push(at);
+      to.push(at + ch.length);
+    }
+    folded += plain;
+    at += ch.length;
+  }
+  return { folded, from, to };
+}
+
+function searching() {
+  return state.search.words.length > 0;
+}
+
+/** Every searched word is in one of `texts` (null ones are skipped). */
+function matchesSearch(...texts) {
+  const folded = texts.filter(Boolean).map((text) => foldText(text).folded);
+  return state.search.words.every((word) => folded.some((text) => text.includes(word)));
+}
+
+/**
+ * What the search looks at. A workspace's folder counts, so everything inside a matching
+ * folder shows too, and "work api" finds api in work/. Its folder on disk counts by name only
+ * ("bash-workspace"), not the whole path, or "d" would match everything on D:.
+ */
+function workspaceMatches(ws) {
+  return matchesSearch(ws.folder, ws.name, folderName(ws.dir));
+}
+
+function recentMatches(recent) {
+  return matchesSearch(recent.name, folderName(recent.dir));
+}
+
+/** The tree rows that match the search, plus the folders they're in (for the path to them). */
+function searchRows(rows) {
+  const matched = new Set();
+  const parents = new Set();
+  const addParents = (path) => {
+    const parts = String(path).split('/');
+    for (let i = 1; i <= parts.length; i += 1) parents.add(parts.slice(0, i).join('/'));
+  };
+  for (const row of rows) {
+    if (row.kind === 'folder') {
+      if (!matchesSearch(row.path)) continue;
+      matched.add(row);
+      addParents(row.path);
+    } else {
+      const ws = findWorkspace(row.name);
+      if (!ws || !workspaceMatches(ws)) continue;
+      matched.add(row);
+      if (ws.folder) addParents(ws.folder);
+    }
+  }
+  return rows.filter((row) => matched.has(row) || (row.kind === 'folder' && parents.has(row.path)));
+}
+
+/** Where the searched words are in `text`: sorted [start, end) ranges that don't overlap. */
+function searchHits(text) {
+  if (!searching()) return [];
+  const { folded, from, to } = foldText(text);
+  const ranges = [];
+  for (const word of state.search.words) {
+    for (let i = folded.indexOf(word); i >= 0; i = folded.indexOf(word, i + word.length)) {
+      ranges.push([from[i], to[i + word.length - 1]]);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [];
+  for (const [start, end] of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+/** A span showing `text`, with what the search matched in it marked. */
+function nameSpan(className, text) {
+  const span = el('span', className);
+  const value = String(text ?? '');
+  let at = 0;
+  for (const [start, end] of searchHits(value)) {
+    if (start > at) span.append(value.slice(at, start));
+    span.append(el('mark', 'search-hit', value.slice(start, end)));
+    at = end;
+  }
+  if (at < value.length) span.append(value.slice(at));
+  return span;
+}
+
+/** Search for `text` (from the search box, or typed into the list). */
+function setSearch(text) {
+  const value = String(text ?? '');
+  if (dom.search.value !== value) dom.search.value = value;
+  dom.searchClear.hidden = value === '';
+  const words = foldText(value).folded.split(/\s+/).filter(Boolean);
+  const same = words.join(' ') === state.search.words.join(' ');
+  const wasSearching = searching();
+  // Ending a search on an item it found: open the folders above that item, so it still shows.
+  const revealSelected = wasSearching && words.length === 0 && selectedListItem() !== null;
+  state.search = { text: value, words };
+  if (same) return;
+  state.searchCollapsed = new Set();
+  if (revealSelected) {
+    const above = state.selected !== null ? findWorkspace(state.selected)?.folder : findFolder(state.selectedFolder)?.parent;
+    if (above) expandTo(above);
+  }
+  dom.sidebar.classList.toggle('searching', searching());
+  renderSidebar();
+  renderRecent();
+  const selected = selectedListItem();
+  if (selected) selected.scrollIntoView({ block: 'nearest' });
+  else dom.workspaceList.scrollTop = 0;
+}
+
+/** Ctrl+Shift+F: to the search box (showing the sidebar if it's hidden). */
+function focusSearch({ selectAll = true } = {}) {
+  if (state.sidebarHidden) toggleSidebar();
+  dom.search.focus({ preventScroll: true });
+  if (selectAll) {
+    dom.search.select();
+  } else {
+    const end = dom.search.value.length;
+    dom.search.setSelectionRange(end, end);
+  }
+}
+
+/** Esc in an empty search box: back to the terminal, or to the list without tabs. */
+function leaveSearch() {
+  const tab = activeTab();
+  if (tab) focusPane(tab, tab.focus);
+  else dom.workspaceList.focus({ preventScroll: true });
+}
+
+/**
+ * ↓ or Enter in the search box: to the first result. Enter also opens it (a workspace's Open menu),
+ * and once something is opened from that menu the search is done, so it's cleared.
+ */
+function goToFirstResult(open) {
+  const items = [...dom.workspaceList.children];
+  if (!searching()) {
+    // Nothing to search for: just into the list, keeping its selection.
+    if (!selectedListItem() && items[0]) selectItem(items[0], { scroll: true });
+    dom.workspaceList.focus({ preventScroll: true });
+    return;
+  }
+  const item = open ? (items.find((row) => row.dataset.kind === 'workspace') ?? items[0]) : items[0];
+  if (item) {
+    cancelPendingMenu();
+    selectItem(item, { scroll: true });
+    dom.workspaceList.focus({ preventScroll: true });
+    const ws = open && item.dataset.kind === 'workspace' ? findWorkspace(item.dataset.name) : null;
+    if (ws) {
+      run(async () => {
+        if (await openLaunchMenu(workspaceTarget(ws), item)) setSearch('');
+      });
+    }
+    return;
+  }
+  // Nothing in the tree: the recent folders that match, if they're showing.
+  const recent = dom.recentSection.hidden || state.recentHidden ? null : dom.recentList.firstElementChild;
+  if (!recent) return;
+  recent.focus();
+  if (open) recent.click();
+}
+
+function onSearchKeyDown(event) {
+  if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+  switch (event.key) {
+    case 'Escape':
+      if (dom.search.value) setSearch('');
+      else leaveSearch();
+      break;
+    case 'ArrowDown':
+      goToFirstResult(false);
+      break;
+    case 'Enter':
+      goToFirstResult(true);
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
+
+/** In the workspace list, typing a letter starts a search there; Backspace edits it and Esc ends it. */
+function typeToSearch(event) {
+  if (event.isComposing) return false;
+  if (event.key === 'Escape' && searching()) {
+    setSearch('');
+  } else if (event.key === 'Backspace' && dom.search.value) {
+    setSearch(dom.search.value.slice(0, -1));
+    focusSearch({ selectAll: false });
+  } else if (/^\S$/u.test(event.key)) {
+    setSearch(dom.search.value + event.key);
+    focusSearch({ selectAll: false });
+  } else {
+    return false;
+  }
+  event.preventDefault();
+  return true;
+}
+
+/** After saving or moving something: show the selected item (ending a search that hides it). */
+function revealSelection() {
+  if (searching() && !selectedListItem()) setSearch('');
+  updateSelection({ scroll: true });
 }
 
 function folderItem(folder, depth, index) {
-  const open = !state.collapsed.has(folder.path);
+  const open = !isCollapsed(folder.path);
   const item = el('li', open ? 'folder-item' : 'folder-item collapsed');
   item.id = `workspace-item-${index}`;
   item.dataset.kind = 'folder';
@@ -997,7 +1240,7 @@ function folderItem(folder, depth, index) {
   more.type = 'button';
   more.tabIndex = -1;
   more.title = 'New workspace or folder here, edit or remove';
-  item.append(chevron, glyph, el('span', 'folder-name', folder.name), el('span', 'folder-count', folder.count || ''), more);
+  item.append(chevron, glyph, nameSpan('folder-name', folder.name), el('span', 'folder-count', folder.count || ''), more);
   return item;
 }
 
@@ -1020,7 +1263,7 @@ function workspaceItem(ws, index, depth = 0) {
   more.tabIndex = -1;
   more.title = 'Edit or remove';
 
-  item.append(el('span', 'ws-icon', ws.symbol || ''), el('span', 'ws-name', ws.name));
+  item.append(el('span', 'ws-icon', ws.symbol || ''), nameSpan('ws-name', ws.name));
   if (ws.hasLayout) {
     const { info, panes } = savedLayout(ws);
     const mark = el('span', 'ws-layout');
@@ -1035,11 +1278,26 @@ function workspaceItem(ws, index, depth = 0) {
 
 function renderSidebar() {
   const workspaces = state.overview?.workspaces ?? [];
-  dom.wsCount.textContent = String(workspaces.length);
   // Without a tree (shouldn't happen), the plain recent list.
-  const rows = state.overview?.tree?.length
-    ? visibleRows()
+  const tree = state.overview?.tree?.length
+    ? state.overview.tree
     : workspaces.map((ws) => ({ kind: 'workspace', name: ws.name, depth: 0 }));
+  const found = searching() ? searchRows(tree) : tree;
+  const rows = openRows(found);
+
+  if (searching()) {
+    const matches = found.filter((row) => row.kind === 'workspace').length;
+    dom.wsCount.textContent = `${matches}/${workspaces.length}`;
+    dom.wsCount.title = `${matches} of ${workspaces.length} workspaces match the search`;
+  } else {
+    dom.wsCount.textContent = String(workspaces.length);
+    dom.wsCount.title = '';
+  }
+  dom.searchEmpty.hidden = !searching() || found.length > 0;
+  if (!dom.searchEmpty.hidden) {
+    dom.searchEmpty.textContent = `No workspace or folder matches “${state.search.text.trim()}”.`;
+  }
+
   const items = [];
   for (const row of rows) {
     const depth = Number(row.depth) || 0;
@@ -1084,6 +1342,11 @@ function isSelectedItem(item) {
   return item.dataset.kind === 'folder'
     ? item.dataset.folder === state.selectedFolder
     : item.dataset.name === state.selected;
+}
+
+/** The selected item's row, or null when it isn't showing (in a closed folder, or not found by the search). */
+function selectedListItem() {
+  return [...dom.workspaceList.children].find(isSelectedItem) ?? null;
 }
 
 /** Applies the selection to the existing items (no rebuild, so clicks aren't disturbed). */
@@ -1231,6 +1494,7 @@ function onWorkspaceContextMenu(event) {
 function onWorkspaceKeyDown(event) {
   if (event.target !== dom.workspaceList) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
+  if (typeToSearch(event)) return;
   const items = [...dom.workspaceList.children];
   if (!items.length) return;
   const index = items.findIndex(isSelectedItem);
@@ -1255,12 +1519,12 @@ function onWorkspaceKeyDown(event) {
       break;
     case 'ArrowRight':
       if (!isFolder) return;
-      if (state.collapsed.has(current.dataset.folder)) toggleFolder(current.dataset.folder, true);
+      if (isCollapsed(current.dataset.folder)) toggleFolder(current.dataset.folder, true);
       else if (items[index + 1] && depthOf(items[index + 1]) > depthOf(current)) select(index + 1);
       break;
     case 'ArrowLeft': {
       if (!current) return;
-      if (isFolder && !state.collapsed.has(current.dataset.folder)) {
+      if (isFolder && !isCollapsed(current.dataset.folder)) {
         toggleFolder(current.dataset.folder, false);
         break;
       }
@@ -2828,6 +3092,11 @@ function shortcutFor(event) {
   if (key === 'Tab') return { run: () => cycleTabs(shift ? -1 : 1) };
   if (!shift) {
     if (key === ',' || code === 'Comma') return { once: true, run: openSettings };
+    // Ctrl+F searches the sidebar too, except where it belongs to someone else: a terminal's
+    // program, or another text field.
+    if (letterOf(event) === 'F' && !inTerminal(event.target) && !isOtherTextField(event.target)) {
+      return { once: true, run: () => focusSearch() };
+    }
     const digit = /^Digit([1-9])$/.exec(code);
     if (digit) return { run: () => activateTab(Number(digit[1]) - 1) };
     if (code === 'Digit0' || code === 'Numpad0') return { run: resetFontSize };
@@ -2847,6 +3116,8 @@ function shortcutFor(event) {
         return { once: true, run: () => newWorkspace() };
       case 'O':
         return { once: true, run: () => openFolder() };
+      case 'F':
+        return { once: true, run: () => focusSearch() };
       case 'B':
         return { once: true, run: toggleSidebar };
       case 'L':
@@ -2883,6 +3154,10 @@ function isReloadKey(event) {
 
 function inTerminal(target) {
   return target instanceof Element && target.closest('.terminal-pane') !== null;
+}
+
+function isOtherTextField(target) {
+  return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target !== dom.search;
 }
 
 function onShortcut(event) {
@@ -2949,6 +3224,14 @@ function wireEvents() {
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
   dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));
+  dom.search.addEventListener('input', () => setSearch(dom.search.value));
+  dom.search.addEventListener('keydown', onSearchKeyDown);
+  // The clear button keeps the focus in the search box.
+  dom.searchClear.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.searchClear.addEventListener('click', () => {
+    setSearch('');
+    dom.search.focus({ preventScroll: true });
+  });
   dom.newFolder.addEventListener('click', () => run(() => newFolder()));
   dom.openFolder.addEventListener('click', () => run(() => openFolder(dom.openFolder)));
   dom.openSettings.addEventListener('click', () => run(openSettings));
@@ -3014,6 +3297,8 @@ async function start() {
     const svg = button ? icon(name, 'button-svg') : null;
     if (svg) button.prepend(svg);
   }
+  const searchSvg = icon('search', 'search-svg');
+  if (searchSvg) dom.sidebarSearch.prepend(searchSvg);
   applySidebar();
   renderStatusLeft();
   renderWelcome();
