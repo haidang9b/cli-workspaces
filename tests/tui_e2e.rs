@@ -108,7 +108,13 @@ fn create_a_workspace_open_a_shell_and_quit() {
     td.wait_text("Open in");
     td.show("open menu");
     td.send(b"\r");
-    td.wait_text("demo: shell");
+    // The tab: "demo: shell", or "demo: cmd" once the shell sets its title.
+    td.wait_for("the shell's tab", |screen| {
+        screen
+            .lines()
+            .next()
+            .is_some_and(|bar| bar.contains("demo: "))
+    });
     td.pump(Duration::from_secs(2)); // let the shell print its prompt
 
     td.type_text("echo hello-from-tab");

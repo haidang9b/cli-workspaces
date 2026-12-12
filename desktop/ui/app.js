@@ -109,6 +109,8 @@ const state = {
   tabs: [],
   active: -1,
   nextTabId: 1,
+  /** The tab or pane being renamed: { kind: 'tab' | 'pane', target, input, initial, moving }, or null. */
+  renaming: null,
 
   /** Name of the selected workspace in the sidebar, or null. */
   selected: null,
@@ -1550,8 +1552,39 @@ function createTabView(tab) {
     const index = paneIndexOf(tab, header);
     if (index >= 0) focusPane(tab, index);
   });
+  view.addEventListener('dblclick', (event) => {
+    const pane = headerPane(tab, event.target);
+    if (pane && !event.target.closest('.pane-close')) startRename('pane', pane);
+  });
+  view.addEventListener('contextmenu', (event) => {
+    const pane = headerPane(tab, event.target);
+    if (!pane) return;
+    event.preventDefault();
+    run(() => paneMenu(pane, { x: event.clientX, y: event.clientY }));
+  });
   dom.terminalHost.append(view);
   return view;
+}
+
+/** The pane whose header `node` is in, or null. */
+function headerPane(tab, node) {
+  const header = node instanceof Element ? node.closest('.pane-header') : null;
+  const index = header ? paneIndexOf(tab, header) : -1;
+  return index >= 0 ? tab.panes[index] : null;
+}
+
+/** Right-click on a pane header: rename the pane, or close it. */
+async function paneMenu(pane, at) {
+  const tab = pane.tab;
+  const index = tab.panes.indexOf(pane);
+  const items = [menuItem({ label: 'Rename pane…', value: 'rename' })];
+  if (pane.name) items.push(menuItem({ label: 'Use the automatic name', value: 'auto' }));
+  items.push(menuItem({ label: 'Close pane', value: 'close', separatorBefore: true }));
+  const choice = await showMenu({ anchor: at, title: `Pane ${index + 1}: ${paneText(pane)}`, subtitle: tab.target.dir, items });
+  if (!state.tabs.includes(tab) || !tab.panes.includes(pane)) return;
+  if (choice === 'rename') startRename('pane', pane);
+  else if (choice === 'auto') clearName('pane', pane);
+  else if (choice === 'close') await closePane(pane);
 }
 
 function paneIndexOf(tab, node) {
@@ -1567,10 +1600,28 @@ function createPane(tab) {
   close.type = 'button';
   close.tabIndex = -1;
   close.title = 'Close this pane';
-  header.append(el('span', 'pane-number'), el('span', 'pane-label'), el('span', 'pane-badge'), close);
+  header.append(
+    el('span', 'pane-number'),
+    el('span', 'pane-label'),
+    el('span', 'pane-title'),
+    el('span', 'pane-badge'),
+    close,
+  );
   box.append(header);
   tab.view.append(box);
-  const pane = { tab, box, header, content: null, pickerTitle: null, session: null, launch: null, programTitle: '', error: '' };
+  const pane = {
+    tab,
+    box,
+    header,
+    content: null,
+    pickerTitle: null,
+    session: null,
+    launch: null,
+    programTitle: '',
+    // The name the user gave the pane ('' = none). It stays when what runs in the pane changes.
+    name: '',
+    error: '',
+  };
   close.addEventListener('click', () => run(() => closePane(pane)));
   return pane;
 }
@@ -1584,13 +1635,49 @@ function paneLabel(pane) {
   return launch.profile ? `${name} · ${launch.profile}` : name;
 }
 
+// A Windows path to a program, as shells put in their titles: "C:\WINDOWS\system32\cmd.exe".
+// Group 2 is the file name without ".exe". Lazy, so the first ".exe" ends it.
+const EXE_PATH = /(^|[^A-Za-z0-9])[A-Za-z]:[\\/](?:[^\\/:*?"<>|]*?[\\/])*?([^\\/:*?"<>|]+?)\.exe(?![A-Za-z0-9])/gi;
+
+/**
+ * A program's own title (OSC 0/2), shortened for a tab: paths to programs become
+ * their names and runs of spaces one space, so "C:\WINDOWS\system32\cmd.exe - ping  x"
+ * reads "cmd - ping x". Same rules as `tidy_title` in src/tui/app.rs.
+ */
+function tidyTitle(title) {
+  return String(title ?? '')
+    .replace(EXE_PATH, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** What the pane's program says it's doing (its title, tidied), or ''. */
+function paneProgramTitle(pane) {
+  return tidyTitle(pane.programTitle || quietly(() => pane.session?.title) || '');
+}
+
+/** The pane in a few words: its name, else its program's title, else what was started ("claude:work"). */
+function paneText(pane) {
+  return pane.name || paneProgramTitle(pane) || (pane.launch ? launchLabel(pane.launch) : 'empty');
+}
+
 function paintPaneHeader(pane) {
   const index = pane.tab.panes.indexOf(pane);
   pane.header.querySelector('.pane-number').textContent = String(index + 1);
-  const label = pane.header.querySelector('.pane-label');
-  label.textContent = paneLabel(pane);
-  pane.header.title = pane.programTitle ? `${paneLabel(pane)}\n${pane.programTitle}` : paneLabel(pane);
+  const label = pane.name || paneLabel(pane);
+  const program = paneProgramTitle(pane);
+  setText(pane.header.querySelector('.pane-label'), label);
+  setText(pane.header.querySelector('.pane-title'), program && program !== label ? program : '');
+  const lines = [pane.name ? `${pane.name} (${paneLabel(pane)})` : label];
+  if (program) lines.push(program);
+  lines.push('Double-click to rename');
+  pane.header.title = lines.join('\n');
   if (pane.pickerTitle) pane.pickerTitle.textContent = pane.tab.panes.length > 1 ? `Pane ${index + 1}` : 'Empty';
+}
+
+/** Sets a node's text only when it changed (titles can change many times a second). */
+function setText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function paintPaneFocus(tab) {
@@ -1602,7 +1689,7 @@ function paintPaneFocus(tab) {
 function afterPaneFocus(tab) {
   paintPaneFocus(tab);
   updateBadges();
-  renderContextTitle();
+  paintTabTitle(tab); // a split tab is named after its focused pane
 }
 
 /** Makes pane `index` the tab's focused pane and puts the keyboard there (if the tab is showing). */
@@ -1763,7 +1850,7 @@ async function closePane(pane, { ask = true } = {}) {
   if (ask && paneRunning(pane)) {
     const ok = await confirmDialog({
       title: 'End session',
-      message: `End ${tab.target.name}: ${launchLabel(pane.launch)} in pane ${tab.panes.indexOf(pane) + 1}? It's still running.`,
+      message: `End ${tab.target.name}: ${paneText(pane)} in pane ${tab.panes.indexOf(pane) + 1}? It's still running.`,
       confirmLabel: 'End',
       danger: true,
     });
@@ -1789,7 +1876,7 @@ async function setTabLayout(tab, id) {
       .slice(0, extra);
     const running = drop.filter(paneRunning);
     if (running.length) {
-      const names = running.map((pane) => launchLabel(pane.launch)).join(', ');
+      const names = running.map(paneText).join(', ');
       const ok = await confirmDialog({
         title: 'Change layout',
         message:
@@ -1802,6 +1889,7 @@ async function setTabLayout(tab, id) {
     }
     const focused = tab.panes[tab.focus];
     for (const pane of drop) {
+      cancelRenameIn(tab, pane);
       dropPaneContent(pane);
       pane.box.remove();
     }
@@ -1943,17 +2031,36 @@ function launchLabel(launch) {
   return launch.profile ? `${launch.tool}:${launch.profile}` : launch.tool;
 }
 
-/** "api: claude", or "api: claude + shell + gemini" for a split tab. */
-function tabTitle(tab) {
+/** What the tab started: "api: claude", or "api: claude + shell + gemini" for a split tab. */
+function tabLaunches(tab) {
   const labels = tab.panes.filter((pane) => pane.launch).map((pane) => launchLabel(pane.launch));
   return `${tab.target.name}: ${labels.length ? labels.join(' + ') : 'empty'}`;
 }
 
-/** The folder, plus the focused program's own title (OSC 0/2) when it set one. */
-function tabTooltip(tab) {
+/**
+ * The tab's name: the one the user gave it, else the workspace and what its
+ * focused pane is doing, as the program's own title says ("api: ✳ Fix the login
+ * test", "api: cmd - npm test"), or what was started before it sets one ("api: claude").
+ */
+function tabTitle(tab) {
+  if (tab.name) return tab.name;
   const pane = tab.panes[tab.focus] ?? tab.panes[0];
-  const title = pane?.programTitle || quietly(() => pane?.session?.title) || '';
-  return title ? `${tab.target.dir}\n${title}` : tab.target.dir;
+  return `${tab.target.name}: ${pane ? paneText(pane) : 'empty'}`;
+}
+
+/** The focused pane's program title, when the tab's name doesn't already show it. */
+function hiddenProgramTitle(tab) {
+  const pane = tab.panes[tab.focus] ?? tab.panes[0];
+  const program = pane ? paneProgramTitle(pane) : '';
+  return program && !tabTitle(tab).includes(program) ? program : '';
+}
+
+/** The whole name (the tab may cut it), what its program says, what started, the folder, how to rename. */
+function tabTooltip(tab) {
+  const title = tabTitle(tab);
+  const started = tabLaunches(tab);
+  const lines = [title, hiddenProgramTitle(tab), started === title ? '' : started, tab.target.dir];
+  return [...lines.filter(Boolean), 'Double-click to rename'].join('\n');
 }
 
 function paneRunning(pane) {
@@ -1980,7 +2087,9 @@ function tabElement(tab, active) {
     if (svg) mark.append(svg);
     element.append(mark);
   }
-  element.append(el('span', 'tab-title', tabTitle(tab)), el('span', 'tab-badge'));
+  const renaming = state.renaming?.target === tab ? state.renaming.input : null;
+  element.classList.toggle('renaming', Boolean(renaming));
+  element.append(renaming ?? el('span', 'tab-title', tabTitle(tab)), el('span', 'tab-badge'));
 
   const close = el('button', 'tab-close icon-button', '×');
   close.type = 'button';
@@ -1990,13 +2099,31 @@ function tabElement(tab, active) {
   return element;
 }
 
+/** "api: ✳ Fix the login test — D:\code\api"; a renamed tab adds what its program says. */
 function renderContextTitle() {
   const current = activeTab();
-  setContextTitle(current ? `${tabTitle(current)} — ${current.target.dir}` : '');
+  if (!current) {
+    setContextTitle('');
+    return;
+  }
+  const parts = [tabTitle(current), hiddenProgramTitle(current), current.target.dir];
+  setContextTitle(parts.filter(Boolean).join(' — '));
 }
 
 function renderTabs() {
+  // A tab being renamed keeps its text box (and the typing in it) across the rebuild.
+  const renaming = state.renaming?.kind === 'tab' ? state.renaming : null;
+  const hadFocus = renaming && document.activeElement === renaming.input;
+  const selection = renaming ? [renaming.input.selectionStart, renaming.input.selectionEnd] : null;
+  if (renaming) renaming.moving = true;
   dom.tabs.replaceChildren(...state.tabs.map((tab, index) => tabElement(tab, index === state.active)));
+  if (renaming) {
+    renaming.moving = false;
+    if (hadFocus && renaming.input.isConnected) {
+      renaming.input.focus({ preventScroll: true });
+      renaming.input.setSelectionRange(selection[0], selection[1]);
+    }
+  }
   for (const tab of state.tabs) {
     if (tab.target.hex) tab.view.style.setProperty('--ws-color', tab.target.hex);
     else tab.view.style.removeProperty('--ws-color');
@@ -2109,10 +2236,13 @@ function activateTab(index) {
   if (previous && previous !== next) previous.view.hidden = true;
   next.view.hidden = false;
   next.shownAt = clock();
+  // show() focuses each terminal, which would make the last pane the focused one.
+  const focus = next.focus;
   for (const pane of next.panes) {
     if (pane.session) safely('Showing a pane', () => pane.session.show());
   }
-  focusPane(next, next.focus);
+  next.focus = focus;
+  focusPane(next, focus);
   renderTabs();
   renderWelcome();
   refreshGit();
@@ -2154,6 +2284,8 @@ async function openLayoutTab(target, layoutId, launches) {
   const tab = {
     tabId: state.nextTabId++,
     target: { ...target },
+    // The name the user gave the tab ('' = automatic: workspace and what the program says).
+    name: '',
     layout: info.id,
     split: { x: SPLIT.even, y: SPLIT.even },
     panes: [],
@@ -2205,6 +2337,7 @@ function removeTab(tab) {
   const index = state.tabs.indexOf(tab);
   if (index < 0) return;
   tab.closed = true;
+  cancelRenameIn(tab);
   clearTimeout(tab.fitTimer);
   for (const pane of tab.panes) dropPaneContent(pane);
   tab.view.remove();
@@ -2252,23 +2385,143 @@ function onPaneExit(pane, code) {
   const seen = tab === activeTab() && tab.panes[tab.focus] === pane && document.hasFocus();
   if (!seen) {
     showMessage(
-      `${tab.target.name}: ${launchLabel(pane.launch)} exited with code ${exitCode}.`,
+      `${tab.name || tab.target.name}: ${pane.name || launchLabel(pane.launch)} exited with code ${exitCode}.`,
       exitCode === 0 ? 'info' : 'warn',
     );
   }
 }
 
+/**
+ * The program changed its title (Claude Code does as it works, cmd while a
+ * command runs): update the pane header, the tab and the window title in place.
+ */
 function onPaneTitle(pane, title) {
   pane.programTitle = typeof title === 'string' ? title : '';
+  if (!state.tabs.includes(pane.tab)) return;
   paintPaneHeader(pane);
-  const element = tabElementFor(pane.tab);
-  if (element) element.title = tabTooltip(pane.tab);
+  paintTabTitle(pane.tab);
+}
+
+/** Updates the tab's text, tooltip and (when active) the window title, in place. */
+function paintTabTitle(tab) {
+  const element = tabElementFor(tab);
+  if (element) {
+    setText(element.querySelector('.tab-title'), tabTitle(tab));
+    if (element.title !== tabTooltip(tab)) element.title = tabTooltip(tab);
+  }
+  if (tab === activeTab()) renderContextTitle();
+}
+
+// ---------------------------------------------------------------------------
+// Renaming tabs and panes, in place: double-click, the right-click menu, or
+// Ctrl+Shift+R (the active tab). Enter or clicking away keeps the name, Esc
+// cancels, and an empty name goes back to the automatic one.
+
+const NAME_MAX = 80;
+
+/** A name as typed: no control characters, single spaces, at most NAME_MAX characters. */
+function cleanName(text) {
+  return [...String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()]
+    .slice(0, NAME_MAX)
+    .join('');
+}
+
+function renameInput(value, label) {
+  const input = el('input', 'rename-input');
+  input.type = 'text';
+  input.value = value;
+  input.maxLength = NAME_MAX * 2; // characters, not code points; cleanName has the last word
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  input.placeholder = 'Automatic name';
+  input.setAttribute('aria-label', label);
+  input.title = 'Enter to keep · Esc to cancel · empty for the automatic name';
+  return input;
+}
+
+/** Starts renaming `target` (a tab, or a pane when kind is 'pane'). */
+function startRename(kind, target) {
+  finishRename(true);
+  const tab = kind === 'tab' ? target : target.tab;
+  if (!state.tabs.includes(tab) || (kind === 'pane' && !tab.panes.includes(target))) return;
+  const initial = target.name || (kind === 'tab' ? tabTitle(tab) : paneLabel(target));
+  const input = renameInput(initial, kind === 'tab' ? 'Tab name' : 'Pane name');
+  const renaming = { kind, target, input, initial, moving: false };
+  state.renaming = renaming;
+
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      finishRename(event.key === 'Enter');
+    }
+  });
+  input.addEventListener('blur', () => {
+    // Moving the box during a tab bar rebuild isn't leaving it.
+    if (state.renaming === renaming && !renaming.moving) finishRename(true);
+  });
+  // The tab bar and pane headers keep focus in the terminal on mousedown; not in here.
+  for (const type of ['mousedown', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
+    input.addEventListener(type, (event) => event.stopPropagation());
+  }
+
+  if (kind === 'tab') {
+    renderTabs();
+  } else {
+    target.header.classList.add('renaming');
+    target.header.querySelector('.pane-badge').before(input);
+  }
+  input.focus({ preventScroll: true });
+  input.select();
+}
+
+/** Ends renaming: keeps what was typed when `save`, otherwise the old name. */
+function finishRename(save) {
+  const renaming = state.renaming;
+  if (!renaming) return;
+  state.renaming = null;
+  const { kind, target, input, initial } = renaming;
+  const tab = kind === 'tab' ? target : target.tab;
+  const wasFocused = document.activeElement === input;
+  input.remove();
+  if (kind === 'pane') target.header.classList.remove('renaming');
+  if (save && input.value !== initial) target.name = cleanName(input.value);
+  if (!state.tabs.includes(tab)) return;
+  if (kind === 'pane') paintPaneHeader(target);
+  renderTabs();
+  // Back to typing in the program, unless the user went somewhere else.
+  if (wasFocused && activeTab() === tab && !isDialogOpen()) focusPane(tab, tab.focus);
+}
+
+/** Drops a rename that belongs to a tab (or pane) that's going away. */
+function cancelRenameIn(tab, pane = null) {
+  const renaming = state.renaming;
+  if (!renaming) return;
+  const owner = renaming.kind === 'tab' ? renaming.target : renaming.target.tab;
+  if (owner !== tab || (pane && renaming.target !== pane)) return;
+  state.renaming = null;
+  renaming.input.remove();
+  if (renaming.kind === 'pane') renaming.target.header.classList.remove('renaming');
+}
+
+function renameActiveTab() {
+  const tab = activeTab();
+  if (tab) startRename('tab', tab);
+}
+
+function clearName(kind, target) {
+  target.name = '';
+  if (kind === 'pane') paintPaneHeader(target);
+  renderTabs();
 }
 
 function onTabsMouseDown(event) {
   // Clicking a tab keeps focus in the terminal; middle-click doesn't autoscroll.
   if (event.target.closest('.tab')) event.preventDefault();
 }
+
+
 
 function onTabsClick(event) {
   const element = event.target.closest('.tab');
@@ -2280,9 +2533,12 @@ function onTabsClick(event) {
     return;
   }
   activateTab(state.tabs.indexOf(tab));
+  // A double-click renames. Each click rebuilds the tab bar, so no `dblclick`
+  // event comes (its two clicks land on different nodes): count clicks instead.
+  if (event.detail === 2) startRename('tab', tab);
 }
 
-/** Right-click on a tab: save its folder as a workspace (when it isn't one), or close it. */
+/** Right-click on a tab: rename it, save its folder as a workspace (when it isn't one), or close it. */
 function onTabsContextMenu(event) {
   const element = event.target.closest('.tab');
   const tab = element ? tabFor(element) : null;
@@ -2290,11 +2546,17 @@ function onTabsContextMenu(event) {
   if (!tab) return;
   const at = { x: event.clientX, y: event.clientY };
   run(async () => {
-    const items = [];
-    if (!tab.target.workspace) items.push(menuItem({ label: 'Save folder as workspace…', value: 'save' }));
-    items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: items.length > 0 }));
+    const items = [menuItem({ label: 'Rename tab…', value: 'rename', detail: 'Ctrl+Shift+R' })];
+    if (tab.name) items.push(menuItem({ label: 'Use the automatic name', value: 'auto' }));
+    if (!tab.target.workspace) {
+      items.push(menuItem({ label: 'Save folder as workspace…', value: 'save', separatorBefore: true }));
+    }
+    items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: true }));
     const choice = await showMenu({ anchor: at, title: tabTitle(tab), subtitle: tab.target.dir, items });
-    if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
+    if (!state.tabs.includes(tab)) return;
+    if (choice === 'rename') startRename('tab', tab);
+    else if (choice === 'auto') clearName('tab', tab);
+    else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
     else if (choice === 'close') await closeTab(tab);
   });
 }
@@ -2589,6 +2851,8 @@ function shortcutFor(event) {
         return { once: true, run: toggleSidebar };
       case 'L':
         return { once: true, run: () => layoutMenu(dom.tabLayout) };
+      case 'R':
+        return { once: true, run: renameActiveTab };
       default:
         return null;
     }
@@ -2811,6 +3075,7 @@ function exposeDiagnostics() {
             index,
             active: index === state.active,
             name: tabTitle(tab),
+            customName: tab.name,
             layout: tab.layout,
             focus: tab.focus,
             // The focused pane's program title, exit code and screen.
@@ -2824,6 +3089,10 @@ function exposeDiagnostics() {
               index: i,
               focused: i === tab.focus,
               launch: pane.launch ? launchLabel(pane.launch) : null,
+              name: pane.name,
+              text: paneText(pane),
+              header: pane.header.textContent,
+              title: pane.programTitle,
               running: paneRunning(pane),
               exitCode: pane.session?.exitCode ?? null,
               activity: paneActivity(pane, time),

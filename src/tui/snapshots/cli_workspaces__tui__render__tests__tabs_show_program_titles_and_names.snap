@@ -1,0 +1,18 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 1              │ 1 ★ api: cmd - npm run dev │ 2 ★ api: ✳ Fix the flaky login test in … │ 3 ★ tests │
+ + New workspace           │
+›★  api                 now│
+                           │
+                           │       ┌ Rename tab ──────────────────────────────────────────────┐
+                           │       │ dev server                                               │
+                           │       │ api: shell · cmd - npm run dev                           │
+                           │       │                                                          │
+                           │       │ Enter keep · Esc cancel · empty: automatic name          │
+                           │       └──────────────────────────────────────────────────────────┘
+                           │
+                           │
+                           │
+ Ctrl+] then: n new · w workspaces · 1-9 tab · x close · ? help

@@ -10,6 +10,19 @@ Until 1.0, each milestone bumps the minor version (M3 session history will be
 
 ## 0.2.0 (unreleased)
 
+- **Tabs say what's happening in them.** A tab is named after its workspace
+  and the title its program sets for the terminal, as Windows Terminal shows
+  it: `api: ✳ Fix the login test` while Claude Code works on that,
+  `api: cmd - npm test` while cmd runs a command. Paths to programs are
+  shortened (`C:\WINDOWS\system32\cmd.exe` reads `cmd`). Split panes show
+  their program's title in their header, and a split tab is named after its
+  focused pane.
+- **Rename tabs and panes**, so several shells in one workspace can be told
+  apart: double-click a tab or a pane header, right-click it, or press
+  Ctrl+Shift+R (in `cliws tui`: Ctrl+] then `,`). An empty name goes back to
+  the automatic one; names stay when a program is restarted.
+- Fix: switching back to a split tab focused its last pane instead of the one
+  you were in.
 - **Folders**: group workspaces in folders such as `work/` and `learning/`,
   nested up to 8 levels deep. They're config-only, like bookmark
   folders, and the CLI (`cliws folder ...`, `ws add/set --folder`, `ws list`

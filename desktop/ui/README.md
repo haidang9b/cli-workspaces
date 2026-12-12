@@ -145,9 +145,9 @@ when selected.
 Tab:
 
 ```html
-<div class="tab [active] [exited]" role="tab" data-id="3" style="--ws-color:#3b82f6" title="D:\code\api">
+<div class="tab [active] [exited] [renaming]" role="tab" data-id="3" style="--ws-color:#3b82f6" title="…">
   <span class="tab-icon">★</span>         <!-- omitted when there's no icon -->
-  <span class="tab-title">api: claude</span>
+  <span class="tab-title">api: ✳ Fix the login test</span>   <!-- while renaming: <input class="rename-input"> -->
   <span class="tab-badge [busy|waiting|exited]"></span>   <!-- text: "" | "…" | "●" | "✕" -->
   <button class="tab-close icon-button" title="Close (Ctrl+Shift+W)">×</button>
 </div>
@@ -324,7 +324,18 @@ export class TerminalSession {
   call `api.previewBackdrop`; Cancel puts the saved look back. `applyAppearance(overview.appearance)` runs on
   every overview refresh (not while previewing) and calls terminals.js `setSeeThrough`.
 - Tabs: render the tab bar; click → activate; middle-click or × → close (`confirmDialog` "End api: claude? It's
-  still running." when running). Title: `<target.name>: <shell | claude | claude:work>`; tooltip: the folder.
+  still running." when running). Title (`tabTitle`): the name the user gave the tab, else
+  `<target.name>: <focused pane>`, where a pane is its user name, else its program's title (OSC 0/2 from xterm.js
+  `onTitleChange`, tidied by `tidyTitle`: `C:\...\cmd.exe - ping  x` → `cmd - ping x`), else
+  `shell | claude | claude:work`. A title change updates the tab, pane header and window title in place
+  (`onPaneTitle`; no tab bar rebuild); the native window title is throttled to 2/s (titlebar.js). Tooltip: the
+  whole title, the program's title when the name hides it, what was started, the folder, "Double-click to rename".
+- Rename: double-click a tab (counted with `event.detail`, because each click rebuilds the tab bar and no
+  `dblclick` comes), its right-click menu, or Ctrl+Shift+R; double-click or right-click a pane header for a pane.
+  An `input.rename-input` replaces the title in place (`state.renaming`; `renderTabs` moves it, with its text and
+  caret, across rebuilds). Enter or blur keeps (unchanged text keeps the tab automatic), Esc cancels, empty = the
+  automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live in memory on
+  the tab or pane and survive restarts of its program. Nothing is sent to the session.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
   workspace (with icon) → then the Open menu for that folder.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
@@ -335,7 +346,8 @@ export class TerminalSession {
   tools and the profiles (keys 1-9, arrows). Nothing starts in a pane unless the user picks it or saved it.
 - Opening a tab (`openLayoutTab`): build the view and panes, activate it, then start every pane at once. A
   one-pane tab that fails is removed and the error goes to the status bar; in a split tab a failed pane becomes a
-  picker that says why. Split tabs show a `.pane-header` per pane (number, label, badge, ×); × ends that pane's
+  picker that says why. Split tabs show a `.pane-header` per pane (number, label = the pane's name or
+  "Shell"/"Claude Code · work", dim `.pane-title` = its program's tidied title, badge, ×); × ends that pane's
   session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close pane" there.
 - Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
   <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
@@ -354,8 +366,9 @@ export class TerminalSession {
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
+  Ctrl+Shift+R (rename the active tab),
   Alt+Arrow (pane focus, split tabs only),
-  Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5, Ctrl+R and Ctrl+Shift+R
+  Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.
 - Re-fit the active terminal on window resize (ResizeObserver on `#terminal-host`, debounced) and when the
   sidebar is toggled.

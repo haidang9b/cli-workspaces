@@ -30,7 +30,7 @@ use crate::state::State;
 use crate::workspaces::{self, WorkspaceOptions};
 
 use super::activity::{Activity, Tracker};
-use super::form::{FormAction, Menu, MenuAction, MenuItem, WorkspaceForm};
+use super::form::{FormAction, Menu, MenuAction, MenuItem, TextInput, WorkspaceForm};
 use super::keys::{self, Prefix};
 use super::layout::{self, Areas};
 
@@ -86,12 +86,32 @@ pub struct Tab {
     pub tracker: Tracker,
     /// Lines scrolled back into history; 0 shows the live screen.
     pub scroll: usize,
+    /// The name the user gave the tab; `None` names it automatically.
+    pub name: Option<String>,
     /// The badge last drawn, so background output only redraws when it changes.
     shown: Activity,
+    /// `Session::title_changes` when last drawn, for the same reason.
+    shown_title: u64,
 }
 
 impl Tab {
+    /// The user's name for the tab, else the workspace and what the program
+    /// says it's doing ("api: ✳ Fix the login test", "api: cmd - npm test"),
+    /// or what was started until it sets a title ("api: claude").
     pub fn title(&self) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        let program = tidy_title(self.session.title());
+        if program.is_empty() {
+            format!("{}: {}", self.target.name, self.launch.label())
+        } else {
+            format!("{}: {program}", self.target.name)
+        }
+    }
+
+    /// What was started here, e.g. "api: claude:work".
+    pub fn started(&self) -> String {
         format!("{}: {}", self.target.name, self.launch.label())
     }
 
@@ -115,6 +135,13 @@ pub enum Popup {
     /// Where to start a new session: the current folder or a workspace.
     Where(Menu<Option<String>>),
     NewWorkspace(WorkspaceForm),
+    /// A name for a tab; empty goes back to the automatic one.
+    Rename {
+        id: u64,
+        input: TextInput,
+        /// The text it started with: Enter on it unchanged keeps the tab as it was.
+        initial: String,
+    },
     Confirm(Confirm),
     Help,
 }
@@ -340,6 +367,12 @@ impl App {
             self.dirty = true;
         } else {
             self.refresh_badge(index, now);
+        }
+        // A new title changes the tab's name, even in the background.
+        let tab = &mut self.tabs[index];
+        if tab.session.title_changes() != tab.shown_title {
+            tab.shown_title = tab.session.title_changes();
+            self.dirty = true;
         }
     }
 
@@ -718,6 +751,7 @@ impl App {
             KeyCode::Left | KeyCode::Char('p') => self.step_tab(-1, now),
             KeyCode::Right | KeyCode::Tab => self.step_tab(1, now),
             KeyCode::Char('x') => self.request_close(),
+            KeyCode::Char(',') => self.open_rename(),
             KeyCode::Char('r') => match self.tabs.get(self.active) {
                 Some(tab) if tab.exit.is_some() => self.restart(self.active, now),
                 Some(_) => self.note("this session is still running", Tone::Info),
@@ -816,6 +850,20 @@ impl App {
                 FormAction::None => {}
                 FormAction::Cancel => self.popup = None,
                 FormAction::Submit => self.submit_new_workspace(),
+            },
+            Popup::Rename { id, input, initial } => match key.code {
+                KeyCode::Esc => self.popup = None,
+                KeyCode::Enter => {
+                    let (id, changed) = (*id, input.value() != initial.as_str());
+                    let name = clean_name(input.value());
+                    self.popup = None;
+                    if let Some(index) = self.tab_index(id).filter(|_| changed) {
+                        self.tabs[index].name = name;
+                    }
+                }
+                _ => {
+                    input.handle(key);
+                }
             },
             Popup::Open { menu, .. } => match menu.handle(key) {
                 MenuAction::None => {}
@@ -1013,6 +1061,10 @@ impl App {
 
     fn paste(&mut self, text: &str) {
         self.dirty = true;
+        if let Some(Popup::Rename { input, .. }) = &mut self.popup {
+            input.insert_str(text);
+            return;
+        }
         if let Some(Popup::NewWorkspace(form)) = &mut self.popup {
             form.paste(text);
             return;
@@ -1091,6 +1143,18 @@ impl App {
         self.dirty = true;
     }
 
+    /// Ask for a new name for the active tab, starting from the current one.
+    fn open_rename(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            let initial = tab.title();
+            self.popup = Some(Popup::Rename {
+                id: tab.id,
+                input: TextInput::new(&initial),
+                initial,
+            });
+        }
+    }
+
     fn request_close(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
@@ -1140,6 +1204,7 @@ impl App {
                 tab.session = session;
                 tab.exit = None;
                 tab.scroll = 0;
+                tab.shown_title = 0;
                 tab.tracker = Tracker::default();
                 tab.tracker.seen(now, 0);
                 self.dirty = true;
@@ -1183,7 +1248,9 @@ impl App {
             exit: None,
             tracker,
             scroll: 0,
+            name: None,
             shown: Activity::Seen,
+            shown_title: 0,
         });
         let index = self.tabs.len() - 1;
         self.switch_to(index, now);
@@ -1317,6 +1384,70 @@ impl App {
 }
 
 /// A burst of plain key presses that contains a line break: a paste.
+/// The longest tab name the user can give, in characters.
+pub const NAME_MAX: usize = 80;
+
+/// A program's own title, shortened for a tab: paths to programs become their
+/// names and runs of spaces one space, so `C:\WINDOWS\system32\cmd.exe - ping  x`
+/// reads `cmd - ping x`. Same rules as `tidyTitle` in desktop/ui/app.js.
+pub fn tidy_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some((start, stem, end)) = find_exe_path(rest) {
+        out.push_str(&rest[..start]);
+        out.push_str(stem);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first `X:\...\name.exe` in `text`: where it starts, `name`, and where it ends.
+fn find_exe_path(text: &str) -> Option<(usize, &str, usize)> {
+    let bytes = text.as_bytes();
+    let alnum = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_alphanumeric);
+    let sep = |b: u8| b == b'\\' || b == b'/';
+    let mut from = 0;
+    while from + 3 <= bytes.len() {
+        let start = from;
+        from += 1;
+        let drive =
+            bytes[start].is_ascii_alphabetic() && bytes[start + 1] == b':' && sep(bytes[start + 2]);
+        if !drive || (start > 0 && alnum(start - 1)) {
+            continue;
+        }
+        // Walk the path to the first ".exe" that ends a name; stop where a path can't go.
+        let mut name = start + 3;
+        let mut i = name;
+        while i < bytes.len() && !b":*?\"<>|".contains(&bytes[i]) && !bytes[i].is_ascii_control() {
+            if sep(bytes[i]) {
+                name = i + 1;
+            } else if i > name
+                && bytes[i] == b'.'
+                && bytes[i + 1..].len() >= 3
+                && bytes[i + 1..i + 4].eq_ignore_ascii_case(b"exe")
+                && !alnum(i + 4)
+            {
+                return Some((start, &text[name..i], i + 4));
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// A tab name as typed: no control characters, single spaces, at most [`NAME_MAX`]
+/// characters. `None` when nothing is left, which means "name it automatically".
+pub fn clean_name(text: &str) -> Option<String> {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let name: String = words.join(" ").chars().take(NAME_MAX).collect();
+    let name = name.trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn paste_text(events: &[Event]) -> Option<String> {
     let mut text = String::new();
     let (mut chars, mut breaks) = (0, 0);
@@ -1601,6 +1732,125 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         assert!(app.tabs.is_empty());
         assert_eq!(app.focus, Focus::Sidebar);
+    }
+
+    #[test]
+    fn program_titles_are_tidied_for_tabs() {
+        let cases = [
+            (r"C:\WINDOWS\system32\cmd.exe", "cmd"),
+            (
+                r"C:\WINDOWS\system32\cmd.exe - ping  -n 4 127.0.0.1",
+                "cmd - ping -n 4 127.0.0.1",
+            ),
+            (
+                r"Administrator: C:\Program Files\PowerShell\7\pwsh.exe",
+                "Administrator: pwsh",
+            ),
+            ("C:/Tools/My App/run.EXE -x", "run -x"),
+            (r"C:\a.exe and D:\b\c.exe", "a and c"),
+            ("\u{2733} Fix the tests", "\u{2733} Fix the tests"),
+            ("  \u{2810}  Working  ", "\u{2810} Working"),
+            // Not a path to a program: left alone.
+            (r"D:\code\api", r"D:\code\api"),
+            ("notes.exe", "notes.exe"),
+            (r"xC:\a\b.exe", r"xC:\a\b.exe"),
+            (r"C:\a\b.exec", r"C:\a\b.exec"),
+            (r"C:\a\.exe", r"C:\a\.exe"),
+            ("", ""),
+        ];
+        for (raw, tidy) in cases {
+            assert_eq!(tidy_title(raw), tidy, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name("  dev   server\t"), Some("dev server".into()));
+        assert_eq!(clean_name("a\x1b[31mb"), Some("a [31mb".into()));
+        assert_eq!(clean_name(" \t "), None);
+        let long = clean_name(&"\u{1F680}".repeat(NAME_MAX + 5)).unwrap();
+        assert_eq!(long.chars().count(), NAME_MAX);
+    }
+
+    #[test]
+    fn tabs_are_named_after_their_program_until_renamed() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["api"]);
+        detached_tab(&mut app, "api");
+        let id = app.tabs[0].id;
+        assert_eq!(app.tabs[0].title(), "api: shell");
+        app.handle(
+            Msg::Output(id, b"\x1b]2;C:\\WINDOWS\\system32\\cmd.exe\x07".to_vec()),
+            Instant::now(),
+        );
+        assert_eq!(app.tabs[0].title(), "api: cmd");
+
+        // Prefix , opens the box with the current name; Enter on it unchanged keeps
+        // the tab automatic.
+        prefix(&mut app);
+        press(&mut app, KeyCode::Char(','));
+        assert!(
+            matches!(&app.popup, Some(Popup::Rename { input, .. }) if input.value() == "api: cmd")
+        );
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.tabs[0].name, None);
+
+        // Typed (and pasted) text becomes the name, and stays when the program's title changes.
+        prefix(&mut app);
+        press(&mut app, KeyCode::Char(','));
+        app.on_key(
+            KeyEvent::new_with_kind(
+                KeyCode::Char('u'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+            Instant::now(),
+        );
+        for c in "dev".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        app.paste("  server\r\n");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.tabs[0].title(), "dev server");
+        app.handle(
+            Msg::Output(id, b"\x1b]2;other\x07".to_vec()),
+            Instant::now(),
+        );
+        assert_eq!(app.tabs[0].title(), "dev server");
+
+        // Esc cancels; an empty name goes back to the automatic one.
+        prefix(&mut app);
+        press(&mut app, KeyCode::Char(','));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.tabs[0].title(), "dev server");
+        prefix(&mut app);
+        press(&mut app, KeyCode::Char(','));
+        app.on_key(
+            KeyEvent::new_with_kind(
+                KeyCode::Char('u'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+            Instant::now(),
+        );
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.tabs[0].title(), "api: other");
+    }
+
+    #[test]
+    fn a_background_title_change_redraws() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["api", "docs"]);
+        detached_tab(&mut app, "api");
+        detached_tab(&mut app, "docs");
+        let background = app.tabs[0].id;
+        let now = Instant::now();
+        app.handle(Msg::Output(background, b"x".to_vec()), now);
+        app.dirty = false;
+        // More output with the badge unchanged: nothing to redraw.
+        app.handle(Msg::Output(background, b"y".to_vec()), now);
+        assert!(!app.dirty);
+        app.handle(Msg::Output(background, b"\x1b]0;busy\x07".to_vec()), now);
+        assert!(app.dirty);
     }
 
     /// Workspaces in folders, used in the order given: the first is the most recent.

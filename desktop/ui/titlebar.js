@@ -45,6 +45,13 @@ export function initTitlebar({ onToggleSidebar }) {
   syncFocus();
 }
 
+// The native window title (taskbar, Alt+Tab) is set at most this often: programs
+// such as Claude Code animate their titles, and each change is a call to the backend.
+const NATIVE_TITLE_MS = 500;
+let nativeTitle = null;
+let nativeTimer = 0;
+let nativeAt = 0;
+
 /**
  * Show what the user is looking at, e.g. "api: claude — D:\code\api", in the
  * title bar and as the window title (taskbar, Alt+Tab).
@@ -54,5 +61,16 @@ export function setContextTitle(text) {
   shownTitle = text;
   $('titlebar-title').textContent = text;
   $('titlebar-title').title = text;
-  appWindow.setTitle(text ? `${text} — CLI Workspaces` : 'CLI Workspaces').catch(() => {});
+  if (nativeTimer) return; // the pending update will pick up the latest text
+  const wait = Math.max(0, nativeAt + NATIVE_TITLE_MS - Date.now());
+  nativeTimer = setTimeout(syncNativeTitle, wait);
+}
+
+function syncNativeTitle() {
+  nativeTimer = 0;
+  nativeAt = Date.now();
+  const title = shownTitle ? `${shownTitle} — CLI Workspaces` : 'CLI Workspaces';
+  if (title === nativeTitle) return;
+  nativeTitle = title;
+  appWindow.setTitle(title).catch(() => {});
 }

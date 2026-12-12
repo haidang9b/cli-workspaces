@@ -20,7 +20,7 @@ use crate::state;
 
 use super::activity::Activity;
 use super::app::{App, Confirm, Focus, Popup, Tab, Tone};
-use super::form::{Field, FormValues, Menu, WorkspaceForm};
+use super::form::{Field, FormValues, Menu, TextInput, WorkspaceForm};
 use super::layout::{self, MenuBox};
 
 const DIM: Style = Style::new().fg(Color::DarkGray);
@@ -70,6 +70,9 @@ fn tone_color(tone: Tone) -> Color {
 }
 
 /// `text` cut to `max` screen cells, ending in "…" if it was cut.
+/// Screen cells a tab's name may take; longer names end in "…".
+const TAB_TITLE_MAX: usize = 36;
+
 fn truncate(text: &str, max: usize) -> String {
     if text.width() <= max {
         return text.to_owned();
@@ -300,7 +303,7 @@ fn tab_spans(index: usize, tab: &Tab, active: bool, now: Instant) -> Vec<Span<'s
     if let Some(icon) = &tab.target.icon {
         spans.push(Span::styled(format!("{icon} "), icon_style));
     }
-    spans.push(Span::styled(tab.title(), base));
+    spans.push(Span::styled(truncate(&tab.title(), TAB_TITLE_MAX), base));
     let badge = if tab.exit.is_some() {
         Some(("✕", Style::new().fg(Color::Red)))
     } else if active {
@@ -735,6 +738,10 @@ fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
             None
         }
         Popup::NewWorkspace(form) => draw_form(form, area, buf),
+        Popup::Rename { id, input, .. } => {
+            let tab = app.tabs.iter().find(|tab| tab.id == *id);
+            draw_rename(tab, input, area, buf)
+        }
         Popup::Confirm(confirm) => {
             let (title, text) = match confirm {
                 Confirm::Quit => {
@@ -808,6 +815,7 @@ pub fn help_lines(key: &str) -> Vec<Line<'static>> {
         row("1-9", "go to tab 1-9"),
         row("← →", "previous / next tab"),
         row("x", "close the tab"),
+        row(",", "rename the tab (empty: name it after its program)"),
         row("r", "restart a tab whose program ended"),
         row("b", "show / hide the workspace list"),
         row("[", "scroll back through history (Esc returns)"),
@@ -832,6 +840,59 @@ pub fn help_lines(key: &str) -> Vec<Line<'static>> {
             DIM,
         )),
     ]
+}
+
+/// The rename box: the name being typed, what the tab runs, and the keys.
+fn draw_rename(
+    tab: Option<&Tab>,
+    input: &TextInput,
+    area: Rect,
+    buf: &mut Buffer,
+) -> Option<Position> {
+    let outer = layout::centered(area, 60, 6);
+    let inner = popup_frame(buf, outer, Line::from(" Rename tab "));
+    if inner.width < 8 || inner.height < 3 {
+        return None;
+    }
+    let room = usize::from(inner.width.saturating_sub(2));
+    let value = input.value();
+    // Keep the end (and the cursor) in view when the name is longer than the box.
+    let (shown, dropped) = if value.width() <= room {
+        (value.to_owned(), 0)
+    } else {
+        let shown = truncate_left(value, room);
+        (shown.clone(), value.width() + 1 - shown.width())
+    };
+    let field = Rect::new(inner.x, inner.y, inner.width, 1);
+    buf.set_style(field, Style::new().add_modifier(Modifier::UNDERLINED));
+    buf.set_string(inner.x + 1, inner.y, &shown, Style::new());
+    if value.is_empty() {
+        buf.set_string(inner.x + 1, inner.y, "automatic name", DIM);
+    }
+    if let Some(tab) = tab {
+        let mut about = tab.started();
+        let program = super::app::tidy_title(tab.session.title());
+        if !program.is_empty() {
+            about.push_str(" · ");
+            about.push_str(&program);
+        }
+        buf.set_string(inner.x + 1, inner.y + 1, truncate(&about, room), DIM);
+    }
+    buf.set_string(
+        inner.x + 1,
+        inner.bottom() - 1,
+        truncate("Enter keep · Esc cancel · empty: automatic name", room),
+        DIM,
+    );
+    let x = if dropped > 0 {
+        (input.cursor_width() + 1).saturating_sub(dropped)
+    } else {
+        input.cursor_width()
+    };
+    Some(Position::new(
+        (inner.x + 1 + x as u16).min(inner.right() - 1),
+        inner.y,
+    ))
 }
 
 fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Position> {
@@ -1131,6 +1192,51 @@ mod tests {
             Msg::Output(2, b"C:\\work\\api> \x1b[1mbold\x1b[0m".to_vec()),
             now,
         );
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn tabs_show_program_titles_and_names() {
+        let (_tmp, mut app) = app(&[("api", "star", "blue")]);
+        app.size = (130, 14);
+        let now = Instant::now();
+        for (id, launch) in [(1, Launch::Shell), (2, Launch::Shell), (3, Launch::Shell)] {
+            let target = app.workspace_target("api").unwrap();
+            let session = Session::detached(app.term_size());
+            app.add_tab(id, target, launch, session, now);
+        }
+        // cmd says what it runs; a long title is cut; the last tab has a name.
+        app.handle(
+            Msg::Output(
+                1,
+                b"\x1b]0;C:\\WINDOWS\\system32\\cmd.exe - npm  run dev\x07".to_vec(),
+            ),
+            now,
+        );
+        app.handle(
+            Msg::Output(
+                2,
+                "\x1b]0;\u{2733} Fix the flaky login test in the API\x07"
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            now,
+        );
+        app.tabs[2].name = Some("tests".into());
+        let text = render(&app);
+        let bar = text.lines().next().unwrap();
+        assert!(bar.contains("api: cmd - npm run dev"), "{bar}");
+        assert!(
+            bar.contains("api: ✳ Fix the flaky login test in …"),
+            "{bar}"
+        );
+        assert!(bar.contains("★ tests"), "{bar}");
+
+        app.popup = Some(Popup::Rename {
+            id: 1,
+            input: TextInput::new("dev server"),
+            initial: "api: cmd - npm run dev".into(),
+        });
         insta::assert_snapshot!(render(&app));
     }
 

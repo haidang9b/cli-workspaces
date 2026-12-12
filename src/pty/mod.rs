@@ -333,19 +333,47 @@ impl Session {
     pub fn reported_cwd(&self) -> Option<&Path> {
         self.parser.callbacks().cwd.as_deref()
     }
+
+    /// The title the program last set (OSC 0 or 2), or "". Untrusted text, but
+    /// with control characters removed and at most [`TITLE_MAX`] characters.
+    pub fn title(&self) -> &str {
+        &self.parser.callbacks().title
+    }
+
+    /// How many times the program set its title: tells a redraw when it changed.
+    pub fn title_changes(&self) -> u64 {
+        self.parser.callbacks().title_changes
+    }
 }
 
-/// vt100 callbacks: answers to terminal queries, the bell, and the current folder.
+/// The longest program title kept, in characters.
+pub const TITLE_MAX: usize = 256;
+
+/// vt100 callbacks: answers to terminal queries, the bell, the current folder and the title.
 #[derive(Debug, Default)]
 pub struct Responder {
     replies: Vec<u8>,
     bells: u64,
     cwd: Option<PathBuf>,
+    title: String,
+    title_changes: u64,
 }
 
 impl vt100::Callbacks for Responder {
     fn audible_bell(&mut self, _: &mut vt100::Screen) {
         self.bells += 1;
+    }
+
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        let clean: String = String::from_utf8_lossy(title)
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(TITLE_MAX)
+            .collect();
+        if clean != self.title {
+            self.title = clean;
+            self.title_changes += 1;
+        }
     }
 
     fn unhandled_csi(
@@ -448,6 +476,23 @@ mod tests {
         let osc = format!("\x1b]9;9;\"{}\"\x1b\\", dir.display());
         session.feed(osc.as_bytes());
         assert_eq!(session.reported_cwd(), Some(dir.as_path()));
+    }
+
+    #[test]
+    fn keeps_the_title_the_program_set() {
+        let mut session = Session::detached(Size::new(10, 40));
+        assert_eq!((session.title(), session.title_changes()), ("", 0));
+        session.feed(b"\x1b]0;C:\\WINDOWS\\system32\\cmd.exe\x07");
+        assert_eq!(session.title(), "C:\\WINDOWS\\system32\\cmd.exe");
+        session.feed(b"\x1b]2;\xe2\x9c\xb3 Fix\x08 the tests\x1b\\");
+        assert_eq!(session.title(), "\u{2733} Fix the tests");
+        assert_eq!(session.title_changes(), 2);
+        // The same title again isn't a change; an icon name alone (OSC 1) isn't a title.
+        session.feed("\x1b]2;\u{2733} Fix the tests\x07\x1b]1;icon\x07".as_bytes());
+        assert_eq!(session.title_changes(), 2);
+        let long = format!("\x1b]2;{}\x07", "x".repeat(TITLE_MAX + 10));
+        session.feed(long.as_bytes());
+        assert_eq!(session.title().chars().count(), TITLE_MAX);
     }
 
     #[test]
