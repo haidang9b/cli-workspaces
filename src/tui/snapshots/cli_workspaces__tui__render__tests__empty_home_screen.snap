@@ -5,7 +5,7 @@ expression: render(&app)
  Workspaces 0              │ No sessions yet
 ›+ New workspace           │
                            │
- Save a folder you work    │  termdock
+ Save a folder you work    │  CLI Workspaces
  in, then open it here.    │
                            │  Press Enter on  + New workspace  to save a folder you work
                            │  in.

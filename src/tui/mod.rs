@@ -1,8 +1,8 @@
-//! `termdock` with no arguments: the terminal manager.
+//! `cliws tui`: the terminal manager.
 //!
 //! A frame for managing sessions — the workspace list, tabs, git status, and
 //! popups — around the real terminal of the focused session. Each session is
-//! a real CLI or shell in its own pseudo-terminal. termdock draws its screen
+//! a real CLI or shell in its own pseudo-terminal. CLI Workspaces draws its screen
 //! and forwards the keys you press; it never types into a session itself.
 
 pub mod activity;
@@ -43,8 +43,8 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(12);
 pub fn run(paths: &Paths) -> Result<i32> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         bail!(
-            "the termdock TUI needs an interactive terminal; \
-             for scripts use a subcommand (see `termdock --help`)"
+            "`cliws tui` needs an interactive terminal; \
+             for scripts use a subcommand (see `cliws --help`)"
         );
     }
     let config = Config::load(&paths.config_file())?;

@@ -2,10 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Debug: termdock doctor",
+      "name": "Debug: cliws doctor",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/target/debug/termdock.exe",
+      "program": "${workspaceFolder}/target/debug/cliws.exe",
       "args": ["doctor"],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",

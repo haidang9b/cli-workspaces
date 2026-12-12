@@ -1,4 +1,4 @@
-//! End to end: run the real `termdock` binary in a pseudo-terminal, drive it
+//! End to end: run the real `cliws` binary in a pseudo-terminal, drive it
 //! with key presses the way a person would, and read its screen.
 //!
 //! Run with `cargo test --test tui_e2e -- --nocapture` to see the screens.
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use termdock::pty::{Event, Session, Size, SpawnSpec};
+use cli_workspaces::pty::{Event, Session, Size, SpawnSpec};
 
 const PREFIX: u8 = 0x1d; // Ctrl+]
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,16 +21,16 @@ struct Driver {
 impl Driver {
     fn start(home: &std::path::Path, cwd: &std::path::Path) -> Self {
         let spec = SpawnSpec {
-            program: PathBuf::from(env!("CARGO_BIN_EXE_termdock")),
+            program: PathBuf::from(env!("CARGO_BIN_EXE_cliws")),
             args: vec![OsString::from("tui")],
             cwd: cwd.to_path_buf(),
-            env: vec![("TERMDOCK_HOME".into(), home.as_os_str().to_owned())],
+            env: vec![("CLIWS_HOME".into(), home.as_os_str().to_owned())],
         };
         let (tx, rx) = mpsc::channel();
         let session = Session::spawn(&spec, Size::new(30, 110), None, move |event| {
             let _ = tx.send(event);
         })
-        .expect("start termdock");
+        .expect("start cliws");
         Self { session, rx }
     }
 
@@ -66,7 +66,7 @@ impl Driver {
 
     fn send(&mut self, bytes: &[u8]) {
         self.session.send(bytes.to_vec());
-        // Let termdock read each key on its own, as typed keys would arrive.
+        // Let cliws read each key on its own, as typed keys would arrive.
         self.pump(Duration::from_millis(150));
     }
 
@@ -84,7 +84,7 @@ impl Driver {
 #[test]
 fn create_a_workspace_open_a_shell_and_quit() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("termdock-home");
+    let home = tmp.path().join("cliws-home");
     let project = tmp.path().join("proj");
     std::fs::create_dir_all(&project).unwrap();
 
@@ -137,7 +137,7 @@ fn create_a_workspace_open_a_shell_and_quit() {
         }
         assert!(
             Instant::now() < deadline,
-            "termdock didn't exit; screen:\n{}",
+            "cliws didn't exit; screen:\n{}",
             td.screen()
         );
     };

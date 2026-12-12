@@ -1,9 +1,9 @@
 //! The terminal sessions of the desktop window.
 //!
-//! Each session is a real program in a pseudo-terminal (`termdock::pty::Pty`).
+//! Each session is a real program in a pseudo-terminal (`cli_workspaces::pty::Pty`).
 //! Output goes to the window as raw bytes through a Tauri channel, where
 //! xterm.js draws it. Input comes back only from what the user types (or
-//! xterm.js's standard answers to terminal queries). termdock never writes
+//! xterm.js's standard answers to terminal queries). CLI Workspaces never writes
 //! to a session on its own.
 
 use std::collections::HashMap;
@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use cli_workspaces::pty::{self, Pty, PtyError, Size, SpawnSpec};
 use tauri::ipc::{Channel, InvokeResponseBody};
-use termdock::pty::{self, Pty, PtyError, Size, SpawnSpec};
 
 /// Output is gathered for at most this long before it's sent, so a flood of
 /// small writes becomes a few large messages.

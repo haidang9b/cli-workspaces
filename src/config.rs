@@ -1,4 +1,4 @@
-//! termdock's own config file (`config.toml`): profiles, workspaces and settings.
+//! Our own config file (`config.toml`): profiles, workspaces and settings.
 //!
 //! Reads go through serde. Writes go through `toml_edit`, so comments and
 //! formatting the user added by hand survive.
@@ -32,10 +32,10 @@ pub struct Config {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TuiSettings {
-    /// The key that starts a termdock command in the TUI, such as `ctrl+]`.
+    /// The key that starts a cliws command in the TUI, such as `ctrl+]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
-    /// The shell for shell tabs and `termdock ws open --here`, such as `pwsh`.
+    /// The shell for shell tabs and `cliws ws open --here`, such as `pwsh`.
     /// Default: `%COMSPEC%` on Windows, `$SHELL` elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
@@ -114,7 +114,7 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     /// Plain, non-secret env vars for the tool. Anything that looks like a
-    /// key, token or password is refused: termdock never stores secrets.
+    /// key, token or password is refused: CLI Workspaces never stores secrets.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
 }
@@ -126,7 +126,7 @@ pub enum ConfigError {
     #[error("workspace {workspace:?}: {reason}")]
     BadWorkspace { workspace: String, reason: String },
     #[error(
-        "profile {profile:?}: {what} looks like a key, token or password. termdock never \
+        "profile {profile:?}: {what} looks like a key, token or password. CLI Workspaces never \
          stores secrets; log in through the tool itself, or set it in your own environment"
     )]
     LooksSecret { profile: String, what: String },
@@ -418,13 +418,13 @@ impl Config {
     pub fn profile(&self, name: &str) -> Result<&Profile> {
         self.profiles
             .get(name)
-            .with_context(|| format!("no profile named {name:?}; see `termdock profile list`"))
+            .with_context(|| format!("no profile named {name:?}; see `cliws profile list`"))
     }
 
     pub fn workspace(&self, name: &str) -> Result<&Workspace> {
         self.workspaces
             .get(name)
-            .with_context(|| format!("no workspace named {name:?}; see `termdock ws list`"))
+            .with_context(|| format!("no workspace named {name:?}; see `cliws ws list`"))
     }
 
     /// Names of the workspaces with a pane that starts `profile`.
@@ -842,7 +842,7 @@ mod tests {
     fn writing_a_layout_keeps_comments_and_key_order() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
-        // `dir = ...` exactly as termdock writes it on this platform.
+        // `dir = ...` exactly as CLI Workspaces writes it on this platform.
         let dir = toml::to_string(&Workspace::new(abs("work/api"))).unwrap();
         let dir = dir.trim_end();
         fs::write(

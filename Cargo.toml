@@ -1,5 +1,5 @@
 [package]
-name = "termdock"
+name = "cli-workspaces"
 version.workspace = true
 edition = "2024"
 description = "Manage the terminals you run AI coding CLIs in (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). Wraps the real CLIs; never replaces them."
@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [[bin]]
-name = "termdock"
+name = "cliws"
 path = "src/main.rs"
 
 [dependencies]
@@ -39,7 +39,7 @@ tempfile = "3.27.0"
 members = ["desktop"]
 
 [workspace.package]
-# One version for termdock and termdock-app. Bump it here (and in CHANGELOG.md),
+# One version for cliws and cliws-app. Bump it here (and in CHANGELOG.md),
 # nowhere else: the window and tauri.conf.json read it from Cargo.
 version = "0.2.0"
 

@@ -1,4 +1,4 @@
-//! termdock's desktop window: your workspaces on the left, sessions as tabs,
+//! The CLI Workspaces desktop window: your workspaces on the left, sessions as tabs,
 //! git status in the corner, and the real terminals inside (xterm.js).
 //!
 //! Like the CLI, it only manages terminals: it starts the real, installed
@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use cli_workspaces::paths::Paths;
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
-use termdock::paths::Paths;
 
 use api::Desktop;
 
@@ -34,16 +34,16 @@ fn main() {
     let mut paths = match Paths::from_env() {
         Ok(paths) => paths,
         Err(err) => {
-            eprintln!("termdock-app: {err:#}");
+            eprintln!("cliws-app: {err:#}");
             std::process::exit(1);
         }
     };
-    let _log_guard = termdock::logging::init(&paths.logs_dir());
-    tracing::info!(version = termdock::version::LONG, "termdock-app started");
+    let _log_guard = cli_workspaces::logging::init(&paths.logs_dir());
+    tracing::info!(version = cli_workspaces::version::LONG, "cliws-app started");
 
-    // `termdock` passes the folder it was run from. Started from the Start
+    // `cliws` passes the folder it was run from. Started from the Start
     // menu, the current folder means nothing, so use the home folder.
-    let start_dir = std::env::var_os("TERMDOCK_LAUNCH_CWD")
+    let start_dir = std::env::var_os("CLIWS_LAUNCH_CWD")
         .map(PathBuf::from)
         .filter(|dir| dir.is_dir())
         .unwrap_or_else(|| paths.home.clone());
@@ -103,12 +103,12 @@ fn main() {
         Ok(app) => app.run(|handle, event| {
             if let RunEvent::Exit = event {
                 handle.state::<Desktop>().sessions.close_all();
-                tracing::info!("termdock-app closed");
+                tracing::info!("cliws-app closed");
             }
         }),
         Err(err) => {
             tracing::error!(%err, "couldn't start the window");
-            eprintln!("termdock-app: {err}");
+            eprintln!("cliws-app: {err}");
             std::process::exit(1);
         }
     }

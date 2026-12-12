@@ -1,5 +1,5 @@
 //! Keys and mouse events as the bytes a terminal program expects (xterm
-//! encoding), and the prefix key that starts a termdock command.
+//! encoding), and the prefix key that starts a cliws command.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 
@@ -107,7 +107,7 @@ fn ctrl_byte(c: char) -> Option<u8> {
     })
 }
 
-/// The key that switches from "typing into the session" to "termdock command".
+/// The key that switches from "typing into the session" to "cliws command".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefix {
     byte: u8,

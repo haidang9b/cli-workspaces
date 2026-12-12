@@ -1,12 +1,16 @@
 [package]
-name = "termdock-app"
+name = "cli-workspaces-app"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "termdock's desktop window: workspaces, session tabs and the real terminals inside"
+description = "The CLI Workspaces desktop window: workspaces, session tabs and the real terminals inside"
+
+[[bin]]
+name = "cliws-app"
+path = "src/main.rs"
 
 [dependencies]
-termdock = { path = ".." }
+cli-workspaces = { path = ".." }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

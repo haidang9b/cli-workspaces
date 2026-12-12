@@ -1,7 +1,7 @@
-//! `termdock profile ...`: manage launch profiles.
+//! `cliws profile ...`: manage launch profiles.
 //!
 //! A profile holds only non-secret settings: tool, start folder, config
-//! folder, args and plain env vars. termdock never stores keys or tokens.
+//! folder, args and plain env vars. CLI Workspaces never stores keys or tokens.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use crate::paths::Paths;
 pub fn list(paths: &Paths) -> Result<()> {
     let config = Config::load(&paths.config_file())?;
     if config.profiles.is_empty() {
-        println!("No profiles yet. Add one with `termdock profile add <name> --tool claude`.");
+        println!("No profiles yet. Add one with `cliws profile add <name> --tool claude`.");
         return Ok(());
     }
     let width = config.profiles.keys().map(String::len).max().unwrap_or(0);
@@ -79,7 +79,7 @@ pub fn add(paths: &Paths, name: &str, options: AddOptions) -> Result<()> {
         .and_then(|_| adapters::get(profile.tool).config_dir_var())
     {
         println!(
-            "It uses its own config folder via {var}. The first `termdock run --profile {name}` \
+            "It uses its own config folder via {var}. The first `cliws run --profile {name}` \
              will ask you to log in through {}'s own login.",
             profile.tool
         );
@@ -98,7 +98,7 @@ pub fn remove(paths: &Paths, name: &str) -> Result<()> {
     if !users.is_empty() {
         println!(
             "Note: workspaces with a pane that starts it: {}. Those panes won't start until you \
-             change them with `termdock ws set <name> --pane ...`.",
+             change them with `cliws ws set <name> --pane ...`.",
             users.join(", ")
         );
     }

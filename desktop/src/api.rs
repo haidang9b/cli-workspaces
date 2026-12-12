@@ -1,21 +1,21 @@
 //! Commands the window can call. Everything goes through the same library
-//! code as the `termdock` CLI, so the window and the CLI always agree.
+//! code as the `cliws` CLI, so the window and the CLI always agree.
 
 use std::path::{Path, PathBuf};
 
+use cli_workspaces::adapters::{self, ToolId};
+use cli_workspaces::config::Config;
+use cli_workspaces::launcher::{self, Launch};
+use cli_workspaces::layout::Layout;
+use cli_workspaces::paths::{self, Paths};
+use cli_workspaces::pty::Size;
+use cli_workspaces::state::{self, State as Recent};
+use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
+use cli_workspaces::{color, detect, git, icon};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use termdock::adapters::{self, ToolId};
-use termdock::config::Config;
-use termdock::launcher::{self, Launch};
-use termdock::layout::Layout;
-use termdock::paths::{self, Paths};
-use termdock::pty::Size;
-use termdock::state::{self, State as Recent};
-use termdock::workspaces::{self, SetOptions, WorkspaceOptions};
-use termdock::{color, detect, git, icon};
 
 use crate::sessions::Sessions;
 
@@ -116,18 +116,18 @@ fn short_ago(then: Option<u64>) -> String {
 
 #[derive(Serialize)]
 pub struct About {
-    /// `0.2.0`: the same for termdock and termdock-app.
+    /// `0.2.0`: the same for cliws and cliws-app.
     version: &'static str,
     /// Short commit id of the build (`48cf6cb`, `48cf6cb-dirty`), empty outside git.
     commit: &'static str,
 }
 
-/// termdock's version, for the title bar and the welcome screen.
+/// The app's version, for the title bar and the welcome screen.
 #[tauri::command]
 pub fn about() -> About {
     About {
-        version: termdock::version::VERSION,
-        commit: termdock::version::COMMIT,
+        version: cli_workspaces::version::VERSION,
+        commit: cli_workspaces::version::COMMIT,
     }
 }
 
@@ -243,7 +243,7 @@ fn optional(text: Option<String>) -> Option<String> {
 }
 
 /// Create a workspace (`original` is `None`) or edit one, renaming it if
-/// `name` differs. Uses the same code as `termdock ws add / set / rename`.
+/// `name` differs. Uses the same code as `cliws ws add / set / rename`.
 ///
 /// `layout` is a layout id, or `None` to leave the saved layout as it is (none
 /// for a new workspace). `panes` go with `layout` (`None`: all shells) and are
@@ -281,7 +281,7 @@ pub async fn save_workspace(
             workspaces::create(paths, &name, options).map_err(fail)?;
         }
         Some(original) => {
-            termdock::config::validate_workspace_name(&name).map_err(fail)?;
+            cli_workspaces::config::validate_workspace_name(&name).map_err(fail)?;
             let options = SetOptions {
                 dir,
                 clear_icon: icon.is_none(),
@@ -338,7 +338,7 @@ pub struct GitView {
     modified: u32,
     untracked: u32,
     conflicted: u32,
-    /// The whole status in one line, as `termdock ws list` shows it: `main ^1 ~2 ?1`.
+    /// The whole status in one line, as `cliws ws list` shows it: `main ^1 ~2 ?1`.
     status: String,
     /// "good" (clean, in sync), "warn" (changes or ahead/behind), "bad" (conflicts).
     tone: &'static str,

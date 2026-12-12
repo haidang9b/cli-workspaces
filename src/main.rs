@@ -3,25 +3,25 @@ use std::process::{Command as Process, Stdio};
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use termdock::cli::{Cli, Command, ConfigCommand, ProfileCommand, WorkspaceCommand};
-use termdock::paths::Paths;
-use termdock::profiles::{self, AddOptions};
-use termdock::workspaces::{self, SetOptions, WorkspaceOptions};
-use termdock::{detect, doctor, launcher, logging};
+use cli_workspaces::cli::{Cli, Command, ConfigCommand, ProfileCommand, WorkspaceCommand};
+use cli_workspaces::paths::Paths;
+use cli_workspaces::profiles::{self, AddOptions};
+use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
+use cli_workspaces::{detect, doctor, launcher, logging};
 
 fn main() {
     quiet_on_closed_stdout();
     let code = match real_main() {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("termdock: {err:#}");
+            eprintln!("cliws: {err:#}");
             1
         }
     };
     std::process::exit(code);
 }
 
-/// `println!` panics when the reader of a pipe goes away (`termdock ws list | head`).
+/// `println!` panics when the reader of a pipe goes away (`cliws ws list | head`).
 /// That isn't an error for a command-line tool: exit quietly instead.
 fn quiet_on_closed_stdout() {
     let default_hook = std::panic::take_hook();
@@ -45,13 +45,13 @@ fn real_main() -> Result<i32> {
     let cli = Cli::parse();
     let paths = Paths::from_env()?;
     let _log_guard = logging::init(&paths.logs_dir());
-    tracing::info!(version = termdock::version::LONG, "termdock started");
+    tracing::info!(version = cli_workspaces::version::LONG, "cliws started");
 
     let Some(command) = cli.command else {
         return open_desktop_app(&paths);
     };
     match command {
-        Command::Tui => return termdock::tui::run(&paths),
+        Command::Tui => return cli_workspaces::tui::run(&paths),
         Command::Doctor(args) => doctor::cmd(&paths, args.json)?,
         Command::Run(args) => {
             return launcher::cmd(
@@ -139,31 +139,31 @@ fn real_main() -> Result<i32> {
     Ok(0)
 }
 
-/// Start the desktop app (`termdock-app`) in this folder and return right away.
+/// Start the desktop app (`cliws-app`) in this folder and return right away.
 fn open_desktop_app(paths: &Paths) -> Result<i32> {
     let name = if cfg!(windows) {
-        "termdock-app.exe"
+        "cliws-app.exe"
     } else {
-        "termdock-app"
+        "cliws-app"
     };
     let beside_us = std::env::current_exe()
         .ok()
         .map(|exe| exe.with_file_name(name))
         .filter(|path| path.is_file());
     let app = beside_us
-        .or_else(|| detect::find_binary("termdock-app", paths))
+        .or_else(|| detect::find_binary("cliws-app", paths))
         .context(
-            "the termdock window (termdock-app) isn't installed next to termdock; \
-             build it with `.\\build.cmd app`, or use `termdock tui` to work inside this terminal",
+            "the CLI Workspaces window (cliws-app) isn't installed next to cliws; \
+             build it with `.\\build.cmd app`, or use `cliws tui` to work inside this terminal",
         )?;
     Process::new(&app)
         .current_dir(&paths.cwd)
-        .env("TERMDOCK_LAUNCH_CWD", &paths.cwd)
+        .env("CLIWS_LAUNCH_CWD", &paths.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("starting {}", app.display()))?;
-    println!("Opening the termdock window.");
+    println!("Opening the CLI Workspaces window.");
     Ok(0)
 }

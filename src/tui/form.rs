@@ -227,7 +227,7 @@ pub enum FormAction {
 }
 
 /// The "+ New workspace" form. Saving goes through `workspaces::create`,
-/// the same code as `termdock ws add`.
+/// the same code as `cliws ws add`.
 #[derive(Debug, Clone)]
 pub struct WorkspaceForm {
     pub name: TextInput,

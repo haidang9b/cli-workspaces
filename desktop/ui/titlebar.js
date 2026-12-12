@@ -3,7 +3,7 @@
 // the middle, a sidebar toggle, and minimize / maximize / close on the right.
 // Dragging the empty parts moves the window and double-clicking maximizes it
 // (Tauri's data-tauri-drag-region). Close goes through the normal close
-// request, so termdock still asks before ending running sessions.
+// request, so CLI Workspaces still asks before ending running sessions.
 
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
@@ -54,5 +54,5 @@ export function setContextTitle(text) {
   shownTitle = text;
   $('titlebar-title').textContent = text;
   $('titlebar-title').title = text;
-  appWindow.setTitle(text ? `${text} — termdock` : 'termdock').catch(() => {});
+  appWindow.setTitle(text ? `${text} — CLI Workspaces` : 'CLI Workspaces').catch(() => {});
 }

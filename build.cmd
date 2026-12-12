@@ -1,8 +1,8 @@
 @echo off
-rem termdock build helper, for cmd.exe.
+rem CLI Workspaces build helper, for cmd.exe.
 rem   build.cmd                 debug build
-rem   build.cmd release         release build  -> target\release\termdock.exe
-rem   build.cmd app             release build of the desktop window -> target\release\termdock-app.exe
+rem   build.cmd release         release build  -> target\release\cliws.exe
+rem   build.cmd app             release build of the desktop window -> target\release\cliws-app.exe
 rem   build.cmd run [args]      cargo run -- [args]
 rem   build.cmd run-app         build and open the desktop window (debug)
 rem   build.cmd test [name]     cargo test [name]
@@ -55,7 +55,7 @@ cargo build --release%ARGS%
 exit /b %errorlevel%
 
 :app
-cargo build --release -p termdock-app%ARGS%
+cargo build --release -p cli-workspaces-app%ARGS%
 exit /b %errorlevel%
 
 :run
@@ -63,7 +63,7 @@ cargo run --%ARGS%
 exit /b %errorlevel%
 
 :runapp
-cargo run -p termdock-app%ARGS%
+cargo run -p cli-workspaces-app%ARGS%
 exit /b %errorlevel%
 
 :test

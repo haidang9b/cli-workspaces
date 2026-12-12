@@ -1,4 +1,4 @@
-// The termdock window: state, the workspace sidebar, session tabs, the status
+// The CLI Workspaces window: state, the workspace sidebar, session tabs, the status
 // bar, keyboard shortcuts, and the wiring between them. See README.md
 // ("app.js (agent C)") for the contract with the other modules.
 //
@@ -19,7 +19,7 @@ import { icon } from './icons.js';
 // Settings
 
 const FONT_SIZE = { initial: 14, min: 9, max: 28 };
-const STORAGE = { fontSize: 'termdock.fontSize', sidebarHidden: 'termdock.sidebarHidden' };
+const STORAGE = { fontSize: 'cliws.fontSize', sidebarHidden: 'cliws.sidebarHidden' };
 
 const MESSAGE_MS = 6000; // how long a status message stays
 const BADGE_MS = 500; // tab badges and "seen" marking
@@ -1972,7 +1972,7 @@ async function onConfirmQuit(running) {
   try {
     const count = Number(running) || 0;
     const ok = await confirmDialog({
-      title: 'Quit termdock',
+      title: 'Quit CLI Workspaces',
       message:
         count === 1
           ? 'A session is still running. Quitting ends it.'
@@ -2061,7 +2061,7 @@ async function start() {
   exposeDiagnostics();
 }
 
-/** termdock's version in the title bar and on the welcome screen; the commit in their tooltips. */
+/** The app's version in the title bar and on the welcome screen; the commit in their tooltips. */
 function renderVersion({ version, commit }) {
   const base = commit.replace(/-dirty$/, '');
   const built = !commit
@@ -2073,17 +2073,17 @@ function renderVersion({ version, commit }) {
     const node = document.getElementById(id);
     if (!node) continue;
     node.textContent = id === 'app-version' ? version : `version ${version}`;
-    node.title = `termdock ${version}${built}`;
+    node.title = `CLI Workspaces ${version}${built}`;
   }
 }
 
 /**
- * Read-only view for diagnostics from DevTools (`termdock.tabs()`): what each tab
+ * Read-only view for diagnostics from DevTools (`cliws.tabs()`): what each tab
  * runs and the text on its screen. Never writes to a session.
  */
 function exposeDiagnostics() {
   const screenOf = (pane) => (pane?.session ? quietly(() => pane.session.screenText()) ?? '' : '');
-  Object.defineProperty(window, 'termdock', {
+  Object.defineProperty(window, 'cliws', {
     value: Object.freeze({
       tabs: () =>
         state.tabs.map((tab, index) => {
@@ -2118,4 +2118,4 @@ function exposeDiagnostics() {
   });
 }
 
-start().catch((err) => showMessage(`termdock couldn't start: ${errorText(err)}`, 'bad', 60000));
+start().catch((err) => showMessage(`CLI Workspaces couldn't start: ${errorText(err)}`, 'bad', 60000));

@@ -1,7 +1,7 @@
 //! TUI state and everything that changes it. Drawing lives in `render.rs`.
 //!
 //! Keys go to the focused session unchanged. The only exception is the prefix
-//! key, which makes the next key a termdock command. termdock never types
+//! key, which makes the next key a cliws command. CLI Workspaces never types
 //! into a session on its own.
 
 use std::fs;

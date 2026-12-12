@@ -1,4 +1,4 @@
-//! `termdock doctor`: which CLIs are installed and where they keep things.
+//! `cliws doctor`: which CLIs are installed and where they keep things.
 //!
 //! Read-only. It runs `<tool> --version` and checks whether paths exist; it
 //! never opens a tool's files.

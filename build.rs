@@ -1,4 +1,4 @@
-//! Build info for `termdock --version` and the desktop window: the git commit
+//! Build info for `cliws --version` and the desktop window: the git commit
 //! this build came from, with `-dirty` when it was built from uncommitted
 //! changes. Outside a git checkout, or without git, there is no commit and the
 //! version is just the one in Cargo.toml.
@@ -54,8 +54,8 @@ fn main() {
     } else {
         format!("{version} ({commit})")
     };
-    println!("cargo:rustc-env=TERMDOCK_COMMIT={commit}");
-    println!("cargo:rustc-env=TERMDOCK_LONG_VERSION={long}");
+    println!("cargo:rustc-env=CLIWS_COMMIT={commit}");
+    println!("cargo:rustc-env=CLIWS_LONG_VERSION={long}");
 }
 
 /// Trimmed stdout of a successful git command, or `None` if git failed, isn't

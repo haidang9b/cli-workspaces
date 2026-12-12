@@ -1,8 +1,8 @@
-//! `termdock run`: start the real CLI with a profile applied.
+//! `cliws run`: start the real CLI with a profile applied.
 //!
-//! termdock only sets up the process (binary, args, env, cwd). The tool gets
+//! CLI Workspaces only sets up the process (binary, args, env, cwd). The tool gets
 //! the console to itself, and everything the user types goes straight to it.
-//! termdock never adds a key or token: the tool logs in by itself.
+//! CLI Workspaces never adds a key or token: the tool logs in by itself.
 
 use std::ffi::OsString;
 use std::fs;
@@ -52,7 +52,7 @@ impl Launch {
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum BadLaunch {
     #[error(
-        "{0:?} isn't something termdock can start: use shell, a CLI ({tools}), \
+        "{0:?} isn't something CLI Workspaces can start: use shell, a CLI ({tools}), \
          or <cli>:<profile> such as claude:work",
         tools = tool_names()
     )]
@@ -99,7 +99,7 @@ impl FromStr for Launch {
 
 /// What to start for `launch` in `dir`, for a terminal session (TUI tab or
 /// desktop tab). The folder always wins over a profile's `cwd`. Shells get
-/// `TERMDOCK_WORKSPACE` when they belong to a workspace.
+/// `CLIWS_WORKSPACE` when they belong to a workspace.
 pub fn session_spec(
     paths: &Paths,
     config: &Config,
@@ -109,7 +109,7 @@ pub fn session_spec(
 ) -> Result<SpawnSpec> {
     let mut env: Vec<(String, OsString)> = Vec::new();
     if let Some(name) = workspace {
-        env.push(("TERMDOCK_WORKSPACE".to_owned(), name.into()));
+        env.push(("CLIWS_WORKSPACE".to_owned(), name.into()));
     }
     match launch {
         Launch::Shell => Ok(SpawnSpec {
@@ -182,13 +182,13 @@ pub fn plan(
         (_, Some((_, profile))) => profile.tool,
         (Some(tool), None) => tool,
         (None, None) => {
-            bail!("say which CLI to run, e.g. `termdock run claude`, or pick one with --profile")
+            bail!("say which CLI to run, e.g. `cliws run claude`, or pick one with --profile")
         }
     };
     let adapter = adapters::get(tool);
     let program = find(adapter.as_ref()).with_context(|| {
         format!(
-            "{} isn't installed or isn't on PATH; run `termdock doctor`",
+            "{} isn't installed or isn't on PATH; run `cliws doctor`",
             adapter.binary_name()
         )
     })?;
@@ -244,7 +244,7 @@ pub fn run(spec: &LaunchSpec) -> Result<i32> {
 
 /// Run a child that takes over this console, wait for it, and return its exit code.
 pub fn wait_for(mut command: Command, what: &str) -> Result<i32> {
-    // The child owns the console now. Ctrl+C is meant for it, so termdock
+    // The child owns the console now. Ctrl+C is meant for it, so CLI Workspaces
     // must not exit and leave it running on its own.
     if let Err(err) = ctrlc::set_handler(|| {}) {
         tracing::warn!(%err, "could not ignore Ctrl+C");
@@ -256,7 +256,7 @@ pub fn wait_for(mut command: Command, what: &str) -> Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
-/// `termdock run [TOOL] [--profile P] [--workspace W] [-- ARGS]`
+/// `cliws run [TOOL] [--profile P] [--workspace W] [-- ARGS]`
 pub fn cmd(
     paths: &Paths,
     tool: Option<ToolId>,
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn missing_binary_points_at_doctor() {
         let err = plan(Some(ToolId::Codex), None, &[], |_| None).unwrap_err();
-        assert!(err.to_string().contains("termdock doctor"), "{err}");
+        assert!(err.to_string().contains("cliws doctor"), "{err}");
     }
 
     #[test]

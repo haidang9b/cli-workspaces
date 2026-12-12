@@ -13,19 +13,19 @@ use crate::profiles::parse_env_pair;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "termdock",
+    name = "cliws",
     version = crate::version::LONG,
     about = "Manage the terminals you run AI coding CLIs in",
-    long_about = "termdock launches and organizes the real AI coding CLIs \
+    long_about = "CLI Workspaces launches and organizes the real AI coding CLIs \
                   (Claude Code, Copilot CLI, Gemini CLI, Codex CLI). \
                   It never replaces them, never calls a model API, and never \
                   touches their login credentials.\n\n\
-                  Run `termdock` with no command to open the termdock window: \
+                  Run `cliws` with no command to open the CLI Workspaces window: \
                   your workspaces on the left, sessions as tabs, git status in the corner. \
-                  `termdock tui` opens the same thing inside this terminal."
+                  `cliws tui` opens the same thing inside this terminal."
 )]
 pub struct Cli {
-    /// Leave out to open the termdock desktop window.
+    /// Leave out to open the desktop window.
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -44,7 +44,7 @@ pub enum Command {
     /// Saved folders you work in, each with a name, icon and color
     #[command(visible_alias = "ws")]
     Workspace(WorkspaceArgs),
-    /// termdock's own config file
+    /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
 }
@@ -139,7 +139,7 @@ pub enum WorkspaceCommand {
         /// Color name (see `ws colors`) or #RRGGBB; colors the icon, name and tab
         #[arg(long)]
         color: Option<String>,
-        /// Split the workspace's tab in the termdock window into panes (see `ws layouts`)
+        /// Split the workspace's tab in the desktop window into panes (see `ws layouts`)
         #[arg(long, value_enum)]
         layout: Option<Layout>,
         /// What a pane runs: shell, a CLI (claude) or <cli>:<profile> (claude:work).
@@ -191,7 +191,7 @@ pub enum WorkspaceCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
-    /// Print where termdock's config file is
+    /// Print where the config file is
     Path,
 }
 
@@ -207,8 +207,7 @@ mod tests {
 
     #[test]
     fn run_passes_args_after_double_dash() {
-        let cli =
-            Cli::try_parse_from(["termdock", "run", "claude", "--", "--resume", "x"]).unwrap();
+        let cli = Cli::try_parse_from(["cliws", "run", "claude", "--", "--resume", "x"]).unwrap();
         let Some(Command::Run(run)) = cli.command else {
             panic!("expected run")
         };
@@ -218,14 +217,14 @@ mod tests {
 
     #[test]
     fn no_command_means_the_desktop_app_and_tui_is_a_command() {
-        let cli = Cli::try_parse_from(["termdock"]).unwrap();
+        let cli = Cli::try_parse_from(["cliws"]).unwrap();
         assert!(cli.command.is_none());
-        let cli = Cli::try_parse_from(["termdock", "tui"]).unwrap();
+        let cli = Cli::try_parse_from(["cliws", "tui"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Tui)));
     }
 
     fn ws(args: &[&str]) -> Result<WorkspaceCommand, clap::Error> {
-        let cli = Cli::try_parse_from(["termdock", "ws"].iter().chain(args))?;
+        let cli = Cli::try_parse_from(["cliws", "ws"].iter().chain(args))?;
         let Some(Command::Workspace(ws)) = cli.command else {
             panic!("expected workspace")
         };
@@ -279,7 +278,7 @@ mod tests {
 
     #[test]
     fn ws_is_an_alias_for_workspace() {
-        let cli = Cli::try_parse_from(["termdock", "ws", "rename", "a", "b"]).unwrap();
+        let cli = Cli::try_parse_from(["cliws", "ws", "rename", "a", "b"]).unwrap();
         let Some(Command::Workspace(ws)) = cli.command else {
             panic!("expected workspace")
         };

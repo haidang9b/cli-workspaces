@@ -1,7 +1,7 @@
 // One tab's terminal: an xterm.js view joined to one backend session (a real
 // program in a ConPTY pseudo-terminal, see desktop/src/sessions.rs).
 //
-// Hard rule: termdock never types into a session. The only bytes this module
+// Hard rule: CLI Workspaces never types into a session. The only bytes this module
 // sends with api.write / api.writeBytes come from xterm.js's onData / onBinary:
 // keys the user pressed, the user's pastes, and xterm.js's own standard answers
 // to terminal queries (ConPTY asks for the cursor position at startup and waits
@@ -365,7 +365,7 @@ export class TerminalSession {
       allowProposedApi: true,
       theme: { ...THEME },
       // OSC 8 hyperlinks: the default handler would open the URL in a browser
-      // window. termdock makes no network calls, so a click does nothing.
+      // window. CLI Workspaces makes no network calls, so a click does nothing.
       linkHandler: { activate() {}, allowNonHttpProtocols: false },
     };
     if (this._windowsBuild) {

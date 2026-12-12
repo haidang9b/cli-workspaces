@@ -5,7 +5,7 @@ expression: render(&app)
  Workspaces 2              │ No sessions yet
  + New workspace           │
 ›★  api                 now│
- ✎  docs                now│  termdock
+ ✎  docs                now│  CLI Workspaces
                            │
                            │  Pick a workspace on the left and press Enter to open a
                            │  shell or a CLI in it.

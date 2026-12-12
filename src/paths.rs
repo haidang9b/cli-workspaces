@@ -1,4 +1,4 @@
-//! Every filesystem root termdock uses.
+//! Every filesystem root CLI Workspaces uses.
 //!
 //! Nothing else in the crate reads `HOME`, `PATH` or the platform dirs directly.
 //! That way tests can point everything at a temp dir with [`Paths::under`] and
@@ -9,15 +9,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-const APP: &str = "termdock";
+const APP: &str = "cli-workspaces";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
     /// The user's home dir. Tool dirs such as `~/.claude` hang off it.
     pub home: PathBuf,
-    /// termdock's own config dir: `%APPDATA%\termdock` on Windows.
+    /// Our own config dir: `%APPDATA%\cli-workspaces` on Windows.
     pub config_dir: PathBuf,
-    /// termdock's data dir (logs, backups, indexes): `%LOCALAPPDATA%\termdock` on Windows.
+    /// Our data dir (logs, backups, indexes): `%LOCALAPPDATA%\cli-workspaces` on Windows.
     pub data_dir: PathBuf,
     /// The PATH used to find tool binaries.
     pub search_path: Option<OsString>,
@@ -26,12 +26,12 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// The real paths for the current user. If `TERMDOCK_HOME` is set,
-    /// termdock keeps its own config and data under it instead (portable
+    /// The real paths for the current user. If `CLIWS_HOME` is set,
+    /// CLI Workspaces keeps its own config and data under it instead (portable
     /// installs, trying things out). The CLIs' own folders are never moved.
     pub fn from_env() -> Result<Self> {
         let base = directories::BaseDirs::new().context("could not find the home directory")?;
-        let (config_dir, data_dir) = match std::env::var_os("TERMDOCK_HOME") {
+        let (config_dir, data_dir) = match std::env::var_os("CLIWS_HOME") {
             Some(root) if !root.is_empty() => {
                 let root = PathBuf::from(root);
                 (root.join("config"), root.join("data"))
@@ -63,7 +63,7 @@ impl Paths {
         self.data_dir.join("logs")
     }
 
-    /// termdock's own config file (profiles, workspaces, settings).
+    /// Our own config file (profiles, workspaces, settings).
     pub fn config_file(&self) -> PathBuf {
         self.config_dir.join("config.toml")
     }

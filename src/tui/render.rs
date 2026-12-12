@@ -1,6 +1,6 @@
 //! Drawing. Reads the `App`, writes the frame; never changes state.
 //!
-//! The frame around the session is termdock's. The session area itself
+//! The frame around the session is ours. The session area itself
 //! shows the program's own screen cell by cell, exactly as it drew it.
 
 use std::time::Instant;
@@ -421,7 +421,7 @@ fn draw_welcome(app: &App, area: Rect, buf: &mut Buffer) {
     };
     let lines = vec![
         Line::from(Span::styled(
-            "termdock",
+            "CLI Workspaces",
             Style::new().add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -682,7 +682,7 @@ fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
                 Confirm::Quit => {
                     let running = app.tabs.iter().filter(|tab| tab.exit.is_none()).count();
                     (
-                        " Quit termdock ",
+                        " Quit CLI Workspaces ",
                         format!(
                             "{running} session{} still running. End {} and quit?",
                             if running == 1 { " is" } else { "s are" },
@@ -1018,9 +1018,9 @@ mod tests {
 
     #[test]
     fn wide_icons_are_not_cut() {
-        let (_tmp, app) = app(&[("termdock", "code", "teal"), ("lab", "🧪", "red")]);
+        let (_tmp, app) = app(&[("cliws", "code", "teal"), ("lab", "🧪", "red")]);
         let text = render(&app);
-        assert!(text.contains("</> termdock"), "{text}");
+        assert!(text.contains("</> cliws"), "{text}");
         assert!(text.contains("🧪  lab"), "{text}");
     }
 

@@ -4,33 +4,33 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-**termdock** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`termdock`, which also has an in-terminal TUI) and a **desktop window** (`termdock-app`, Tauri). It has five features:
+**CLI Workspaces** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`cliws`, which also has an in-terminal TUI) and a **desktop window** (`cliws-app`, Tauri). It has five features:
 
 1. **Terminal manager** (done), in two forms sharing one core:
-   - **Desktop window** (`termdock-app`; `termdock` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
-   - **TUI** (`termdock tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
+   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
+   - **TUI** (`cliws tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
    Tabs show which session is waiting for input.
-2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `termdock tui` and `ws open` always do that. termdock never picks or starts a layout on its own. `termdock run claude -w api` starts a CLI in a workspace's folder.
-3. **Launcher + profiles** (done): `termdock run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
+2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
+3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
-termdock **manages** the real CLIs. It does **not** re-implement or replace any of them.
+CLI Workspaces **manages** the real CLIs. It does **not** re-implement or replace any of them.
 - It spawns the real installed binaries (`claude`, `copilot`, `gemini`, `codex`) in real PTYs and passes keystrokes and output through untouched.
 - It has no chat UI of its own and never calls a model API (Anthropic, OpenAI, Google, GitHub). There is no prompt handling and no agent loop.
-- It does not re-implement a tool's own features: tools, permissions, slash commands, MCP clients, auth/login. If a tool can do it, termdock launches the tool to do it.
+- It does not re-implement a tool's own features: tools, permissions, slash commands, MCP clients, auth/login. If a tool can do it, CLI Workspaces launches the tool to do it.
 - It touches tool data only on disk: it reads config and session files, and edits configs only through `sync`, under the rules below.
 - If a proposed feature would require understanding or driving a tool's conversation, it is out of scope. Say so instead of building it.
 
 ### Account safety: nothing that could get an account banned (hard rule)
-termdock must look, to every provider, exactly like the user running the official CLI by hand in a normal terminal. Never build any of the following, even if asked casually. If a request needs one of them, refuse and explain why.
+CLI Workspaces must look, to every provider, exactly like the user running the official CLI by hand in a normal terminal. Never build any of the following, even if asked casually. If a request needs one of them, refuse and explain why.
 - **No credential handling for the tools.** Never read, copy, extract, export, decrypt or reuse a CLI's login tokens or OAuth credentials (for example `~/.claude/.credentials.json`, Copilot/GitHub tokens, anything in the OS keychain that a tool stored). Each CLI logs in by itself, through its own `login` flow.
 - **No direct API traffic.** No HTTP calls to Anthropic, OpenAI, Google or GitHub. No proxying, intercepting or rewriting a tool's network traffic. No spoofed user agents or client ids. No using a subscription login outside its own official CLI.
-- **No automation of the conversation.** termdock never types into a session on its own: no auto-prompting, auto-approve, auto-"continue", scheduled prompts, or keystroke macros sent to a CLI. Only keys the user actually presses get forwarded.
+- **No automation of the conversation.** CLI Workspaces never types into a session on its own: no auto-prompting, auto-approve, auto-"continue", scheduled prompts, or keystroke macros sent to a CLI. Only keys the user actually presses get forwarded.
 - **No limit evasion.** No rotating or switching accounts or keys to get around rate limits or usage caps, and no automatic retry loops. Profiles exist to keep separate legitimate accounts apart (for example work vs personal), and the user always picks one by hand.
 - **No tampering.** Never patch, wrap-inject, hook or modify the CLI binaries or their processes, and never edit their internal state files (credentials, caches, session databases). `sync` may edit only the user-facing config files listed under Rules.
-- **No secrets stored, ever.** termdock never stores an API key, token, password or cookie: not in config, state, logs, the OS keyring, or anywhere else. Profiles refuse secret-looking env names, token-shaped values and flags such as `--api-key`. If the user has a key in their own environment, child processes inherit it unchanged and termdock never reads or records it.
+- **No secrets stored, ever.** CLI Workspaces never stores an API key, token, password or cookie: not in config, state, logs, the OS keyring, or anywhere else. Profiles refuse secret-looking env names, token-shaped values and flags such as `--api-key`. If the user has a key in their own environment, child processes inherit it unchanged and CLI Workspaces never reads or records it.
 - **Local only.** Session history and logs stay on this machine. Nothing is uploaded or sent anywhere.
 
 Primary platform: **Windows 11** (PowerShell / Windows Terminal). It must also build and run on Linux and macOS.
@@ -60,9 +60,9 @@ Builds run from **cmd** (Command Prompt) through `build.cmd`. The commands are t
 
 ```cmd
 build.cmd                    :: cargo build (debug)
-build.cmd release            :: cargo build --release  -> target\release\termdock.exe
-build.cmd app                :: desktop window, release -> target\release\termdock-app.exe
-build.cmd run doctor         :: cargo run -- doctor   (anything after "run" goes to termdock)
+build.cmd release            :: cargo build --release  -> target\release\cliws.exe
+build.cmd app                :: desktop window, release -> target\release\cliws-app.exe
+build.cmd run doctor         :: cargo run -- doctor   (anything after "run" goes to cliws)
 build.cmd run-app            :: build and open the desktop window (debug build, with a console)
 build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
@@ -78,28 +78,29 @@ A task is done only when `build.cmd check` passes.
 
 ```
 # done
-termdock doctor [--json]                 # installed CLIs, versions, config + session paths
-termdock run [tool] [-p PROFILE] [-w WORKSPACE] [-- <args passed to the tool>]
-termdock profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K=V] [--arg A] [--force] | rm <n>
-termdock ws list | show <n> | icons | colors | layouts
-termdock ws add <n> [DIR] [--icon I] [--color C] [--layout L] [--pane P]...
-termdock ws set <n> [--dir] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
+cliws doctor [--json]                 # installed CLIs, versions, config + session paths
+cliws run [tool] [-p PROFILE] [-w WORKSPACE] [-- <args passed to the tool>]
+cliws profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K=V] [--arg A] [--force] | rm <n>
+cliws ws list | show <n> | icons | colors | layouts
+cliws ws add <n> [DIR] [--icon I] [--color C] [--layout L] [--pane P]...
+cliws ws set <n> [--dir] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
 #   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile>, one per pane
-termdock ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
-termdock config path
-termdock tui                             # the terminal manager inside this terminal
-termdock                                 # (no command) opens the desktop window, termdock-app
+cliws ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
+cliws config path
+cliws tui                             # the terminal manager inside this terminal
+cliws                                 # (no command) opens the desktop window, cliws-app
 # planned
-termdock history [query] [--tool T] [--project DIR]   # M3
-termdock resume <session-id>             # M3
-termdock sync [--tool T] [--apply]       # M4, dry-run diff by default
+cliws history [query] [--tool T] [--project DIR]   # M3
+cliws resume <session-id>             # M3
+cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
 ```
 
 ## Architecture
 
 A Cargo workspace with two crates:
-- the root crate `termdock`: the core library (everything below in `src/`) plus the CLI/TUI binary;
-- `desktop/` (`termdock-app`): the Tauri 2 window. It depends on the core library and adds only the window
+- the root crate `cli-workspaces`: the core library (`cli_workspaces`, everything below in `src/`) plus
+  the CLI/TUI binary `cliws`;
+- `desktop/` (crate `cli-workspaces-app`, binary `cliws-app`): the Tauri 2 window. It depends on the core library and adds only the window
   glue, so the CLI never pulls in the GUI stack. The desktop binary is a separate exe because it uses the
   Windows GUI subsystem (no console window) and the CLI must stay a console program.
 
@@ -109,17 +110,17 @@ src/
   lib.rs         # module list; everything below is a library so tests can reach it
   version.rs     # VERSION, COMMIT, LONG ("0.2.0 (15a8575)"): the root build.rs reads the commit from git
   cli.rs         # clap derive structs
-  paths.rs       # every filesystem root: home, termdock dirs, PATH, cwd. `Paths::under(tmp)` for tests.
-  logging.rs     # tracing -> daily files in <data dir>/logs (TERMDOCK_LOG sets the level)
+  paths.rs       # every filesystem root: home, our config + data dirs, PATH, cwd. `Paths::under(tmp)` for tests.
+  logging.rs     # tracing -> daily files in <data dir>/logs (CLIWS_LOG sets the level)
   adapters/      # mod.rs (ToolId, Adapter trait, all()/get()), claude.rs, copilot.rs, gemini.rs, codex.rs
   detect.rs      # find a binary on PATH (PATHEXT-aware), run `<tool> --version` with a timeout
-  doctor.rs      # `termdock doctor`
+  doctor.rs      # `cliws doctor`
   config.rs      # Config, Profile, Workspace; validation (refuses secrets); toml_edit writer
-  launcher.rs    # `termdock run`: plan() builds a LaunchSpec (pure, testable), run() spawns it.
+  launcher.rs    # `cliws run`: plan() builds a LaunchSpec (pure, testable), run() spawns it.
                  #   Launch = what a session runs (shell | tool + profile); label "claude:work" <-> FromStr
   layout.rs      # Layout presets a workspace can save (single, columns, rows, main-side, grid) + pane counts
-  profiles.rs    # `termdock profile ...` handlers
-  workspaces.rs  # `termdock ws ...`: saved folders, icon/color, layout + panes, open as a shell or WT tab
+  profiles.rs    # `cliws profile ...` handlers
+  workspaces.rs  # `cliws ws ...`: saved folders, icon/color, layout + panes, open as a shell or WT tab
   color.rs       # named colors + #RRGGBB parsing
   icon.rs        # built-in one-color icons (drawn in the workspace color) + custom text
   term.rs        # colored output for plain commands (ANSI on Windows, NO_COLOR, TTY check)
@@ -137,7 +138,7 @@ src/
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
 
-desktop/                 # termdock-app (Tauri 2)
+desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/main.rs    # window setup, exit-poll thread (emits `session-exit`), close-with-running-sessions guard
   src/api.rs     # #[tauri::command]s: overview, save/remove workspace, pick_folder, git_status, sessions
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
@@ -152,13 +153,13 @@ desktop/                 # termdock-app (Tauri 2)
                  # vendor/xterm/ (xterm.js 6, vendored, MIT)
 ```
 
-termdock's own files (via `directories::BaseDirs`):
-- Config: `%APPDATA%\termdock\config.toml` (profiles, workspaces). Later the sync sources go in `...\termdock\shared\`.
-- Data: `%LOCALAPPDATA%\termdock\` holds `state.json` (recent workspaces), `logs/`, and later `backups/` and the history index.
-- `TERMDOCK_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
+The app's own files (via `directories::BaseDirs`):
+- Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). Later the sync sources go in `...\cli-workspaces\shared\`.
+- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces), `logs/`, and later `backups/` and the history index.
+- `CLIWS_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
 
 ### The Adapter trait
-An *adapter* is one small file per CLI that describes that tool to termdock: its command name, where it keeps settings and sessions, its official API-key env var, and its config-dir env var. Adapters describe tools; they never run or control them.
+An *adapter* is one small file per CLI that describes that tool to CLI Workspaces: its command name, where it keeps settings and sessions, its official API-key env var, and its config-dir env var. Adapters describe tools; they never run or control them.
 **Every tool-specific fact lives in that tool's adapter and nowhere else.** The rest of the code talks only to the trait. Rough shape, refine as needed:
 
 ```rust
@@ -200,22 +201,22 @@ These are undocumented internals that change between releases. Keep them inside 
 
 Never open `session-store.db` (or any tool's database) for writing, and open it read-only only if the tool isn't holding a lock. Prefer the plain files.
 
-Gemini resumes by *index within the current project*, not by a stable id. The Gemini adapter has to map termdock's session id to (project dir, index) and launch in that cwd.
+Gemini resumes by *index within the current project*, not by a stable id. The Gemini adapter has to map our session id to (project dir, index) and launch in that cwd.
 
 ## Rules
 
 ### Never damage the user's real tool configs
 - `sync` is a dry run by default. It prints a diff and writes only with `--apply`.
 - Before writing any tool file, copy it to `<data dir>/backups/<timestamp>/<tool>/`.
-- Merge, never replace. Touch only what termdock owns:
-  - Markdown: only the region between `<!-- termdock:begin -->` and `<!-- termdock:end -->`.
+- Merge, never replace. Touch only what CLI Workspaces owns:
+  - Markdown: only the region between `<!-- cliws:begin -->` and `<!-- cliws:end -->`.
   - JSON: preserve unknown keys and key order (`serde_json` with the `preserve_order` feature).
   - TOML: preserve comments and order. Write with `toml_edit`, not `toml`.
 - `history` is **read-only**. Never modify, move or lock session files.
 - **Tests never touch the real home dir.** Every path comes from `Paths`, and tests build one on a `tempfile::TempDir`.
 
 ### No secrets
-- termdock stores no secrets, so there is no keyring code and no secret type. Don't add one.
+- CLI Workspaces stores no secrets, so there is no keyring code and no secret type. Don't add one.
 - `Profile::validate` refuses: env names in any adapter's `api_key_vars()` or containing TOKEN, SECRET, PASSWORD, AUTH, COOKIE, API_KEY and so on; values shaped like known tokens (`sk-`, `ghp_`, `github_pat_`, `AIza`, ...); and args such as `--api-key` / `--token=...`. Error messages show at most 4 characters of the offending text.
 - Git remote URLs can carry credentials (`https://user:token@host/...`). Always pass them through `git::clean_remote` before showing or logging them.
 - Never log env var values.
@@ -223,7 +224,7 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 ### Plain command output
 - Color only when stdout is a terminal and `NO_COLOR` is unset (`term::color_enabled`). On Windows that also turns on ANSI processing for the console.
 - Align columns by display width (`unicode-width`), not `chars().count()`: emoji take two cells.
-- A closed stdout (`termdock ws list | head`) exits quietly with 0 (panic hook in `main.rs`).
+- A closed stdout (`cliws ws list | head`) exits quietly with 0 (panic hook in `main.rs`).
 
 ### Windows process spawning
 - Resolve executables with the `which` crate, which honors PATHEXT. Plain `Command::new("gemini")` won't find `gemini.cmd`.
@@ -233,8 +234,8 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 ### TUI
 - While the TUI is active, nothing but ratatui writes to stdout/stderr. Logs go to a file through `tracing` + `tracing-appender`.
 - Always restore the terminal (raw mode off, leave the alternate screen) on normal exit **and on panic**. Install a panic hook.
-- Keys pass through to the focused session by default. The prefix key (default **Ctrl+]**, `[tui] prefix` in config.toml) makes the next key a termdock command. Ctrl+A/Ctrl+B are taken by shells and Claude Code, and VS Code's terminal grabs Ctrl+Q on Windows. Pressing the prefix twice sends it to the session.
-- The only bytes termdock writes to a session on its own are standard terminal answers to the program's queries (cursor position `CSI 6n`, status `CSI 5n`, device attributes `CSI c` / `CSI > c`), in `pty::Responder`. portable-pty creates the ConPTY with `PSEUDOCONSOLE_INHERIT_CURSOR`, so Windows waits for the cursor-position answer before the program starts. Never add anything else that writes to a session unprompted.
+- Keys pass through to the focused session by default. The prefix key (default **Ctrl+]**, `[tui] prefix` in config.toml) makes the next key a cliws command. Ctrl+A/Ctrl+B are taken by shells and Claude Code, and VS Code's terminal grabs Ctrl+Q on Windows. Pressing the prefix twice sends it to the session.
+- The only bytes CLI Workspaces writes to a session on its own are standard terminal answers to the program's queries (cursor position `CSI 6n`, status `CSI 5n`, device attributes `CSI c` / `CSI > c`), in `pty::Responder`. portable-pty creates the ConPTY with `PSEUDOCONSOLE_INHERIT_CURSOR`, so Windows waits for the cursor-position answer before the program starts. Never add anything else that writes to a session unprompted.
 - Windows delivers a paste as a burst of key events (crossterm reads console input records), so `app::paste_text` treats a burst of plain keys containing Enter as one paste, sent bracketed when the program asked for bracketed paste (ESC is stripped from the body).
 - The vt100 screen is drawn by `render::draw_screen` (our own; `tui-term` isn't used, to avoid coupling vt100 and ratatui versions).
 - Background tabs never redraw unless their badge changes. Redraws are capped at ~60 fps, and git status runs on a background thread.
@@ -279,7 +280,7 @@ The formats are undocumented and change. Parse line by line, skip lines that fai
 
 One version for both crates: `[workspace.package] version` in the root Cargo.toml (`version.workspace = true`
 in both packages; tauri.conf.json has no version, so Tauri reads Cargo's). The root `build.rs` adds the git
-commit (`-dirty` with uncommitted changes) for `termdock --version`, the logs and the window. Until 1.0 each
+commit (`-dirty` with uncommitted changes) for `cliws --version`, the logs and the window. Until 1.0 each
 milestone bumps the minor version; record changes in CHANGELOG.md.
 
 ## Key crates
@@ -290,9 +291,9 @@ milestone bumps the minor version; record changes in CHANGELOG.md.
 
 Build these in order. Each one is usable on its own. Terminal management is the main goal, so the TUI comes right after the launcher it's built on.
 
-- **M0 Scaffold** (done): cargo project, clap skeleton, `Paths`, file logging, and `termdock doctor` (lists detected CLIs, versions, config and session paths; also verifies the ❓ rows above).
-- **M1 Launcher + profiles** (done): termdock `config.toml`, `profile add/list/show/rm`, `termdock run <tool> --profile P`. No secrets.
-- **M1.5 Workspaces** (done): `termdock ws ...` with built-in or custom icons in the workspace color, recent-first order, and repository + branch in `ws list` / `ws show`.
+- **M0 Scaffold** (done): cargo project, clap skeleton, `Paths`, file logging, and `cliws doctor` (lists detected CLIs, versions, config and session paths; also verifies the ❓ rows above).
+- **M1 Launcher + profiles** (done): our `config.toml`, `profile add/list/show/rm`, `cliws run <tool> --profile P`. No secrets.
+- **M1.5 Workspaces** (done): `cliws ws ...` with built-in or custom icons in the workspace color, recent-first order, and repository + branch in `ws list` / `ws show`.
 - **M2 Multi-session TUI** (done): tabs of PTY sessions (a plain shell or an AI CLI), a new-session picker (workspace + tool + profile), focus switching, a waiting-for-input badge, close/restart a tab. Layout:
 
   ```
@@ -306,9 +307,9 @@ Build these in order. Each one is usable on its own. Terminal management is the 
   +---------------------------------------------------------------------------------+
   ```
   - **Left sidebar**: workspaces, most recently used first (from `state.json`), each with its icon and color. Enter opens a menu: a shell, each installed CLI, or a profile, started in that folder.
-  - **[+ New workspace] button** at the top of the sidebar: click it (mouse) or press the hotkey. It asks for name, folder (default: current), icon and color, then saves it the same way `termdock ws add` does.
+  - **[+ New workspace] button** at the top of the sidebar: click it (mouse) or press the hotkey. It asks for name, folder (default: current), icon and color, then saves it the same way `cliws ws add` does.
   - **Bottom-right**: git status of the active tab's folder (`git::GitStatus` display), refreshed every few seconds on a background thread, never blocking the UI thread.
   - Tab titles use the workspace's icon and color.
-- **M2.5 Desktop window** (done, 0.2.0): `termdock-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `termdock` with no command opens it; the TUI moved to `termdock tui`. Also: split tabs (1-4 panes in preset layouts) and saved workspace layouts, VS Code-style git status, one shared version.
+- **M2.5 Desktop window** (done, 0.2.0): `cliws-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `cliws` with no command opens it; the TUI moved to `cliws tui`. Also: split tabs (1-4 panes in preset layouts) and saved workspace layouts, VS Code-style git status, one shared version.
 - **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a history panel (desktop and TUI) that opens a resumed session in a new tab. Start with an in-memory scan.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

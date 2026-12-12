@@ -1,8 +1,8 @@
 //! One terminal session: a real program running in a pseudo-terminal.
 //!
-//! termdock is the terminal here, nothing more. Keys the user presses are
+//! CLI Workspaces is the terminal here, nothing more. Keys the user presses are
 //! written to the program unchanged, and everything the program prints goes
-//! into a `vt100` screen that the TUI draws. The only bytes termdock writes on
+//! into a `vt100` screen that the TUI draws. The only bytes CLI Workspaces writes on
 //! its own are the standard answers every terminal gives to a program's
 //! queries (cursor position, device attributes); Windows' pseudo-console
 //! waits for the cursor-position answer before it starts.
@@ -486,12 +486,12 @@ mod tests {
                 std::env::var_os("COMSPEC")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe")),
-                vec!["/d".into(), "/c".into(), "echo termdock-pty-ok".into()],
+                vec!["/d".into(), "/c".into(), "echo cliws-pty-ok".into()],
             )
         } else {
             (
                 PathBuf::from("/bin/sh"),
-                vec!["-c".into(), "echo termdock-pty-ok".into()],
+                vec!["-c".into(), "echo cliws-pty-ok".into()],
             )
         };
         let spec = SpawnSpec {
@@ -513,12 +513,12 @@ mod tests {
                 Ok(Event::Closed) => break,
                 Err(_) => {}
             }
-            if session.screen().contents().contains("termdock-pty-ok") {
+            if session.screen().contents().contains("cliws-pty-ok") {
                 break;
             }
         }
         assert!(
-            session.screen().contents().contains("termdock-pty-ok"),
+            session.screen().contents().contains("cliws-pty-ok"),
             "screen was: {:?}",
             session.screen().contents()
         );

@@ -1,6 +1,6 @@
-# termdock desktop UI
+# CLI Workspaces desktop UI
 
-The window of `termdock-app`: workspaces on the left, sessions as tabs, git
+The window of `cliws-app`: workspaces on the left, sessions as tabs, git
 status bottom-right, and the real terminals inside (xterm.js). Plain HTML,
 CSS and JavaScript served by Tauri from this folder. There is no bundler and
 no npm step. Our files are ES modules; xterm.js is vendored as UMD globals
@@ -80,7 +80,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
                          .window-inactive (dims the title bar while another window is active)
   #app                   grid: columns [sidebar 248px | main 1fr], rows [34px title | 1fr | 26px status]
     header#titlebar.titlebar   (data-tauri-drag-region: drag moves the window, double-click maximizes)
-      .titlebar-brand > img.titlebar-icon, .titlebar-app "termdock"
+      .titlebar-brand > img.titlebar-icon, .titlebar-app "CLI Workspaces"
       #titlebar-title.titlebar-title   the active tab and its folder (setContextTitle)
       .titlebar-actions > button#toggle-sidebar.titlebar-button
       .window-controls > button#win-min, button#win-max, button#win-close (.window-control)
@@ -248,8 +248,8 @@ export class TerminalSession {
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
   panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, programTitle, error }`),
-  active index, selected workspace name, font size (localStorage `termdock.fontSize`, default 14, 9-28),
-  sidebar hidden (localStorage `termdock.sidebarHidden`).
+  active index, selected workspace name, font size (localStorage `cliws.fontSize`, default 14, 9-28),
+  sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
   Welcome (`#welcome`) visible only with no tabs; `#welcome-text` says to create a workspace when there are none.
 - Sidebar: renders `overview.workspaces` as specified above, count in `#ws-count`. Click a workspace → select it and
@@ -286,7 +286,7 @@ export class TerminalSession {
   Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
-- Title bar: the version next to "termdock" and on the welcome screen, from `api.about()`.
+- Title bar: the version next to "CLI Workspaces" and on the welcome screen, from `api.about()`.
 - Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,

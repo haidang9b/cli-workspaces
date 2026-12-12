@@ -101,7 +101,7 @@ pub trait Adapter: Send + Sync {
     /// Config and session locations. Never credential files.
     fn known_paths(&self, paths: &Paths) -> Vec<KnownPath>;
 
-    /// The tool's official env vars for an API key or token. termdock never
+    /// The tool's official env vars for an API key or token. CLI Workspaces never
     /// stores these; it uses the list only to refuse them in profiles.
     fn api_key_vars(&self) -> &'static [&'static str];
 

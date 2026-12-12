@@ -1,6 +1,6 @@
-//! termdock: manage the terminals you run AI coding CLIs in.
+//! CLI Workspaces: manage the terminals you run AI coding CLIs in.
 //!
-//! termdock only ever launches and watches the real CLIs. It never talks to a
+//! CLI Workspaces only ever launches and watches the real CLIs. It never talks to a
 //! model API, never touches a tool's login credentials, and never types into a
 //! session on its own. See CLAUDE.md, "Account safety".
 

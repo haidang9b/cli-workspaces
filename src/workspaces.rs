@@ -1,4 +1,4 @@
-//! `termdock ws ...`: saved folders with a name, icon and color.
+//! `cliws ws ...`: saved folders with a name, icon and color.
 //!
 //! A workspace remembers a folder. Opening one starts a plain shell there.
 //! The user can also save a layout by hand: then the desktop window opens the
@@ -27,7 +27,7 @@ use crate::term;
 pub fn list(paths: &Paths) -> Result<()> {
     let config = Config::load(&paths.config_file())?;
     if config.workspaces.is_empty() {
-        println!("No workspaces yet. Save the current folder with `termdock ws add <name>`.");
+        println!("No workspaces yet. Save the current folder with `cliws ws add <name>`.");
         return Ok(());
     }
     let git = detect::find_binary("git", paths);
@@ -152,10 +152,10 @@ pub fn layouts() {
         println!("  {:<9}  {}", layout.id(), layout.name());
     }
     println!(
-        "\nSave one with `termdock ws set <name> --layout <id> --pane <program> ...`: one --pane\n\
+        "\nSave one with `cliws ws set <name> --layout <id> --pane <program> ...`: one --pane\n\
          per pane, left to right then top to bottom, or none for all shells. A program is\n\
          shell, a CLI such as claude, or <cli>:<profile> such as claude:work.\n\
-         The termdock window opens such a workspace as one tab split into those panes."
+         The desktop window opens such a workspace as one tab split into those panes."
     );
 }
 
@@ -173,7 +173,7 @@ fn print_layout(ws: &Workspace) {
     if ws.has_layout() {
         let layout = ws.layout();
         println!(
-            "Layout {layout} ({}): {} (used by the termdock window).",
+            "Layout {layout} ({}): {} (used by the desktop window).",
             layout.name(),
             pane_labels(ws)
         );
@@ -286,7 +286,7 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
     let config = Config::load(&paths.config_file())?;
     ensure!(
         !config.workspaces.contains_key(name),
-        "workspace {name:?} already exists; change it with `termdock ws set {name} ...` \
+        "workspace {name:?} already exists; change it with `cliws ws set {name} ...` \
          or pick another name"
     );
     let dir = existing_dir(&paths.cwd, options.dir.as_deref().unwrap_or(Path::new(".")))?;
@@ -451,7 +451,7 @@ pub fn forget(paths: &Paths, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Print the folder, for scripts: `for /f "delims=" %d in ('termdock ws path api') do cd /d %d`
+/// Print the folder, for scripts: `for /f "delims=" %d in ('cliws ws path api') do cd /d %d`
 pub fn path(paths: &Paths, name: &str) -> Result<()> {
     let config = Config::load(&paths.config_file())?;
     println!("{}", config.workspace(name)?.dir.display());
@@ -467,7 +467,7 @@ pub fn open(paths: &Paths, name: &str, here: bool) -> Result<i32> {
     ensure!(
         workspace.dir.is_dir(),
         "folder {} doesn't exist anymore; point the workspace somewhere else with \
-         `termdock ws set {name} --dir <DIR>`",
+         `cliws ws set {name} --dir <DIR>`",
         workspace.dir.display()
     );
 
@@ -487,7 +487,7 @@ pub fn open(paths: &Paths, name: &str, here: bool) -> Result<i32> {
     let mut shell = Command::new(shell_program(&config, paths)?);
     shell
         .current_dir(&workspace.dir)
-        .env("TERMDOCK_WORKSPACE", name);
+        .env("CLIWS_WORKSPACE", name);
     println!(
         "Opening a shell in {} ({}). Type `exit` to come back.",
         workspace.dir.display(),
