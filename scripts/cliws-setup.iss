@@ -4,7 +4,7 @@
 ;   ISCC /DAppVersion=0.2.0 /DSourceDir=<repo> /DOutputDir=<repo>\dist scripts\cliws-setup.iss
 ;
 ; One install per user, no admin rights: %LOCALAPPDATA%\Programs\cli-workspaces (the folder the
-; README's zip steps use), a Start menu entry for the window, the folder on the user PATH so
+; zip steps in docs\install.md use), a Start menu entry for the window, the folder on the user PATH so
 ; terminals can run `cliws`, and an uninstaller in Settings > Apps that takes the PATH entry out
 ; again. A newer version installs over an older one. Config and data (%APPDATA%\cli-workspaces,
 ; %LOCALAPPDATA%\cli-workspaces) are never touched, not even by the uninstaller.
@@ -67,6 +67,8 @@ Source: "{#SourceDir}\target\release\cliws-app.exe"; DestDir: "{app}"; Flags: ig
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+; README.md links to the guides in docs\.
+Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\CLI Workspaces"; Filename: "{app}\cliws-app.exe"; Comment: "Workspaces and terminals for AI coding CLIs"

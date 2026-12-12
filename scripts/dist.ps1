@@ -13,7 +13,7 @@
   It writes, in dist\:
 
     cliws-<version>-windows-x64.zip         the portable version: cliws.exe, cliws-app.exe,
-                                            README.md, CHANGELOG.md, LICENSE
+                                            README.md, CHANGELOG.md, LICENSE, docs\
     cliws-<version>-windows-x64-setup.exe   the installer, only with -Installer
     cliws-<version>-notes.md                the release notes: this version's CHANGELOG.md
                                             section, how to install, and SHA-256 sums
@@ -139,7 +139,8 @@ foreach ($old in @($zip, $setup, $notes)) {
     if (Test-Path $old) { Remove-Item -LiteralPath $old -Force }
 }
 
-$files = @($cli, $app, (Join-Path $root 'README.md'), (Join-Path $root 'CHANGELOG.md'))
+# docs\ goes in as a folder: README.md links to the guides in it.
+$files = @($cli, $app, (Join-Path $root 'README.md'), (Join-Path $root 'CHANGELOG.md'), (Join-Path $root 'docs'))
 $license = Join-Path $root 'LICENSE'
 if (Test-Path $license) { $files += $license }
 else { Write-Problem 'No LICENSE file: the downloads would ship without one' }
@@ -196,7 +197,7 @@ $install = @"
 
 $($downloads -join "`n")
 
-Then $howToStart (``cliws tui`` keeps it in the terminal). The window uses Microsoft Edge WebView2, which Windows 11 and most Windows 10 PCs already have. Step by step, with Windows 10 notes: [README, Download](https://github.com/haidang9b/cli-workspaces#download-windows-10-and-11).
+Then $howToStart (``cliws tui`` keeps it in the terminal). The window uses Microsoft Edge WebView2, which Windows 11 and most Windows 10 PCs already have. Step by step, with Windows 10 notes: [Install](https://github.com/haidang9b/cli-workspaces/blob/master/docs/install.md#download-windows-10-and-11).
 
 The programs aren't code-signed yet, so Windows SmartScreen may warn before the first start: choose **More info**, then **Run anyway**.
 

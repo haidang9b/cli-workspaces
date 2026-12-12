@@ -140,6 +140,10 @@ src/
                  # activity.rs: the waiting-for-input heuristic
   history/       # (M3) tool session files -> common SessionMeta; search; resume
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
+README.md                # the landing page: what, why, install, quick start, links. Keep it short.
+docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
+                         #   workspaces, running-clis, configuration, safety, troubleshooting). Detail goes here.
+CONTRIBUTING.md          # for contributors: the hard rules in short, build, checks, pull requests
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
 scripts/dist.ps1         # release build + zip + release notes (build.cmd dist); -Installer on CI
@@ -305,7 +309,7 @@ milestone bumps the minor version; record changes in CHANGELOG.md.
 
 ### Releases
 Each version is a GitHub release with two Windows downloads, `cliws-<version>-windows-x64-setup.exe` (the
-installer) and `cliws-<version>-windows-x64.zip` (portable: both exes, README, CHANGELOG, LICENSE), whose notes
+installer) and `cliws-<version>-windows-x64.zip` (portable: both exes, README, docs/, CHANGELOG, LICENSE), whose notes
 are that version's CHANGELOG.md section plus install steps and SHA-256 sums. Write CHANGELOG entries for people
 using the app. `scripts/dist.ps1` does the build and packaging; `build.cmd dist` runs it (zip only), and
 `-Tag vX.Y.Z` makes it strict (tag = Cargo version, clean tree, dated CHANGELOG heading).
@@ -313,7 +317,7 @@ using the app. `scripts/dist.ps1` does the build and packaging; `build.cmd dist`
 The installer is `scripts/cliws-setup.iss` (Inno Setup 6), built **only by GitHub Actions**: the workflow
 installs Inno Setup on the runner (`choco install innosetup`) and runs `dist.ps1 -Installer`. Don't install
 Inno Setup on the dev PC, and don't make local builds depend on it. The installer is per user with no admin
-prompt: `%LOCALAPPDATA%\Programs\cli-workspaces` (the folder the README's zip steps use), a Start menu entry,
+prompt: `%LOCALAPPDATA%\Programs\cli-workspaces` (the folder the zip steps in docs/install.md use), a Start menu entry,
 the folder on the user PATH (optional task; the uninstaller takes it out and leaves the rest of PATH, and its
 registry type, as it was), upgrades in place (fixed `AppId`, never change it), and a note when WebView2 is
 missing. It never touches the config and data folders.

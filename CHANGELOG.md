@@ -13,6 +13,13 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.2.2 (unreleased)
+
+- **Shorter README, guides in `docs/`**: the README is now a quick overview
+  (what it is, install, quick start), and the detail moved to one page per
+  feature in `docs/`. The zip and the installer include that folder.
+- New `CONTRIBUTING.md` for anyone who wants to help.
+
 ## 0.2.1 (2026-12-12)
 
 - **Search the sidebar**: a search box above the workspace list (Ctrl+Shift+F,
