@@ -13,7 +13,7 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-12)
 
 - **Desktop window** (`cliws-app`; `cliws` with no command opens it):
   workspaces on the left, sessions as tabs, the real terminals inside

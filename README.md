@@ -463,3 +463,7 @@ Releases come from git tags. Date the version's section in [CHANGELOG.md](CHANGE
 VS Code is set up in `.vscode/`: rust-analyzer with clippy, build/test tasks through `build.cmd` (Ctrl+Shift+B builds), and an MSVC debugger launch config. Use `CLIWS_HOME` while trying things so your real config stays clean.
 
 Architecture, rules and the roadmap for contributors (and Claude Code) are in [CLAUDE.md](CLAUDE.md).
+
+## License
+
+[MIT](LICENSE).
