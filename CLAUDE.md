@@ -325,7 +325,8 @@ missing. It never touches the config and data folders.
    Actions > Release > Run workflow makes a test build (artifact only, no release).
 3. Without Actions (zip only, no installer): `build.cmd dist -Tag vX.Y.Z`, then on GitHub draft a release for
    the tag, paste `dist\cliws-X.Y.Z-notes.md` as the notes and attach the zip.
-4. Start the next section: `## X.Y+1.0 (unreleased)`.
+4. Start the next section: `## X.Y.Z+1 (unreleased)` (fixes and small features between milestones), or
+   `## X.Y+1.0 (unreleased)` once the next milestone lands.
 
 Downloaded exes must start on a clean PC: both link the VC runtime statically (`static_vc_runtime()` in the
 root build.rs; tauri-build does it for cliws-app) and `dist.ps1` fails if either imports `vcruntime140.dll`.
