@@ -14,11 +14,13 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::color::Rgb;
+use crate::config::folder_name;
+use crate::folders::{self, TreeRow};
 use crate::state;
 
 use super::activity::Activity;
 use super::app::{App, Confirm, Focus, Popup, Tab, Tone};
-use super::form::{Field, Menu, WorkspaceForm};
+use super::form::{Field, FormValues, Menu, WorkspaceForm};
 use super::layout::{self, MenuBox};
 
 const DIM: Style = Style::new().fg(Color::DarkGray);
@@ -122,7 +124,7 @@ fn draw_sidebar(app: &App, area: Rect, buf: &mut Buffer) {
             DIM
         })
         .render(area, buf);
-    let rows = layout::sidebar_rows(area, app.recent.len(), app.selected);
+    let rows = layout::sidebar_rows(area, app.tree.len(), app.selected);
     let width = usize::from(rows.header.width);
 
     buf.set_line(
@@ -162,12 +164,14 @@ fn draw_sidebar(app: &App, area: Rect, buf: &mut Buffer) {
     }
 
     // One icon column for all rows, as wide as the widest icon shown (2-4 cells).
-    let symbol = |index: &usize| {
-        app.recent
-            .get(*index)
-            .and_then(|name| app.config.workspaces.get(name))
+    let symbol = |index: &usize| match app.tree.get(*index) {
+        Some(TreeRow::Workspace { name, .. }) => app
+            .config
+            .workspaces
+            .get(name)
             .and_then(|ws| ws.symbol())
-            .unwrap_or("")
+            .unwrap_or(""),
+        _ => "",
     };
     let icon_col = rows
         .items
@@ -176,40 +180,56 @@ fn draw_sidebar(app: &App, area: Rect, buf: &mut Buffer) {
         .max()
         .unwrap_or(0)
         .clamp(2, 4);
+    let counts = folders::counts(&app.config);
     for (row, index) in &rows.items {
-        let Some(name) = app.recent.get(*index) else {
-            continue;
-        };
-        let Some(ws) = app.config.workspaces.get(name) else {
-            continue;
-        };
         let selected = app.selected == index + 1;
-        let color = ws.rgb().map(rgb);
-        let icon = truncate(symbol(index), icon_col);
-        let icon = format!("{icon}{}", " ".repeat(icon_col - icon.width()));
-        let ago = short_ago(app.state.last_used(name));
-        let name_room = width.saturating_sub(1 + icon_col + 1 + ago.width() + 1);
-        let shown = truncate(name, name_room);
-        let gap = width.saturating_sub(1 + icon_col + 1 + shown.width() + ago.width());
-        let name_style = color.map_or(Style::new(), |c| Style::new().fg(c));
-
+        // Two cells per level, so a folder's contents line up under its name.
+        let line = match app.tree.get(*index) {
+            Some(TreeRow::Folder { path, depth }) => {
+                let indent = 2 * depth;
+                let open = !app.collapsed.contains(path);
+                let count = counts.get(path).copied().unwrap_or(0).to_string();
+                folder_line(
+                    folder_name(path),
+                    app.config.folder_rgb(path),
+                    open,
+                    &count,
+                    indent,
+                    width,
+                    marker(selected),
+                )
+            }
+            Some(TreeRow::Workspace { name, depth }) => {
+                let Some(ws) = app.config.workspaces.get(name) else {
+                    continue;
+                };
+                let indent = 2 * depth;
+                let color = ws.rgb().map(rgb);
+                let icon = truncate(symbol(index), icon_col);
+                let icon = format!("{icon}{}", " ".repeat(icon_col - icon.width()));
+                let ago = short_ago(app.state.last_used(name));
+                let used = 1 + indent + icon_col + 1;
+                let name_room = width.saturating_sub(used + ago.width() + 1);
+                let shown = truncate(name, name_room);
+                let gap = width.saturating_sub(used + shown.width() + ago.width());
+                let name_style = color.map_or(Style::new(), |c| Style::new().fg(c));
+                Line::from(vec![
+                    Span::raw(marker(selected)),
+                    Span::raw(" ".repeat(indent)),
+                    Span::styled(icon, name_style),
+                    Span::raw(" "),
+                    Span::styled(shown, name_style),
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(ago, DIM),
+                ])
+            }
+            None => continue,
+        };
         buf.set_style(*row, row_style(selected));
-        buf.set_line(
-            row.x,
-            row.y,
-            &Line::from(vec![
-                Span::raw(marker(selected)),
-                Span::styled(icon, name_style),
-                Span::raw(" "),
-                Span::styled(shown, name_style),
-                Span::raw(" ".repeat(gap)),
-                Span::styled(ago, DIM),
-            ]),
-            row.width,
-        );
+        buf.set_line(row.x, row.y, &line, row.width);
     }
 
-    if app.recent.is_empty() && rows.button.bottom() + 1 < area.bottom() {
+    if app.tree.is_empty() && rows.button.bottom() + 1 < area.bottom() {
         let hint = Paragraph::new("Save a folder you work in, then open it here.")
             .style(DIM)
             .wrap(Wrap { trim: true });
@@ -221,6 +241,35 @@ fn draw_sidebar(app: &App, area: Rect, buf: &mut Buffer) {
         );
         hint.render(below, buf);
     }
+}
+
+/// A folder row: `▾ name` (open) or `▸ name` (closed), bold in the folder's
+/// color, with how many workspaces it holds at the right when there's room.
+fn folder_line(
+    name: &str,
+    color: Option<Rgb>,
+    open: bool,
+    count: &str,
+    indent: usize,
+    width: usize,
+    marker: &'static str,
+) -> Line<'static> {
+    let style = color.map_or(Style::new(), |c| Style::new().fg(rgb(c)));
+    let used = 1 + indent + 2;
+    let (shown, count) = if used + name.width() + 1 + count.width() <= width {
+        (name.to_owned(), count)
+    } else {
+        (truncate(name, width.saturating_sub(used)), "")
+    };
+    let gap = width.saturating_sub(used + shown.width() + count.width());
+    Line::from(vec![
+        Span::raw(marker),
+        Span::raw(" ".repeat(indent)),
+        Span::styled(if open { "▾ " } else { "▸ " }, style),
+        Span::styled(shown, style.add_modifier(Modifier::BOLD)),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(count.to_owned(), DIM),
+    ])
 }
 
 // ----- tabs -----
@@ -507,8 +556,17 @@ fn draw_status(app: &App, area: Rect, buf: &mut Buffer) {
         } else {
             " · Esc back to tab"
         };
+        let folders = if app
+            .tree
+            .iter()
+            .any(|row| matches!(row, TreeRow::Folder { .. }))
+        {
+            " · ←→ folders"
+        } else {
+            ""
+        };
         vec![Span::raw(format!(
-            " ↑↓ choose · Enter open · a new workspace{back} · q quit · {key} ? help"
+            " ↑↓ choose · Enter open{folders} · a new workspace{back} · q quit · {key} ? help"
         ))]
     } else {
         vec![Span::raw(format!(
@@ -762,6 +820,10 @@ pub fn help_lines(key: &str) -> Vec<Line<'static>> {
             DIM,
         )),
         Line::from(Span::styled(
+            " Folders: Enter or click opens/closes · → open/in · ← close/up",
+            DIM,
+        )),
+        Line::from(Span::styled(
             " Mouse: click workspaces, tabs and menus · wheel scrolls history",
             DIM,
         )),
@@ -773,7 +835,7 @@ pub fn help_lines(key: &str) -> Vec<Line<'static>> {
 }
 
 fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Position> {
-    let outer = layout::centered(area, 68, 13);
+    let outer = layout::centered(area, 68, 14);
     let inner = popup_frame(buf, outer, Line::from(" New workspace "));
     if inner.width < 12 || inner.height < 4 {
         return None;
@@ -796,10 +858,13 @@ fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Posit
         };
         buf.set_string(inner.x + 1, y, field.label(), label_style);
         let input = form.input(*field);
+        let empty = input.value().is_empty();
         let hint = match field {
-            Field::Icon | Field::Color if focused => "  ←/→ browse",
-            Field::Icon if input.value().is_empty() => "(none)",
-            Field::Color if input.value().is_empty() => "(none)",
+            Field::Icon | Field::Color | Field::Folder if focused && form.browses() => {
+                "  ←/→ browse"
+            }
+            Field::Icon | Field::Color if empty => "(none)",
+            Field::Folder if empty => "(top level)",
             _ => "",
         };
         let hint_room = if input.value().is_empty() {
@@ -842,10 +907,10 @@ fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Posit
         }
     }
 
-    let (name, ..) = form.values();
+    let FormValues { name, folder, .. } = form.values();
     let (icon, color) = form.preview();
     let style = color.map_or(Style::new(), |c| Style::new().fg(rgb(c)));
-    let preview_y = inner.y + 5;
+    let preview_y = inner.y + Field::ALL.len() as u16 + 1;
     if preview_y < inner.bottom() {
         let mut spans = vec![Span::raw(format!(
             " {:<width$}",
@@ -863,14 +928,18 @@ fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Posit
             },
             style.add_modifier(Modifier::BOLD),
         ));
+        if let Some(folder) = folder {
+            spans.push(Span::styled(format!("  in {folder}/"), DIM));
+        }
         buf.set_line(inner.x, preview_y, &Line::from(spans), inner.width);
     }
     if let Some(error) = &form.error {
+        let error_top = preview_y + 2 - inner.y;
         let error_area = Rect::new(
             inner.x + 1,
-            inner.y + 7,
+            inner.y + error_top,
             inner.width.saturating_sub(2),
-            inner.height.saturating_sub(9).max(1),
+            inner.height.saturating_sub(error_top + 2).max(1),
         )
         .intersection(inner);
         Paragraph::new(error.as_str())
@@ -905,9 +974,18 @@ mod tests {
     use std::sync::mpsc;
 
     fn app(names: &[(&str, &str, &str)]) -> (tempfile::TempDir, App) {
+        let items: Vec<_> = names
+            .iter()
+            .map(|(name, icon, color)| (*name, *icon, *color, None))
+            .collect();
+        app_in_folders(&items)
+    }
+
+    /// Workspaces with icon, color and tree folder.
+    fn app_in_folders(items: &[(&str, &str, &str, Option<&str>)]) -> (tempfile::TempDir, App) {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::under(tmp.path());
-        for (name, icon, color) in names {
+        for (name, icon, color, folder) in items {
             let dir = tmp.path().join(name);
             std::fs::create_dir_all(&dir).unwrap();
             workspaces::create(
@@ -915,6 +993,7 @@ mod tests {
                 name,
                 WorkspaceOptions {
                     dir: Some(dir),
+                    folder: folder.map(str::to_owned),
                     icon: Some((*icon).into()),
                     color: Some((*color).into()),
                     ..WorkspaceOptions::default()
@@ -926,7 +1005,7 @@ mod tests {
         // between two creates would reorder the list. Same time for all: by name.
         let mut used = state::State::load(&paths.state_file());
         let at = state::now();
-        for (name, _, _) in names {
+        for (name, ..) in items {
             used.touch_workspace(name, at);
         }
         used.save(&paths.state_file()).unwrap();
@@ -935,11 +1014,15 @@ mod tests {
         (tmp, App::new(paths, config, tx, (90, 16)))
     }
 
-    fn render(app: &App) -> String {
+    fn draw_buffer(app: &App) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(app.size.0, app.size.1)).unwrap();
         terminal.draw(|frame| draw(app, frame)).unwrap();
-        // Cells only, one line per row: styles are checked by the unit tests above.
-        let buffer = terminal.backend().buffer().clone();
+        terminal.backend().buffer().clone()
+    }
+
+    fn render(app: &App) -> String {
+        // Cells only, one line per row: styles are checked by the unit tests.
+        let buffer = draw_buffer(app);
         (0..buffer.area.height)
             .map(|y| {
                 let mut line = String::new();
@@ -963,6 +1046,63 @@ mod tests {
     fn home_screen() {
         let (_tmp, app) = app(&[("api", "star", "blue"), ("docs", "pencil", "green")]);
         insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn home_screen_with_folders() {
+        let (tmp, mut app) = app_in_folders(&[
+            ("api", "star", "blue", Some("work")),
+            ("acme", "flag", "pink", Some("work/clients")),
+            ("notes", "pencil", "green", Some("learning")),
+            (
+                "a-workspace-with-a-long-name",
+                "code",
+                "teal",
+                Some("work/clients"),
+            ),
+            ("docs", "term", "purple", None),
+        ]);
+        crate::folders::set_color(&Paths::under(tmp.path()), "work", Some("orange".into()))
+            .unwrap();
+        app.config = Config::load(&Paths::under(tmp.path()).config_file()).unwrap();
+        // Close `learning` (the first row) the way a user does: Enter on it.
+        app.selected = 1;
+        app.on_key(
+            crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter),
+            Instant::now(),
+        );
+        assert!(app.collapsed.contains("learning"));
+        // Then select `api`.
+        app.selected = 1 + app
+            .tree
+            .iter()
+            .position(|row| matches!(row, TreeRow::Workspace { name, .. } if name == "api"))
+            .unwrap();
+        insta::assert_snapshot!(render(&app));
+
+        // Folder names are bold in the folder's color, inherited by `clients`.
+        let buffer = draw_buffer(&app);
+        let orange = crate::color::parse("orange").unwrap();
+        // The first cell of the name after a folder row's arrow.
+        let name_cell = |row: &str| {
+            (0..buffer.area.height)
+                .find_map(|y| {
+                    let line: String = (0..layout::SIDEBAR_WIDTH)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect();
+                    let at = line.find(row)?;
+                    Some((line[..at].chars().count() as u16 + 2, y))
+                })
+                .unwrap()
+        };
+        for row in ["▾ work", "▾ clients"] {
+            let cell = &buffer[name_cell(row)];
+            assert_eq!(cell.fg, rgb(orange), "{row}");
+            assert!(cell.modifier.contains(Modifier::BOLD), "{row}");
+        }
+        let learning = &buffer[name_cell("▸ learning")];
+        assert_eq!(learning.fg, Color::Reset, "no color of its own or above");
+        assert!(learning.modifier.contains(Modifier::BOLD));
     }
 
     #[test]
@@ -1001,6 +1141,7 @@ mod tests {
         form.name.set("shop");
         form.icon.set("rocket-ish");
         form.color.set("purple");
+        form.folder.set("work/clients");
         form.error = Some("workspace name \"shop!\" is invalid".into());
         app.popup = Some(Popup::NewWorkspace(form));
         insta::assert_snapshot!(render(&app));
@@ -1014,6 +1155,10 @@ mod tests {
         let text = render(&app);
         assert!(text.contains("new session"));
         assert!(text.contains("send Ctrl+] to the program"));
+        assert!(
+            text.contains("Folders: Enter or click opens/closes"),
+            "{text}"
+        );
     }
 
     #[test]

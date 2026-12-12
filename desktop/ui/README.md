@@ -42,7 +42,8 @@ These come from the project's CLAUDE.md and are not optional.
 
 ```js
 {
-  workspaces: [{ name, dir, icon, symbol, color, hex, used, exists, layout, panes, hasLayout }],
+  workspaces: [{ name, dir, folder, icon, symbol, color, hex, used, exists, layout, panes, hasLayout }],
+  //   folder: the sidebar folder it's in ('work/clients') or null (top level)
   //   icon: as saved (built-in name like "star", or custom text) or null
   //   symbol: what to draw ("★", "AP", "🧪") or null
   //   color: as saved ("blue" or "#a855f7") or null; hex: "#3b82f6" or null
@@ -50,6 +51,14 @@ These come from the project's CLAUDE.md and are not optional.
   //   layout: 'single' | 'columns' | 'rows' | 'main-side' | 'grid' ('single' when none is saved)
   //   panes: one launch per pane of that layout (shells where nothing is saved); hasLayout: one is saved
   //   Already ordered most recently used first.
+  folders: [{ path, name, parent, depth, color, hex, count }],   // parents before children
+  //   path 'work/clients', name 'clients', parent 'work' | null; color: its own as saved or null;
+  //   hex: what it's drawn in (own, a parent's, or the default folder color) or null; count: workspaces
+  //   in it, nested ones included. Folders are config-only groups, never folders on disk.
+  tree: [{ kind: 'folder', path, depth } | { kind: 'workspace', name, depth }],  // sidebar order, all open
+  recentDirs: [{ dir, name, used, exists }],   // folders opened without a workspace, newest first
+  appearance: { folderColor, folderHex, backdrop: 'none'|'mica'|'acrylic', opacity, minOpacity,
+                defaultOpacity, mica, acrylic },  // mica / acrylic: whether this Windows can show them
   tools: [{ id: "claude"|"copilot"|"gemini"|"codex", name: "Claude Code", installed }],
   profiles: [{ name: "work", tool: "claude", installed }],
   shell: "cmd.exe",                 // file name of the shell for shell tabs
@@ -68,8 +77,14 @@ These come from the project's CLAUDE.md and are not optional.
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
 - `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
-- `api.saveWorkspace({ original, name, dir, icon, color, layout, panes })`: `layout` null keeps the saved layout;
-  'single' with one shell means "no layout".
+- `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes })`: `layout` null keeps the saved
+  layout; 'single' with one shell means "no layout". `folder` is always sent (null: top level).
+- `api.moveWorkspace(name, folder)`; `api.saveFolder({ original, path, color })` → the saved path (create, or
+  rename / move + recolor); `api.removeFolder(path)` → `{ workspaces, folders, into }` (contents move up).
+- `api.forgetDir(dir)`: drop a folder from `recentDirs`. The backend records a folder there whenever a session
+  starts without a workspace.
+- `api.previewBackdrop(backdrop)` shows a backdrop without saving; `api.saveAppearance({ folderColor, backdrop,
+  opacity })` saves `[appearance]` and shows the backdrop.
 - Errors from `invoke` are plain strings, ready to show to the user.
 - Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`.
 
@@ -82,12 +97,16 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
     header#titlebar.titlebar   (data-tauri-drag-region: drag moves the window, double-click maximizes)
       .titlebar-brand > img.titlebar-icon, .titlebar-app "CLI Workspaces"
       #titlebar-title.titlebar-title   the active tab and its folder (setContextTitle)
-      .titlebar-actions > button#toggle-sidebar.titlebar-button
+      .titlebar-actions > button#open-settings.titlebar-button, button#toggle-sidebar.titlebar-button
       .window-controls > button#win-min, button#win-max, button#win-close (.window-control)
     aside#sidebar
-      .sidebar-head > .sidebar-title "Workspaces", #ws-count.count
+      .sidebar-head > .sidebar-title "Workspaces", #ws-count.count,
+                      .sidebar-tools > button#new-folder, button#open-folder (.icon-button.sidebar-tool)
       button#new-workspace.new-workspace "+ New workspace"
-      ul#workspace-list.workspace-list (role=listbox, tabindex=0)
+      ul#workspace-list.workspace-list (role=tree, tabindex=0)
+      section#recent-section.recent-section [hidden] [.closed]
+        button#recent-toggle.recent-toggle > .recent-chevron, .sidebar-title "Recent folders"
+        ul#recent-list.recent-list > li.recent-item (data-dir; icon, .recent-name, .ws-used, .ws-more)
     main#main            flex column
       #tabbar.tabbar > #tabs.tabs (role=tablist), button#new-tab.icon-button "+"
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
@@ -99,11 +118,19 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
 
 ### Elements app.js builds (style.css must style them)
 
-Sidebar item:
+Sidebar items (a flat list in tree order, indented by `--depth`; both are draggable):
 
 ```html
-<li class="workspace-item [selected] [missing]" data-name="api" role="option" aria-selected="true|false"
-    style="--ws-color:#3b82f6" title="D:\code\api">
+<li class="folder-item [collapsed] [selected] [drop-target]" data-kind="folder" data-folder="work/clients"
+    role="treeitem" aria-level="2" aria-expanded="true|false" style="--depth:1; --folder-color:#3b82f6">
+  <span class="folder-chevron"><svg class="chevron-svg"/></span>
+  <span class="folder-icon"><svg class="folder-svg"/></span>   <!-- open or closed folder -->
+  <span class="folder-name">clients</span>
+  <span class="folder-count">3</span>
+  <button class="ws-more icon-button">⋯</button>
+</li>
+<li class="workspace-item [selected] [missing]" data-kind="workspace" data-name="api" role="treeitem"
+    aria-level="1" aria-selected="true|false" style="--depth:0; --ws-color:#3b82f6" title="D:\code\api">
   <span class="ws-icon">★</span>          <!-- empty span when there's no icon -->
   <span class="ws-name">api</span>
   <span class="ws-used">2h</span>
@@ -136,13 +163,17 @@ Status bar:
   or `<span class="git-none">not a git repository</span>`.
 
 Terminal pane (terminals.js fills it): `<div class="terminal-pane" hidden>` placed `position:absolute; inset:0`
-inside `#terminal-host` with padding `6px 4px 4px 10px` and background `--bg`. Inside: an `.xterm-mount` div
+inside `#terminal-host` (a rounded card with background `--bg`) with padding `8px 4px 4px 10px` and no background
+of its own. Split tabs: `.tab-view.multi` is inset 5px and each `.split-pane` is a rounded box, 6px apart. Inside: an `.xterm-mount` div
 (flex 1) and, after exit, an `.exit-bar` at the bottom: text + `button.primary` "Restart" + `button` "Close tab".
 
 ## Theme (CSS custom properties on :root)
 
 ```
---bg #16181d  (main, terminal)     --panel #1b1e24 (sidebar, tab bar, status bar)
+--alpha 1 (Settings opacity; only the big surfaces use it, each painted once)
+--bg rgb(22 24 29 / alpha) (terminal card)   --panel rgb(27 30 36 / alpha) (sidebar, main, status bar)
+--titlebar rgb(18 20 24 / alpha)   --row-hover / --row-selected: white tints for rows and tabs
+--radius-sm 5px  --radius 7px  --radius-lg 10px (cards, menus)  --radius-xl 14px (dialogs)
 --panel-2 #23272f (hover)          --border #2a2f38
 --text #d7dae0  --text-dim #8b919c --accent #2dd4bf (teal)  --accent-2 #f59e0b (amber)
 --good #22c55e  --warn #eab308  --bad #ef4444  --info #38bdf8
@@ -171,7 +202,9 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //   layout: a layout id ('single', …), always set; panes: one launch value per pane of that layout
 //   ({ kind: 'shell' } or { kind: 'tool', tool, profile: null | name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
-//     Name (hint: letters, digits, - and _), Folder (text + "Browse…"), Icon, Color, live Preview, Layout.
+//     Name (hint: letters, digits, - and _), In folder (select: None (top level) + every folder by its
+//     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), Icon, Color, live
+//     Preview, Layout. `defaultName` pre-fills the name of a new workspace.
 //     Icon: "None" + a grid of overview.icons (each drawn in the chosen color, tooltip = name) + a
 //           "Custom" text box (1-8 characters, e.g. AP or an emoji). Built-ins are saved by name ("star").
 //     Color: "None" + swatches of overview.colors (tooltip = name) + a custom "#RRGGBB" box with a native
@@ -193,6 +226,17 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //   Enter in a text field saves; Esc cancels. Save is disabled while Name or Folder is empty.
 //   The body scrolls when the form is taller than the window; the buttons stay visible.
 
+export function folderDialog({ overview, existing = null, parent = null, save })   // → Promise<boolean>
+//   save({ original, path, color }); fields: Name (no / or \), Inside (a <select class="folder-select"> of
+//   folders, minus the folder itself and its subfolders), Color ("Auto" = inherit + swatches + custom),
+//   Preview (folder icon + name in the color it will have).
+
+export function settingsDialog({ overview, preview, save })   // → Promise<boolean>
+//   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);
+//   Background opacity: input.opacity-range (minOpacity-100, disabled with no backdrop);
+//   Default folder color: swatches. preview({ backdrop, opacity }) on every change;
+//   save({ folderColor, backdrop, opacity }).
+
 export function isDialogOpen() // → boolean; app.js ignores its shortcuts while true.
 ```
 
@@ -212,6 +256,8 @@ export class TerminalSession {
   focus()
   fit()                  // fit to the pane; sends api.resize when rows/cols changed
   setFontSize(px)
+  // module function: setSeeThrough(on): see-through terminals draw no background (allowTransparency +
+  // a clear theme background); live ones switch too.
   async restart()        // after exit: clear the screen, start the same launch again
   close()                // api.close(id) and dispose xterm; safe to call twice
   handleExit(code)       // app.js calls this on the session-exit event
@@ -252,7 +298,15 @@ export class TerminalSession {
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
   Welcome (`#welcome`) visible only with no tabs; `#welcome-text` says to create a workspace when there are none.
-- Sidebar: renders `overview.workspaces` as specified above, count in `#ws-count`. Click a workspace → select it and
+- Sidebar: renders `overview.tree` as specified above, skipping what's inside closed folders (closed paths in
+  localStorage `cliws.collapsedFolders`), count of workspaces in `#ws-count`. Click a folder → select and open /
+  close it; its `⋯` or right-click → New workspace here…, New folder inside…, Expand/Collapse, Edit…, Remove…
+  (confirm: what's inside moves up). Right-click on empty space → New workspace…, New folder…, Open a folder….
+  Drag a workspace or folder onto a folder (or onto a workspace: its folder; or empty space: the top level) →
+  `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
+  steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
+  edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
+  Workspaces: Click a workspace → select it and
   open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
   "not installed" when missing), then each profile ("Claude Code · profile work"). Picking opens a tab there.
   A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
@@ -260,7 +314,15 @@ export class TerminalSession {
   "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
   F2 edit, Delete remove.
 - "+ New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
-  `overview.startDir`. After saving: reload the overview, select the new workspace, status message.
+  `overview.startDir` and `defaultFolder` = the selected folder. After saving: reload the overview, open its
+  folder, select the new workspace, status message.
+- Open folder (`#open-folder`, Ctrl+Shift+O) → `api.pickFolder`, then the Open menu for that folder (no
+  workspace). Recent folders (`overview.recentDirs`, first 5) in `#recent-list`: click → Open menu; `⋯` /
+  right-click → Open…, Save as workspace…, Remove from this list. Right-click a tab → "Save folder as workspace…"
+  (tabs without a workspace) and "Close tab". Saving such a folder moves its tabs into the new workspace.
+- Settings (`#open-settings`, Ctrl+,) → `settingsDialog`; its previews set `--alpha` / `body.see-through` and
+  call `api.previewBackdrop`; Cancel puts the saved look back. `applyAppearance(overview.appearance)` runs on
+  every overview refresh (not while previewing) and calls terminals.js `setSeeThrough`.
 - Tabs: render the tab bar; click → activate; middle-click or × → close (`confirmDialog` "End api: claude? It's
   still running." when running). Title: `<target.name>: <shell | claude | claude:work>`; tooltip: the folder.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
@@ -282,7 +344,8 @@ export class TerminalSession {
   Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
   (in its header, and on the tab).
 - Status bar left: a message for 6 s, otherwise hints: "Ctrl+Shift+T new session · Ctrl+Tab next tab ·
-  Ctrl+Shift+W close · Ctrl+Shift+N new workspace · Ctrl+Shift+L layout · Ctrl+= / Ctrl+- text size".
+  Ctrl+Shift+W close · Ctrl+Shift+N new workspace · Ctrl+Shift+O open folder · Ctrl+Shift+L layout ·
+  Ctrl+= / Ctrl+- text size".
   Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
@@ -290,7 +353,8 @@ export class TerminalSession {
 - Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
-  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Alt+Arrow (pane focus, split tabs only),
+  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
+  Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5, Ctrl+R and Ctrl+Shift+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.
 - Re-fit the active terminal on window resize (ResizeObserver on `#terminal-host`, debounced) and when the

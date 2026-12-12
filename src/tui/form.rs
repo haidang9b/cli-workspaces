@@ -202,20 +202,30 @@ impl<T> Menu<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Name,
-    Folder,
+    /// The folder on disk the workspace opens in.
+    Dir,
     Icon,
     Color,
+    /// The folder of the workspace tree it goes in, such as `work/clients`.
+    Folder,
 }
 
 impl Field {
-    pub const ALL: [Field; 4] = [Field::Name, Field::Folder, Field::Icon, Field::Color];
+    pub const ALL: [Field; 5] = [
+        Field::Name,
+        Field::Dir,
+        Field::Icon,
+        Field::Color,
+        Field::Folder,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Field::Name => "Name",
-            Field::Folder => "Folder",
+            Field::Dir => "Dir",
             Field::Icon => "Icon",
             Field::Color => "Color",
+            Field::Folder => "Folder",
         }
     }
 }
@@ -231,40 +241,75 @@ pub enum FormAction {
 #[derive(Debug, Clone)]
 pub struct WorkspaceForm {
     pub name: TextInput,
-    pub folder: TextInput,
+    pub dir: TextInput,
     pub icon: TextInput,
     pub color: TextInput,
+    pub folder: TextInput,
+    /// The existing tree folders, in tree order, for browsing with ←/→.
+    pub folders: Vec<String>,
     pub field: Field,
     pub error: Option<String>,
 }
 
+/// What the form holds, trimmed; empty optional fields are `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormValues {
+    pub name: String,
+    pub dir: Option<PathBuf>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    /// The tree folder as typed; `workspaces::create` normalizes it.
+    pub folder: Option<String>,
+}
+
 impl WorkspaceForm {
-    pub fn new(folder: &Path) -> Self {
+    pub fn new(dir: &Path) -> Self {
         Self {
             name: TextInput::default(),
-            folder: TextInput::new(&folder.display().to_string()),
+            dir: TextInput::new(&dir.display().to_string()),
             icon: TextInput::default(),
             color: TextInput::default(),
+            folder: TextInput::default(),
+            folders: Vec::new(),
             field: Field::Name,
             error: None,
         }
     }
 
+    /// Start in tree folder `folder` (`None`: the top level), with `folders`
+    /// to browse.
+    pub fn in_folder(mut self, folder: Option<&str>, folders: Vec<String>) -> Self {
+        self.folder.set(folder.unwrap_or(""));
+        self.folders = folders;
+        self
+    }
+
     pub fn input(&self, field: Field) -> &TextInput {
         match field {
             Field::Name => &self.name,
-            Field::Folder => &self.folder,
+            Field::Dir => &self.dir,
             Field::Icon => &self.icon,
             Field::Color => &self.color,
+            Field::Folder => &self.folder,
         }
     }
 
     fn input_mut(&mut self) -> &mut TextInput {
         match self.field {
             Field::Name => &mut self.name,
-            Field::Folder => &mut self.folder,
+            Field::Dir => &mut self.dir,
             Field::Icon => &mut self.icon,
             Field::Color => &mut self.color,
+            Field::Folder => &mut self.folder,
+        }
+    }
+
+    /// Whether ←/→ browse choices in the focused field instead of moving the cursor.
+    pub fn browses(&self) -> bool {
+        match self.field {
+            Field::Icon | Field::Color => true,
+            Field::Folder => !self.folders.is_empty(),
+            Field::Name | Field::Dir => false,
         }
     }
 
@@ -288,16 +333,25 @@ impl WorkspaceForm {
             KeyCode::Enter => return FormAction::Submit,
             KeyCode::Tab | KeyCode::Down => self.move_field(1),
             KeyCode::BackTab | KeyCode::Up => self.move_field(-1),
-            // Left/Right browse the built-in icons and colors.
-            KeyCode::Left | KeyCode::Right if matches!(self.field, Field::Icon | Field::Color) => {
+            // Left/Right browse the built-in icons and colors, and the existing folders.
+            KeyCode::Left | KeyCode::Right if self.browses() => {
                 let delta = if key.code == KeyCode::Left { -1 } else { 1 };
-                let choices: Vec<&str> = match self.field {
-                    Field::Icon => icon::BUILT_IN.iter().map(|(name, _)| *name).collect(),
-                    _ => color::NAMED.iter().map(|(name, _)| *name).collect(),
+                let choices: Vec<String> = match self.field {
+                    Field::Icon => icon::BUILT_IN
+                        .iter()
+                        .map(|(name, _)| (*name).to_owned())
+                        .collect(),
+                    Field::Color => color::NAMED
+                        .iter()
+                        .map(|(name, _)| (*name).to_owned())
+                        .collect(),
+                    _ => self.folders.clone(),
                 };
+                let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
                 let input = self.input_mut();
                 let next = cycle(&choices, input.value(), delta);
                 input.set(next);
+                self.error = None;
             }
             _ => {
                 if self.input_mut().handle(key) {
@@ -308,23 +362,23 @@ impl WorkspaceForm {
         FormAction::None
     }
 
-    /// Name, folder, icon and color as typed; empty optional fields are `None`.
-    pub fn values(&self) -> (String, Option<PathBuf>, Option<String>, Option<String>) {
+    pub fn values(&self) -> FormValues {
         let optional = |input: &TextInput| {
             let text = input.value().trim();
             (!text.is_empty()).then(|| text.to_owned())
         };
-        (
-            self.name.value().trim().to_owned(),
-            optional(&self.folder).map(PathBuf::from),
-            optional(&self.icon),
-            optional(&self.color),
-        )
+        FormValues {
+            name: self.name.value().trim().to_owned(),
+            dir: optional(&self.dir).map(PathBuf::from),
+            icon: optional(&self.icon),
+            color: optional(&self.color),
+            folder: optional(&self.folder),
+        }
     }
 
     /// The icon symbol and color as they'd look, for the preview line.
     pub fn preview(&self) -> (Option<String>, Option<Rgb>) {
-        let (_, _, icon, color) = self.values();
+        let FormValues { icon, color, .. } = self.values();
         (
             icon.map(|text| icon::resolve(&text).to_owned()),
             color.and_then(|text| color::parse(&text).ok()),
@@ -411,15 +465,51 @@ mod tests {
         form.handle(&press(KeyCode::Right));
         assert_eq!(form.color.value(), "red");
 
-        let (name, dir, icon_value, color_value) = form.values();
-        assert_eq!(name, "api");
-        assert_eq!(dir, Some(PathBuf::from("/work/api")));
-        assert!(icon_value.is_some());
-        assert_eq!(color_value.as_deref(), Some("red"));
+        let values = form.values();
+        assert_eq!(values.name, "api");
+        assert_eq!(values.dir, Some(PathBuf::from("/work/api")));
+        assert!(values.icon.is_some());
+        assert_eq!(values.color.as_deref(), Some("red"));
+        assert_eq!(values.folder, None, "top level unless one is given");
         assert!(form.preview().1.is_some());
         assert!(matches!(
             form.handle(&press(KeyCode::Enter)),
             FormAction::Submit
         ));
+    }
+
+    #[test]
+    fn folder_field_is_typed_or_browsed() {
+        let folders = vec![
+            "learning".to_owned(),
+            "work".to_owned(),
+            "work/clients".to_owned(),
+        ];
+        let mut form = WorkspaceForm::new(Path::new("/x")).in_folder(Some("work"), folders);
+        assert_eq!(form.values().folder.as_deref(), Some("work"));
+        form.field = Field::Folder;
+        assert!(form.browses());
+        form.handle(&press(KeyCode::Right));
+        assert_eq!(form.folder.value(), "work/clients");
+        form.handle(&press(KeyCode::Right));
+        assert_eq!(
+            form.folder.value(),
+            "",
+            "the top level sits between the ends"
+        );
+        assert_eq!(form.values().folder, None);
+        form.handle(&press(KeyCode::Left));
+        assert_eq!(form.folder.value(), "work/clients");
+
+        // A new folder is typed; without any folders ←/→ move the cursor.
+        let mut form = WorkspaceForm::new(Path::new("/x")).in_folder(None, Vec::new());
+        form.field = Field::Folder;
+        assert!(!form.browses());
+        for c in " side / web ".chars() {
+            form.handle(&press(KeyCode::Char(c)));
+        }
+        form.handle(&press(KeyCode::Left));
+        assert_eq!(form.folder.value(), " side / web ");
+        assert_eq!(form.values().folder.as_deref(), Some("side / web"));
     }
 }

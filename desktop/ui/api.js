@@ -13,15 +13,39 @@ export const api = {
 
   /**
    * Create (original = null) or edit a workspace. Rejects with an error string.
+   * `folder`: the sidebar folder it's in ('work/clients'), or null for the top level; always
+   * send it, null moves the workspace out of its folder.
    * `layout`: a layout id ('single', 'columns', 'rows', 'main-side', 'grid'), or null to
    * leave the saved layout as it is (none for a new workspace). `panes`: one launch per
    * pane ({kind:'shell'} or {kind:'tool', tool, profile}), or null for shells.
    */
-  saveWorkspace: ({ original = null, name, dir, icon = null, color = null, layout = null, panes = null }) =>
-    invoke('save_workspace', { original, name, dir, icon, color, layout, panes }),
+  saveWorkspace: ({ original = null, name, dir, folder, icon = null, color = null, layout = null, panes = null }) =>
+    invoke('save_workspace', { original, name, dir, folder: folder ?? null, icon, color, layout, panes }),
 
   /** Forget a workspace. The folder itself is never touched. */
   removeWorkspace: (name) => invoke('remove_workspace', { name }),
+
+  /** Put a workspace in a sidebar folder, or at the top level with null. */
+  moveWorkspace: (name, folder) => invoke('move_workspace', { name, folder: folder ?? null }),
+
+  /**
+   * Create (original = null) or rename / move a sidebar folder and set its own color
+   * (null: inherit). `path` is 'work/clients'. Resolves to the path as saved.
+   */
+  saveFolder: ({ original = null, path, color = null }) => invoke('save_folder', { original, path, color }),
+
+  /** Remove a sidebar folder; its contents move up. Resolves to { workspaces, folders, into }. */
+  removeFolder: (path) => invoke('remove_folder', { path }),
+
+  /** Forget a folder from the recently opened ones (the folder itself is untouched). */
+  forgetDir: (dir) => invoke('forget_dir', { dir }),
+
+  /** Show a backdrop ('none' | 'mica' | 'acrylic') now, without saving it. */
+  previewBackdrop: (backdrop) => invoke('preview_backdrop', { backdrop }),
+
+  /** Save { folderColor, backdrop, opacity } to config.toml and show the backdrop. */
+  saveAppearance: ({ folderColor = null, backdrop, opacity }) =>
+    invoke('save_appearance', { folderColor, backdrop, opacity }),
 
   /** Native folder picker. Resolves to a path, or null if cancelled. */
   pickFolder: (start = null) => invoke('pick_folder', { start }),

@@ -5,16 +5,16 @@ expression: render(&app)
  Workspaces 0              │ No sessions yet
 ›+ New work┌ New workspace ───────────────────────────────────────────────────┐
            │ Name     shop                                                    │
- Save a fol│ Folder   /work/shop                                              │
+ Save a fol│ Dir      /work/shop                                              │
  in, then o│ Icon     rocket-ish                                              │
            │ Color    purple ■■                                               │ you work
-           │                                                                  │
-           │ Preview  rocket-ish shop                                         │folder.
-           │                                                                  │
-           │ workspace name "shop!" is invalid                                │he real
+           │ Folder   work/clients                                            │
+           │                                                                  │folder.
+           │ Preview  rocket-ish shop  in work/clients/                       │
+           │                                                                  │he real
+           │ workspace name "shop!" is invalid                                │
            │                                                                  │
            │                                                                  │
            │ Enter save · Tab/↑↓ next field · Esc cancel · Ctrl+U clear       │
            └──────────────────────────────────────────────────────────────────┘
-                           │
  ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

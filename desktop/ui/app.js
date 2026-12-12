@@ -10,8 +10,8 @@
 // - No network, no secrets, no inline handlers (CSP).
 
 import { api } from './api.js';
-import { showMenu, confirmDialog, workspaceDialog, isDialogOpen } from './dialogs.js';
-import { TerminalSession } from './terminals.js';
+import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
+import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
 
@@ -19,7 +19,13 @@ import { icon } from './icons.js';
 // Settings
 
 const FONT_SIZE = { initial: 14, min: 9, max: 28 };
-const STORAGE = { fontSize: 'cliws.fontSize', sidebarHidden: 'cliws.sidebarHidden' };
+const STORAGE = {
+  fontSize: 'cliws.fontSize',
+  sidebarHidden: 'cliws.sidebarHidden',
+  collapsed: 'cliws.collapsedFolders',
+  recentHidden: 'cliws.recentHidden',
+};
+const RECENT_SHOWN = 5; // recently opened folders listed in the sidebar
 
 const MESSAGE_MS = 6000; // how long a status message stays
 const BADGE_MS = 500; // tab badges and "seen" marking
@@ -38,6 +44,7 @@ const HINTS = [
   { combos: [['Ctrl', 'Tab']], text: 'next tab' },
   { combos: [['Ctrl', 'Shift', 'W']], text: 'close' },
   { combos: [['Ctrl', 'Shift', 'N']], text: 'new workspace' },
+  { combos: [['Ctrl', 'Shift', 'O']], text: 'open folder' },
   { combos: [['Ctrl', 'Shift', 'L']], text: 'layout' },
   { combos: [['Ctrl', '='], ['Ctrl', '-']], text: 'text size' },
 ];
@@ -52,7 +59,7 @@ const BADGES = {
 
 const NO_WORKSPACES_TEXT =
   'No workspaces yet. Click "+ New workspace" (Ctrl+Shift+N) to save a folder you work in, ' +
-  'or press Ctrl+Shift+T to open a session in any folder.';
+  'or press Ctrl+Shift+O to open any folder without saving it.';
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', 'number', 'password']);
 
@@ -68,7 +75,13 @@ const dom = {
   sidebar: byId('sidebar'),
   wsCount: byId('ws-count'),
   newWorkspace: byId('new-workspace'),
+  newFolder: byId('new-folder'),
+  openFolder: byId('open-folder'),
+  openSettings: byId('open-settings'),
   workspaceList: byId('workspace-list'),
+  recentSection: byId('recent-section'),
+  recentToggle: byId('recent-toggle'),
+  recentList: byId('recent-list'),
   tabs: byId('tabs'),
   newTab: byId('new-tab'),
   tabLayout: byId('tab-layout'),
@@ -99,6 +112,16 @@ const state = {
 
   /** Name of the selected workspace in the sidebar, or null. */
   selected: null,
+  /** Path of the selected folder in the sidebar, or null. Only one of the two is set. */
+  selectedFolder: null,
+  /** Folders shown closed in the sidebar (paths). */
+  collapsed: loadCollapsed(),
+  recentHidden: readStorage(STORAGE.recentHidden) === 'true',
+  recentKey: null,
+  /** What's being dragged in the sidebar: { kind: 'workspace', name } or { kind: 'folder', path }. */
+  drag: null,
+  /** True while the settings dialog previews a look; overview refreshes then leave it alone. */
+  previewing: false,
   fontSize: loadFontSize(),
   sidebarHidden: readStorage(STORAGE.sidebarHidden) === 'true',
 
@@ -157,6 +180,19 @@ function writeStorage(key, value) {
   }
 }
 
+function loadCollapsed() {
+  try {
+    const list = JSON.parse(readStorage(STORAGE.collapsed) ?? '[]');
+    return new Set(Array.isArray(list) ? list.filter((path) => typeof path === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsed() {
+  writeStorage(STORAGE.collapsed, JSON.stringify([...state.collapsed]));
+}
+
 function clampFontSize(px) {
   return Math.min(FONT_SIZE.max, Math.max(FONT_SIZE.min, Math.round(px)));
 }
@@ -212,6 +248,10 @@ function normalizeOverview(raw) {
     icons: list(overview.icons),
     colors: list(overview.colors),
     layouts: list(overview.layouts),
+    folders: list(overview.folders),
+    tree: list(overview.tree),
+    recentDirs: list(overview.recentDirs),
+    appearance: overview.appearance && typeof overview.appearance === 'object' ? overview.appearance : {},
   };
 }
 
@@ -233,10 +273,23 @@ async function refreshOverview() {
 function applyOverview(overview) {
   state.overview = overview;
   if (state.selected !== null && !findWorkspace(state.selected)) state.selected = null;
+  if (state.selectedFolder !== null && !findFolder(state.selectedFolder)) state.selectedFolder = null;
+  // Forget closed folders that are gone, so the list doesn't grow forever.
+  const known = new Set(overview.folders.map((folder) => folder.path));
+  if ([...state.collapsed].some((path) => !known.has(path))) {
+    state.collapsed = new Set([...state.collapsed].filter((path) => known.has(path)));
+    saveCollapsed();
+  }
+  if (!state.previewing) applyAppearance(overview.appearance);
 
   // Rebuilding the list under the mouse can swallow a click, so only rebuild it
   // when something other than the "used" times changed.
-  const key = JSON.stringify(overview.workspaces.map(({ used: _used, ...rest }) => rest));
+  const key = JSON.stringify({
+    workspaces: overview.workspaces.map(({ used: _used, ...rest }) => rest),
+    folders: overview.folders,
+    tree: overview.tree,
+  });
+  renderRecent();
   if (key !== state.sidebarKey) {
     state.sidebarKey = key;
     renderSidebar();
@@ -262,6 +315,10 @@ async function ensureOverview() {
 
 function findWorkspace(name) {
   return state.overview?.workspaces.find((ws) => ws.name === name) ?? null;
+}
+
+function findFolder(path) {
+  return state.overview?.folders.find((folder) => folder.path === path) ?? null;
 }
 
 function toolName(id) {
@@ -385,7 +442,18 @@ async function openLaunchMenu(target, anchor) {
 /** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
 async function newSessionMenu(anchor) {
   const overview = await ensureOverview();
-  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true } })];
+  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' })];
+  overview.recentDirs.slice(0, RECENT_SHOWN).forEach((recent, index) => {
+    items.push(
+      menuItem({
+        label: recent.name || recent.dir,
+        value: { dir: recent.dir },
+        detail: recent.exists === false ? 'folder not found' : recent.dir,
+        disabled: recent.exists === false,
+        separatorBefore: index === 0,
+      }),
+    );
+  });
   overview.workspaces.forEach((ws, index) => {
     items.push(
       menuItem({
@@ -405,6 +473,8 @@ async function newSessionMenu(anchor) {
     const dir = await api.pickFolder(overview.startDir || null);
     if (!dir) return;
     target = folderTarget(dir);
+  } else if (choice.dir) {
+    target = folderTarget(choice.dir);
   } else {
     const ws = findWorkspace(choice.workspace);
     if (!ws) throw new Error(`The workspace ${choice.workspace} is gone.`);
@@ -444,27 +514,66 @@ function folderPicker(overview) {
   return (start) => api.pickFolder(start || overview.startDir || null);
 }
 
-async function newWorkspace() {
+/**
+ * The new-workspace form. `folder`: the sidebar folder to put it in (default: the selected
+ * folder); `dir` / `name`: what to fill in (default: the active tab's folder, no name).
+ * Resolves to the saved name, or null.
+ */
+async function newWorkspace({ folder, dir, name } = {}) {
   const overview = await ensureOverview();
-  const defaultDir = activeTab()?.target.dir ?? overview.startDir ?? '';
+  const defaultDir = dir ?? activeTab()?.target.dir ?? overview.startDir ?? '';
   let savedName = null;
+  let savedFolder = null;
   const saved = await workspaceDialog({
     overview,
     existing: null,
     defaultDir,
+    defaultName: name ?? '',
+    defaultFolder: folder !== undefined ? folder : state.selectedFolder,
     pickFolder: folderPicker(overview),
     save: async (values) => {
       // Rejects with the backend's error string, which the dialog shows.
       await api.saveWorkspace({ ...values, original: null });
       savedName = String(values.name).trim();
+      savedFolder = values.folder ?? null;
     },
   });
-  if (!saved || !savedName) return;
+  if (!saved || !savedName) return null;
+  if (savedFolder) expandTo(savedFolder);
   state.selected = savedName;
+  state.selectedFolder = null;
   await refreshOverview();
   updateSelection({ scroll: true });
   if (!activeTab()) refreshGit();
   showMessage(`Saved workspace ${savedName}. Click it to open a shell or a CLI there.`, 'good');
+  return savedName;
+}
+
+/** Save a folder opened without a workspace (a tab or a recent folder) as a workspace. */
+async function saveFolderAsWorkspace(dir) {
+  const name = await newWorkspace({ dir, name: suggestWorkspaceName(dir), folder: state.selectedFolder });
+  if (!name) return;
+  // Tabs open in that folder now belong to the workspace.
+  for (const tab of state.tabs) {
+    if (tab.target.workspace || tab.target.dir !== dir) continue;
+    tab.target.workspace = name;
+    tab.target.name = name;
+  }
+  syncTabTargets();
+  renderTabs();
+  renderContextTitle();
+  try {
+    await api.forgetDir(dir);
+    await refreshOverview();
+  } catch (err) {
+    console.warn('forget recent folder', err);
+  }
+}
+
+/** A workspace name from a folder: "D:\code\my app" -> "my-app". */
+function suggestWorkspaceName(dir) {
+  const last = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+  return last.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
 }
 
 async function editWorkspace(name) {
@@ -484,7 +593,11 @@ async function editWorkspace(name) {
   });
   if (!saved || !savedName) return;
   if (savedName !== name) renameTabTargets(name, savedName);
+  await refreshOverview();
+  const moved = findWorkspace(savedName)?.folder;
+  if (moved) expandTo(moved);
   state.selected = savedName;
+  state.selectedFolder = null;
   await refreshOverview();
   renderTabs();
   updateSelection({ scroll: true });
@@ -519,14 +632,383 @@ async function removeWorkspace(name) {
 }
 
 // ---------------------------------------------------------------------------
+// Folders (sidebar only: they group workspaces; nothing on disk changes)
+
+/** Open `path` and every folder above it, so it shows in the sidebar. */
+function expandTo(path) {
+  let changed = false;
+  const parts = String(path).split('/');
+  for (let i = 1; i <= parts.length; i += 1) {
+    if (state.collapsed.delete(parts.slice(0, i).join('/'))) changed = true;
+  }
+  if (changed) saveCollapsed();
+}
+
+/** After a folder is renamed or moved, keep its (and its subfolders') open/closed state. */
+function renameCollapsed(oldPath, newPath) {
+  const next = new Set();
+  for (const path of state.collapsed) {
+    if (path === oldPath) {
+      if (newPath) next.add(newPath);
+    } else if (path.startsWith(`${oldPath}/`)) {
+      const rest = path.slice(oldPath.length + 1);
+      next.add(newPath ? `${newPath}/${rest}` : rest);
+    } else {
+      next.add(path);
+    }
+  }
+  state.collapsed = next;
+  saveCollapsed();
+}
+
+function toggleFolder(path, open = state.collapsed.has(path)) {
+  if (open) state.collapsed.delete(path);
+  else state.collapsed.add(path);
+  saveCollapsed();
+  renderSidebar();
+}
+
+/** ⋯ / right-click on a folder. */
+async function manageFolder(path, anchor) {
+  const folder = findFolder(path);
+  if (!folder) return;
+  const open = !state.collapsed.has(path);
+  const choice = await showMenu({
+    anchor,
+    title: folder.name,
+    subtitle: folder.count === 1 ? '1 workspace' : `${folder.count} workspaces`,
+    items: [
+      menuItem({ label: 'New workspace here…', value: 'new-workspace' }),
+      menuItem({ label: 'New folder inside…', value: 'new-folder' }),
+      menuItem({ label: open ? 'Collapse' : 'Expand', value: 'toggle', detail: open ? '←' : '→', separatorBefore: true }),
+      menuItem({ label: 'Edit…', value: 'edit', detail: 'F2' }),
+      menuItem({ label: 'Remove…', value: 'remove', detail: 'Del', separatorBefore: true }),
+    ],
+  });
+  if (choice === 'new-workspace') await newWorkspace({ folder: path });
+  else if (choice === 'new-folder') await newFolder(path);
+  else if (choice === 'toggle') toggleFolder(path);
+  else if (choice === 'edit') await editFolder(path);
+  else if (choice === 'remove') await removeFolder(path);
+}
+
+/** The new-folder form; `parent` is where it goes (default: the selected folder). */
+async function newFolder(parent = state.selectedFolder) {
+  const overview = await ensureOverview();
+  let savedPath = null;
+  const saved = await folderDialog({
+    overview,
+    existing: null,
+    parent,
+    save: async (values) => {
+      savedPath = await api.saveFolder({ ...values, original: null });
+    },
+  });
+  if (!saved || !savedPath) return;
+  expandTo(savedPath);
+  state.selectedFolder = savedPath;
+  state.selected = null;
+  await refreshOverview();
+  updateSelection({ scroll: true });
+  showMessage(`Created folder ${savedPath}. Drag workspaces onto it, or right-click it for New workspace here.`, 'good');
+}
+
+async function editFolder(path) {
+  const overview = await ensureOverview();
+  const existing = findFolder(path);
+  if (!existing) return;
+  let savedPath = null;
+  const saved = await folderDialog({
+    overview,
+    existing,
+    save: async (values) => {
+      savedPath = await api.saveFolder(values);
+    },
+  });
+  if (!saved || !savedPath) return;
+  if (savedPath !== path) renameCollapsed(path, savedPath);
+  const parent = savedPath.includes('/') ? savedPath.slice(0, savedPath.lastIndexOf('/')) : null;
+  if (parent) expandTo(parent);
+  state.selectedFolder = savedPath;
+  state.selected = null;
+  await refreshOverview();
+  updateSelection({ scroll: true });
+  showMessage(savedPath === path ? `Saved folder ${path}.` : `Moved folder ${path} to ${savedPath}.`, 'good');
+}
+
+async function removeFolder(path) {
+  const folder = findFolder(path);
+  if (!folder) return;
+  const inside = state.overview.folders.filter((other) => other.parent === path).length;
+  const direct = state.overview.workspaces.filter((ws) => ws.folder === path).length;
+  const parts = [];
+  if (direct) parts.push(direct === 1 ? '1 workspace' : `${direct} workspaces`);
+  if (inside) parts.push(inside === 1 ? '1 folder' : `${inside} folders`);
+  const into = folder.parent ? `folder ${folder.parent}` : 'the top level';
+  const ok = await confirmDialog({
+    title: 'Remove folder',
+    message: parts.length
+      ? `Remove folder ${path}? Its ${parts.join(' and ')} move up to ${into}. No workspace is removed.`
+      : `Remove folder ${path}? It's empty.`,
+    confirmLabel: 'Remove',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.removeFolder(path);
+  } catch (err) {
+    showMessage(`Couldn't remove folder ${path}: ${errorText(err)}`, 'bad');
+    return;
+  }
+  renameCollapsed(path, folder.parent ?? '');
+  if (state.selectedFolder === path) state.selectedFolder = folder.parent ?? null;
+  await refreshOverview();
+  updateSelection({ scroll: true });
+  showMessage(parts.length ? `Removed folder ${path}. What was in it moved to ${into}.` : `Removed folder ${path}.`, 'good');
+}
+
+/** Move a workspace or a folder into `folder` (null: the top level), from a drag in the sidebar. */
+async function moveInto(drag, folder) {
+  if (drag.kind === 'workspace') {
+    const ws = findWorkspace(drag.name);
+    if (!ws || (ws.folder ?? null) === folder) return;
+    await api.moveWorkspace(drag.name, folder);
+    if (folder) expandTo(folder);
+    state.selected = drag.name;
+    state.selectedFolder = null;
+    await refreshOverview();
+    updateSelection({ scroll: true });
+    showMessage(folder ? `Moved ${drag.name} to ${folder}.` : `Moved ${drag.name} to the top level.`, 'good');
+    return;
+  }
+  const source = findFolder(drag.path);
+  if (!source) return;
+  const path = folder ? `${folder}/${source.name}` : source.name;
+  if (path === source.path) return;
+  const saved = await api.saveFolder({ original: source.path, path, color: source.color ?? null });
+  renameCollapsed(source.path, saved);
+  if (folder) expandTo(folder);
+  state.selectedFolder = saved;
+  state.selected = null;
+  await refreshOverview();
+  updateSelection({ scroll: true });
+  showMessage(`Moved folder ${source.path} to ${saved}.`, 'good');
+}
+
+// ---------------------------------------------------------------------------
+// Opening any folder (without saving it as a workspace) and recent folders
+
+/** "Open folder" / Ctrl+Shift+O: pick a folder on disk, then what to run there. */
+async function openFolder(anchor = null) {
+  const overview = await ensureOverview();
+  const dir = await api.pickFolder(activeTab()?.target.dir ?? overview.startDir ?? null);
+  if (!dir) return;
+  const at = anchor ?? (state.sidebarHidden ? dom.newTab : dom.openFolder);
+  await openLaunchMenu(folderTarget(dir), at);
+}
+
+function recentItem(recent) {
+  const item = el('li', recent.exists === false ? 'recent-item missing' : 'recent-item');
+  item.dataset.dir = recent.dir;
+  item.tabIndex = 0;
+  item.title = recent.exists === false ? `${recent.dir}\nThis folder doesn't exist anymore.` : recent.dir;
+  const glyph = el('span', 'recent-icon');
+  const svg = icon('folder', 'folder-svg');
+  if (svg) glyph.append(svg);
+  const more = el('button', 'ws-more icon-button', '⋯');
+  more.type = 'button';
+  more.tabIndex = -1;
+  more.title = 'Open, save as a workspace, or remove from this list';
+  item.append(glyph, el('span', 'recent-name', recent.name || recent.dir), el('span', 'ws-used', recent.used || ''), more);
+  return item;
+}
+
+function renderRecent() {
+  const recent = (state.overview?.recentDirs ?? []).slice(0, RECENT_SHOWN);
+  dom.recentSection.hidden = recent.length === 0;
+  dom.recentSection.classList.toggle('closed', state.recentHidden);
+  dom.recentToggle.setAttribute('aria-expanded', String(!state.recentHidden));
+  const key = JSON.stringify(recent);
+  if (key === state.recentKey) return;
+  state.recentKey = key;
+  dom.recentList.replaceChildren(...recent.map(recentItem));
+}
+
+function toggleRecent() {
+  state.recentHidden = !state.recentHidden;
+  writeStorage(STORAGE.recentHidden, String(state.recentHidden));
+  renderRecent();
+}
+
+async function manageRecent(dir, anchor) {
+  const recent = state.overview?.recentDirs.find((r) => r.dir === dir);
+  if (!recent) return;
+  const choice = await showMenu({
+    anchor,
+    title: recent.name || dir,
+    subtitle: dir,
+    items: [
+      menuItem({ label: 'Open…', value: 'open', disabled: recent.exists === false }),
+      menuItem({ label: 'Save as workspace…', value: 'save', disabled: recent.exists === false }),
+      menuItem({ label: 'Remove from this list', value: 'forget', separatorBefore: true }),
+    ],
+  });
+  if (choice === 'open') await openLaunchMenu(folderTarget(dir), anchor);
+  else if (choice === 'save') await saveFolderAsWorkspace(dir);
+  else if (choice === 'forget') {
+    await api.forgetDir(dir);
+    await refreshOverview();
+  }
+}
+
+function onRecentClick(event) {
+  const item = event.target.closest('.recent-item');
+  if (!item) return;
+  const dir = item.dataset.dir;
+  const more = event.target.closest('.ws-more');
+  if (more) {
+    run(() => manageRecent(dir, more));
+    return;
+  }
+  if (item.classList.contains('missing')) {
+    showMessage(`${dir} doesn't exist anymore.`, 'warn');
+    return;
+  }
+  run(() => openLaunchMenu(folderTarget(dir), item));
+}
+
+function onRecentKeyDown(event) {
+  const item = event.target.closest('.recent-item');
+  if (!item || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    item.click();
+  } else if (event.key === 'Delete') {
+    event.preventDefault();
+    run(async () => {
+      await api.forgetDir(item.dataset.dir);
+      await refreshOverview();
+    });
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const next = event.key === 'ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
+    next?.focus();
+  }
+}
+
+function onRecentContextMenu(event) {
+  const item = event.target.closest('.recent-item');
+  if (!item) return;
+  event.preventDefault();
+  run(() => manageRecent(item.dataset.dir, { x: event.clientX, y: event.clientY }));
+}
+
+// ---------------------------------------------------------------------------
+// Settings (window backdrop and opacity, default folder color)
+
+/** Show a look: the backdrop's see-through background at `opacity` percent. */
+function applyAppearance(appearance) {
+  const backdrop = ['mica', 'acrylic'].includes(appearance?.backdrop) ? appearance.backdrop : 'none';
+  const opacity = backdrop === 'none' ? 100 : Math.min(100, Math.max(5, Number(appearance?.opacity) || 100));
+  const alpha = opacity / 100;
+  document.documentElement.style.setProperty('--alpha', String(alpha));
+  const seeThrough = alpha < 1;
+  document.body.classList.toggle('see-through', seeThrough);
+  document.body.dataset.backdrop = backdrop;
+  setSeeThrough(seeThrough);
+}
+
+async function openSettings() {
+  const overview = await ensureOverview();
+  const saved = overview.appearance ?? {};
+  const savedBackdrop = saved.backdrop ?? 'none';
+  let previewed = savedBackdrop;
+  state.previewing = true;
+  let ok = false;
+  try {
+    ok = await settingsDialog({
+      overview,
+      preview: ({ backdrop, opacity }) => {
+        applyAppearance({ backdrop, opacity });
+        if (backdrop !== previewed) {
+          previewed = backdrop;
+          api.previewBackdrop(backdrop).catch((err) => showMessage(`Couldn't show ${backdrop}: ${errorText(err)}`, 'bad'));
+        }
+      },
+      save: (values) => api.saveAppearance(values),
+    });
+  } finally {
+    state.previewing = false;
+  }
+  if (!ok) {
+    applyAppearance(saved);
+    if (previewed !== savedBackdrop) {
+      api.previewBackdrop(savedBackdrop).catch((err) => console.warn('backdrop', err));
+    }
+    return;
+  }
+  await refreshOverview();
+  showMessage('Saved settings.', 'good');
+}
+
+// ---------------------------------------------------------------------------
 // Sidebar
 
-function workspaceItem(ws, index) {
+/** The tree rows the sidebar shows: everything but the contents of closed folders. */
+function visibleRows() {
+  const rows = [];
+  let hiddenBelow = Infinity; // depth of a closed folder whose contents are being skipped
+  for (const row of state.overview?.tree ?? []) {
+    const depth = Number(row?.depth) || 0;
+    if (depth > hiddenBelow) continue;
+    hiddenBelow = Infinity;
+    rows.push(row);
+    if (row.kind === 'folder' && state.collapsed.has(row.path)) hiddenBelow = depth;
+  }
+  return rows;
+}
+
+function folderItem(folder, depth, index) {
+  const open = !state.collapsed.has(folder.path);
+  const item = el('li', open ? 'folder-item' : 'folder-item collapsed');
+  item.id = `workspace-item-${index}`;
+  item.dataset.kind = 'folder';
+  item.dataset.folder = folder.path;
+  item.draggable = true;
+  item.setAttribute('role', 'treeitem');
+  item.setAttribute('aria-level', String(depth + 1));
+  item.setAttribute('aria-expanded', String(open));
+  item.setAttribute('aria-selected', 'false');
+  item.style.setProperty('--depth', String(depth));
+  const hex = cssColor(folder.hex);
+  if (hex) item.style.setProperty('--folder-color', hex);
+  const count = folder.count === 1 ? '1 workspace' : `${folder.count} workspaces`;
+  item.title = `${folder.path}\n${count}. Drag workspaces or folders onto it.`;
+
+  const chevron = el('span', 'folder-chevron');
+  const chevronSvg = icon('chevron', 'chevron-svg');
+  if (chevronSvg) chevron.append(chevronSvg);
+  const glyph = el('span', 'folder-icon');
+  const svg = icon(open ? 'folderOpen' : 'folder', 'folder-svg');
+  if (svg) glyph.append(svg);
+  const more = el('button', 'ws-more icon-button', '⋯');
+  more.type = 'button';
+  more.tabIndex = -1;
+  more.title = 'New workspace or folder here, edit or remove';
+  item.append(chevron, glyph, el('span', 'folder-name', folder.name), el('span', 'folder-count', folder.count || ''), more);
+  return item;
+}
+
+function workspaceItem(ws, index, depth = 0) {
   const item = el('li', ws.exists === false ? 'workspace-item missing' : 'workspace-item');
   item.id = `workspace-item-${index}`;
+  item.dataset.kind = 'workspace';
   item.dataset.name = ws.name;
-  item.setAttribute('role', 'option');
+  item.draggable = true;
+  item.setAttribute('role', 'treeitem');
+  item.setAttribute('aria-level', String(depth + 1));
   item.setAttribute('aria-selected', 'false');
+  item.style.setProperty('--depth', String(depth));
   const hex = cssColor(ws.hex);
   if (hex) item.style.setProperty('--ws-color', hex);
   item.title = ws.exists === false ? `${ws.dir}\nThis folder doesn't exist anymore.` : ws.dir;
@@ -552,13 +1034,29 @@ function workspaceItem(ws, index) {
 function renderSidebar() {
   const workspaces = state.overview?.workspaces ?? [];
   dom.wsCount.textContent = String(workspaces.length);
-  dom.workspaceList.replaceChildren(...workspaces.map(workspaceItem));
+  // Without a tree (shouldn't happen), the plain recent list.
+  const rows = state.overview?.tree?.length
+    ? visibleRows()
+    : workspaces.map((ws) => ({ kind: 'workspace', name: ws.name, depth: 0 }));
+  const items = [];
+  for (const row of rows) {
+    const depth = Number(row.depth) || 0;
+    if (row.kind === 'folder') {
+      const folder = findFolder(row.path);
+      if (folder) items.push(folderItem(folder, depth, items.length));
+    } else {
+      const ws = findWorkspace(row.name);
+      if (ws) items.push(workspaceItem(ws, items.length, depth));
+    }
+  }
+  dom.workspaceList.replaceChildren(...items);
   updateSelection();
 }
 
 /** Only the "used" times changed: update them without rebuilding the list. */
 function updateUsedTimes() {
   for (const item of dom.workspaceList.children) {
+    if (item.dataset.kind !== 'workspace') continue;
     const ws = findWorkspace(item.dataset.name);
     const span = item.querySelector('.ws-used');
     const used = ws?.used || '';
@@ -568,16 +1066,29 @@ function updateUsedTimes() {
 
 function workspaceItemByName(name) {
   for (const item of dom.workspaceList.children) {
-    if (item.dataset.name === name) return item;
+    if (item.dataset.kind === 'workspace' && item.dataset.name === name) return item;
   }
   return null;
 }
 
-/** Applies `state.selected` to the existing items (no rebuild, so clicks aren't disturbed). */
+function folderItemByPath(path) {
+  for (const item of dom.workspaceList.children) {
+    if (item.dataset.kind === 'folder' && item.dataset.folder === path) return item;
+  }
+  return null;
+}
+
+function isSelectedItem(item) {
+  return item.dataset.kind === 'folder'
+    ? item.dataset.folder === state.selectedFolder
+    : item.dataset.name === state.selected;
+}
+
+/** Applies the selection to the existing items (no rebuild, so clicks aren't disturbed). */
 function updateSelection({ scroll = false } = {}) {
   let selectedItem = null;
   for (const item of dom.workspaceList.children) {
-    const on = item.dataset.name === state.selected;
+    const on = isSelectedItem(item);
     item.classList.toggle('selected', on);
     item.setAttribute('aria-selected', String(on));
     if (on) selectedItem = item;
@@ -593,8 +1104,23 @@ function updateSelection({ scroll = false } = {}) {
 function selectWorkspace(name, { scroll = false } = {}) {
   const changed = state.selected !== name;
   state.selected = name;
+  state.selectedFolder = null;
   updateSelection({ scroll });
   if (changed && !activeTab()) refreshGit();
+}
+
+function selectFolder(path, { scroll = false } = {}) {
+  const changed = state.selected !== null;
+  state.selectedFolder = path;
+  state.selected = null;
+  updateSelection({ scroll });
+  if (changed && !activeTab()) refreshGit();
+}
+
+/** Select a sidebar item, whatever it is. */
+function selectItem(item, options) {
+  if (item.dataset.kind === 'folder') selectFolder(item.dataset.folder, options);
+  else selectWorkspace(item.dataset.name, options);
 }
 
 function cancelPendingMenu() {
@@ -603,6 +1129,16 @@ function cancelPendingMenu() {
 }
 
 function onWorkspaceClick(event) {
+  const folderRow = event.target.closest('.folder-item');
+  if (folderRow && dom.workspaceList.contains(folderRow)) {
+    const path = folderRow.dataset.folder;
+    cancelPendingMenu();
+    selectFolder(path);
+    const more = event.target.closest('.ws-more');
+    if (more) run(() => manageFolder(path, more));
+    else toggleFolder(path);
+    return;
+  }
   const item = event.target.closest('.workspace-item');
   if (!item || !dom.workspaceList.contains(item)) return;
   const name = item.dataset.name;
@@ -643,6 +1179,32 @@ function onWorkspaceMouseDown(event) {
 function onWorkspaceContextMenu(event) {
   event.preventDefault();
   cancelPendingMenu();
+  const folderRow = event.target.closest('.folder-item');
+  if (folderRow && dom.workspaceList.contains(folderRow)) {
+    const path = folderRow.dataset.folder;
+    selectFolder(path);
+    run(() => manageFolder(path, { x: event.clientX, y: event.clientY }));
+    return;
+  }
+  // Right-click on empty space: make something.
+  if (event.target === dom.workspaceList && event.button === 2) {
+    const at = { x: event.clientX, y: event.clientY };
+    run(async () => {
+      const choice = await showMenu({
+        anchor: at,
+        title: 'Workspaces',
+        items: [
+          menuItem({ label: 'New workspace…', value: 'workspace', detail: 'Ctrl+Shift+N' }),
+          menuItem({ label: 'New folder…', value: 'folder' }),
+          menuItem({ label: 'Open a folder…', value: 'open', detail: 'Ctrl+Shift+O', separatorBefore: true }),
+        ],
+      });
+      if (choice === 'workspace') await newWorkspace({ folder: null });
+      else if (choice === 'folder') await newFolder(null);
+      else if (choice === 'open') await openFolder(at);
+    });
+    return;
+  }
   const item = event.target.closest('.workspace-item');
   if (item && dom.workspaceList.contains(item)) {
     const name = item.dataset.name;
@@ -650,7 +1212,13 @@ function onWorkspaceContextMenu(event) {
     run(() => manageWorkspace(name, { x: event.clientX, y: event.clientY }));
     return;
   }
-  // Menu key or Shift+F10 on the list: the selected workspace.
+  // Menu key or Shift+F10 on the list: the selected item.
+  if (state.selectedFolder !== null) {
+    const path = state.selectedFolder;
+    const row = folderItemByPath(path);
+    if (row) run(() => manageFolder(path, row));
+    return;
+  }
   const selected = state.selected !== null ? workspaceItemByName(state.selected) : null;
   if (selected) {
     const name = state.selected;
@@ -661,12 +1229,14 @@ function onWorkspaceContextMenu(event) {
 function onWorkspaceKeyDown(event) {
   if (event.target !== dom.workspaceList) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
-  const workspaces = state.overview?.workspaces ?? [];
-  if (!workspaces.length) return;
-  const index = workspaces.findIndex((ws) => ws.name === state.selected);
-  const last = workspaces.length - 1;
-  const select = (i) => selectWorkspace(workspaces[i].name, { scroll: true });
-  const selectedName = index >= 0 ? workspaces[index].name : null;
+  const items = [...dom.workspaceList.children];
+  if (!items.length) return;
+  const index = items.findIndex(isSelectedItem);
+  const current = index >= 0 ? items[index] : null;
+  const last = items.length - 1;
+  const select = (i) => selectItem(items[i], { scroll: true });
+  const depthOf = (item) => Number(item.style.getPropertyValue('--depth')) || 0;
+  const isFolder = current?.dataset.kind === 'folder';
 
   switch (event.key) {
     case 'ArrowDown':
@@ -681,23 +1251,122 @@ function onWorkspaceKeyDown(event) {
     case 'End':
       select(last);
       break;
+    case 'ArrowRight':
+      if (!isFolder) return;
+      if (state.collapsed.has(current.dataset.folder)) toggleFolder(current.dataset.folder, true);
+      else if (items[index + 1] && depthOf(items[index + 1]) > depthOf(current)) select(index + 1);
+      break;
+    case 'ArrowLeft': {
+      if (!current) return;
+      if (isFolder && !state.collapsed.has(current.dataset.folder)) {
+        toggleFolder(current.dataset.folder, false);
+        break;
+      }
+      // Up to the folder it's in.
+      const parent = isFolder ? findFolder(current.dataset.folder)?.parent : findWorkspace(current.dataset.name)?.folder;
+      if (parent) selectFolder(parent, { scroll: true });
+      break;
+    }
     case 'Enter':
-      if (selectedName !== null) {
+    case ' ':
+      if (!current) return;
+      if (isFolder) {
+        toggleFolder(current.dataset.folder);
+      } else if (event.key === 'Enter') {
         cancelPendingMenu();
-        const item = workspaceItemByName(selectedName);
-        run(() => openLaunchMenu(workspaceTarget(workspaces[index]), item ?? dom.workspaceList));
+        const ws = findWorkspace(current.dataset.name);
+        if (ws) run(() => openLaunchMenu(workspaceTarget(ws), current));
+      } else {
+        return;
       }
       break;
     case 'F2':
-      if (selectedName !== null) run(() => editWorkspace(selectedName));
+      if (!current) return;
+      if (isFolder) run(() => editFolder(current.dataset.folder));
+      else run(() => editWorkspace(current.dataset.name));
       break;
     case 'Delete':
-      if (selectedName !== null) run(() => removeWorkspace(selectedName));
+      if (!current) return;
+      if (isFolder) run(() => removeFolder(current.dataset.folder));
+      else run(() => removeWorkspace(current.dataset.name));
       break;
     default:
       return;
   }
   event.preventDefault();
+}
+
+// Dragging workspaces and folders onto folders (or onto empty space: the top level).
+
+function onDragStart(event) {
+  const item = event.target.closest?.('.workspace-item, .folder-item');
+  if (!item || !dom.workspaceList.contains(item)) return;
+  cancelPendingMenu();
+  state.drag =
+    item.dataset.kind === 'folder'
+      ? { kind: 'folder', path: item.dataset.folder }
+      : { kind: 'workspace', name: item.dataset.name };
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', item.dataset.folder ?? item.dataset.name ?? '');
+  item.classList.add('dragging');
+}
+
+/** Where a drop at `event` would put what's dragged: { folder, mark }, or null if it can't go there. */
+function dropTarget(event) {
+  const drag = state.drag;
+  if (!drag) return null;
+  const folderRow = event.target.closest?.('.folder-item');
+  const wsRow = event.target.closest?.('.workspace-item');
+  let folder = null;
+  let mark = dom.workspaceList;
+  if (folderRow) {
+    folder = folderRow.dataset.folder;
+    mark = folderRow;
+  } else if (wsRow) {
+    // Onto a workspace: next to it, in its folder.
+    folder = findWorkspace(wsRow.dataset.name)?.folder ?? null;
+    mark = folder ? (folderItemByPath(folder) ?? dom.workspaceList) : dom.workspaceList;
+  }
+  if (drag.kind === 'workspace') {
+    const ws = findWorkspace(drag.name);
+    if (!ws || (ws.folder ?? null) === folder) return null;
+  } else {
+    const source = findFolder(drag.path);
+    if (!source) return null;
+    if (folder !== null && (folder === drag.path || folder.startsWith(`${drag.path}/`))) return null;
+    if ((source.parent ?? null) === folder) return null;
+  }
+  return { folder, mark };
+}
+
+function clearDropMarks() {
+  for (const node of dom.workspaceList.querySelectorAll('.drop-target')) node.classList.remove('drop-target');
+  dom.workspaceList.classList.remove('drop-top');
+}
+
+function onDragOver(event) {
+  const target = dropTarget(event);
+  clearDropMarks();
+  if (!target) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  if (target.mark === dom.workspaceList) dom.workspaceList.classList.add('drop-top');
+  else target.mark.classList.add('drop-target');
+}
+
+function onDrop(event) {
+  const target = dropTarget(event);
+  const drag = state.drag;
+  clearDropMarks();
+  if (!target || !drag) return;
+  event.preventDefault();
+  run(() => moveInto(drag, target.folder));
+}
+
+function onDragEnd() {
+  clearDropMarks();
+  for (const node of dom.workspaceList.querySelectorAll('.dragging')) node.classList.remove('dragging');
+  state.drag = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -716,7 +1385,7 @@ const LAYOUTS = [
   { id: 'grid', name: '4: 2 × 2', panes: 4 },
 ];
 const SPLIT = { min: 0.15, max: 0.85, even: 0.5 };
-const PANE_GAP = 2; // px between panes
+const PANE_GAP = 6; // px between panes (each pane is a rounded box)
 const SHELL = Object.freeze({ kind: 'shell' });
 
 /** A layout by id (unknown ids are 'single'), named as the backend names it. */
@@ -1165,6 +1834,7 @@ async function saveTabLayout(tab) {
     original: ws.name,
     name: ws.name,
     dir: ws.dir,
+    folder: ws.folder ?? null,
     icon: ws.icon ?? null,
     color: ws.color ?? null,
     layout: tab.layout,
@@ -1612,6 +2282,23 @@ function onTabsClick(event) {
   activateTab(state.tabs.indexOf(tab));
 }
 
+/** Right-click on a tab: save its folder as a workspace (when it isn't one), or close it. */
+function onTabsContextMenu(event) {
+  const element = event.target.closest('.tab');
+  const tab = element ? tabFor(element) : null;
+  event.preventDefault();
+  if (!tab) return;
+  const at = { x: event.clientX, y: event.clientY };
+  run(async () => {
+    const items = [];
+    if (!tab.target.workspace) items.push(menuItem({ label: 'Save folder as workspace…', value: 'save' }));
+    items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: items.length > 0 }));
+    const choice = await showMenu({ anchor: at, title: tabTitle(tab), subtitle: tab.target.dir, items });
+    if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
+    else if (choice === 'close') await closeTab(tab);
+  });
+}
+
 function onTabsAuxClick(event) {
   if (event.button !== 1) return;
   const element = event.target.closest('.tab');
@@ -1878,6 +2565,7 @@ function shortcutFor(event) {
 
   if (key === 'Tab') return { run: () => cycleTabs(shift ? -1 : 1) };
   if (!shift) {
+    if (key === ',' || code === 'Comma') return { once: true, run: openSettings };
     const digit = /^Digit([1-9])$/.exec(code);
     if (digit) return { run: () => activateTab(Number(digit[1]) - 1) };
     if (code === 'Digit0' || code === 'Numpad0') return { run: resetFontSize };
@@ -1894,7 +2582,9 @@ function shortcutFor(event) {
       case 'W':
         return { once: true, run: closeActiveTab };
       case 'N':
-        return { once: true, run: newWorkspace };
+        return { once: true, run: () => newWorkspace() };
+      case 'O':
+        return { once: true, run: () => openFolder() };
       case 'B':
         return { once: true, run: toggleSidebar };
       case 'L':
@@ -1994,7 +2684,14 @@ function wireEvents() {
   window.addEventListener('focus', onWindowFocus);
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
-  dom.newWorkspace.addEventListener('click', () => run(newWorkspace));
+  dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));
+  dom.newFolder.addEventListener('click', () => run(() => newFolder()));
+  dom.openFolder.addEventListener('click', () => run(() => openFolder(dom.openFolder)));
+  dom.openSettings.addEventListener('click', () => run(openSettings));
+  dom.recentToggle.addEventListener('click', toggleRecent);
+  dom.recentList.addEventListener('click', onRecentClick);
+  dom.recentList.addEventListener('keydown', onRecentKeyDown);
+  dom.recentList.addEventListener('contextmenu', onRecentContextMenu);
   dom.newTab.addEventListener('click', () => run(() => newSessionMenu(dom.newTab)));
   dom.tabLayout.addEventListener('mousedown', (event) => event.preventDefault());
   dom.tabLayout.addEventListener('click', () => run(() => layoutMenu(dom.tabLayout)));
@@ -2003,10 +2700,18 @@ function wireEvents() {
   dom.workspaceList.addEventListener('mousedown', onWorkspaceMouseDown);
   dom.workspaceList.addEventListener('contextmenu', onWorkspaceContextMenu);
   dom.workspaceList.addEventListener('keydown', onWorkspaceKeyDown);
+  dom.workspaceList.addEventListener('dragstart', onDragStart);
+  dom.workspaceList.addEventListener('dragover', onDragOver);
+  dom.workspaceList.addEventListener('dragleave', (event) => {
+    if (!dom.workspaceList.contains(event.relatedTarget)) clearDropMarks();
+  });
+  dom.workspaceList.addEventListener('drop', onDrop);
+  dom.workspaceList.addEventListener('dragend', onDragEnd);
 
   dom.tabs.addEventListener('mousedown', onTabsMouseDown);
   dom.tabs.addEventListener('click', onTabsClick);
   dom.tabs.addEventListener('auxclick', onTabsAuxClick);
+  dom.tabs.addEventListener('contextmenu', onTabsContextMenu);
 
   new ResizeObserver(fitActiveSoon).observe(dom.terminalHost);
 
@@ -2036,6 +2741,15 @@ async function start() {
   dom.statusLeft.setAttribute('aria-live', 'polite');
   const layoutIcon = icon('layout', 'tab-layout-icon');
   if (layoutIcon) dom.tabLayout.append(layoutIcon);
+  for (const [button, name] of [
+    [dom.newFolder, 'folderPlus'],
+    [dom.openFolder, 'folderOpen'],
+    [dom.openSettings, 'settings'],
+    [dom.recentToggle.querySelector('.recent-chevron'), 'chevron'],
+  ]) {
+    const svg = button ? icon(name, 'button-svg') : null;
+    if (svg) button.prepend(svg);
+  }
   applySidebar();
   renderStatusLeft();
   renderWelcome();
@@ -2050,9 +2764,13 @@ async function start() {
   api.about().then(renderVersion, (err) => console.warn('version', err));
   await refreshOverview();
   // Start on the most recently used workspace, so its git status shows right away.
+  // (Only if it's showing: it may be in a closed folder.)
   if (state.selected === null && state.overview?.workspaces.length) {
-    state.selected = state.overview.workspaces[0].name;
-    renderSidebar();
+    const name = state.overview.workspaces[0].name;
+    if (workspaceItemByName(name)) {
+      state.selected = name;
+      updateSelection();
+    }
   }
   wireEvents();
   startTimers();

@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 5              │ No sessions yet
+ + New workspace           │
+ ▸ learning               1│
+ ▾ work                   3│  CLI Workspaces
+   ▾ clients              2│
+     </> a-workspace-w… now│  Pick a workspace on the left and press Enter to open a
+     ⚑   acme           now│  shell or a CLI in it.
+›  ★   api              now│  Or press Ctrl+] then n to start a session in any folder.
+ >_  docs               now│
+                           │  Ctrl+] then ? shows every command. Sessions are the real
+                           │  CLIs, untouched.
+                           │
+                           │
+                           │
+                           │
+ ↑↓ choose · Enter open · ←→ folders · a new workspace · q quit · Ctrl+] ? help

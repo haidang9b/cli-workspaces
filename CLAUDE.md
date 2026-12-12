@@ -7,10 +7,10 @@ Guidance for Claude Code when working in this repository.
 **CLI Workspaces** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`cliws`, which also has an in-terminal TUI) and a **desktop window** (`cliws-app`, Tauri). It has five features:
 
 1. **Terminal manager** (done), in two forms sharing one core:
-   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left with a **+ New workspace** button, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces.
+   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left as a tree of folders with a **+ New workspace** button, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces and folders. Rounded corners throughout, and a Settings dialog for the window backdrop (Mica / Acrylic) with an opacity slider and the default folder color. **Open folder** (Ctrl+Shift+O) opens any folder without saving it; such folders show under Recent folders.
    - **TUI** (`cliws tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
    Tabs show which session is waiting for input.
-2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
+2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
@@ -81,11 +81,13 @@ A task is done only when `build.cmd check` passes.
 cliws doctor [--json]                 # installed CLIs, versions, config + session paths
 cliws run [tool] [-p PROFILE] [-w WORKSPACE] [-- <args passed to the tool>]
 cliws profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K=V] [--arg A] [--force] | rm <n>
-cliws ws list | show <n> | icons | colors | layouts
-cliws ws add <n> [DIR] [--icon I] [--color C] [--layout L] [--pane P]...
-cliws ws set <n> [--dir] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
+cliws ws list [FOLDER] | show <n> | icons | colors | layouts
+cliws ws add <n> [DIR] [--folder F] [--icon I] [--color C] [--layout L] [--pane P]...
+cliws ws set <n> [--dir] [--folder F|--no-folder] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
 #   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile>, one per pane
 cliws ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
+cliws folder list | add <path> [--color C] | set <path> --color C|--no-color | rename <old> <new> | rm <path>
+cliws folder default-color [C|--none]       # color of folders without one of their own
 cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
@@ -115,7 +117,8 @@ src/
   adapters/      # mod.rs (ToolId, Adapter trait, all()/get()), claude.rs, copilot.rs, gemini.rs, codex.rs
   detect.rs      # find a binary on PATH (PATHEXT-aware), run `<tool> --version` with a timeout
   doctor.rs      # `cliws doctor`
-  config.rs      # Config, Profile, Workspace; validation (refuses secrets); toml_edit writer
+  config.rs      # Config, Profile, Workspace, Folder, Appearance; validation (refuses secrets); toml_edit writer
+  folders.rs     # `cliws folder ...`: folder tree order (shared by CLI, TUI, window), create/rename/remove
   launcher.rs    # `cliws run`: plan() builds a LaunchSpec (pure, testable), run() spawns it.
                  #   Launch = what a session runs (shell | tool + profile); label "claude:work" <-> FromStr
   layout.rs      # Layout presets a workspace can save (single, columns, rows, main-side, grid) + pane counts
@@ -125,7 +128,7 @@ src/
   icon.rs        # built-in one-color icons (drawn in the workspace color) + custom text
   term.rs        # colored output for plain commands (ANSI on Windows, NO_COLOR, TTY check)
   git.rs         # read-only git: status (branch, ahead/behind, counts) + repo_info (root, remote, subdir)
-  state.rs       # state.json in the data dir: when each workspace was last used (recent list)
+  state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders
   pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
                  #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
   tui/           # mod.rs: terminal setup/restore, input thread, event loop
@@ -258,6 +261,14 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
   Tauri keeps edge resizing and the shadow for frameless windows on Windows.
 - App shortcuts are Ctrl+Shift+letter (like Windows Terminal) plus Ctrl+Tab / Ctrl+1-9, handled in a
   capture-phase listener so the terminal never sees them. Ctrl+C copies only when there's a selection.
+- Folders: the sidebar is `overview.tree` (from `folders::tree`) minus the contents of closed folders (closed
+  set in localStorage). Workspaces and folders can be dragged onto folders; HTML5 drag and drop needs
+  `dragDropEnabled: false` in tauri.conf.json (Tauri's file drop would take the events on Windows).
+- See-through window: tauri.conf.json has `transparent: true`; `api::apply_backdrop` turns Mica / Acrylic on
+  and clears the webview's own background (an opaque one when there's no backdrop, so nothing flashes at
+  start). The page paints only the big surfaces with `--alpha` (each once, so it never stacks); menus and
+  dialogs stay solid. Terminals then draw no background (`setSeeThrough` in terminals.js), and style.css clears
+  the black that xterm.css puts behind the canvas.
 - Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
   `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in
   the workspace's layout; never on its own. Only the focused pane is marked seen (plus every pane for a few

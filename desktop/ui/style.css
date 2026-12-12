@@ -4,8 +4,13 @@
 /* ------------------------------------------------------------------ theme */
 
 :root {
-  --bg: #16181d;
-  --panel: #1b1e24;
+  /* Background opacity over the window's backdrop (Settings): 1 is solid. Only the big
+     surfaces (title bar, sidebar, main area, terminal card, status bar) use it, each
+     painted once, so it never stacks. Menus and dialogs stay solid. */
+  --alpha: 1;
+  --bg: rgb(22 24 29 / var(--alpha));
+  --panel: rgb(27 30 36 / var(--alpha));
+  --titlebar: rgb(18 20 24 / var(--alpha));
   --panel-2: #23272f;
   --border: #2a2f38;
   --text: #d7dae0;
@@ -29,10 +34,16 @@
   --danger-hover: #ef4444;
   --hover-tint: rgba(255, 255, 255, 0.07);
   --press-tint: rgba(255, 255, 255, 0.11);
+  --row-hover: rgba(255, 255, 255, 0.05);    /* sidebar rows and tabs: tints, so they work see-through */
+  --row-selected: rgba(255, 255, 255, 0.085);
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
-  --radius: 6px;
+  /* Rounded corners: small controls, rows and buttons, cards, dialogs. */
+  --radius-sm: 5px;
+  --radius: 7px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
 
@@ -67,6 +78,11 @@ body {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* With a backdrop, the regions paint their own translucent backgrounds. */
+body.see-through {
+  background: transparent;
 }
 
 button,
@@ -105,7 +121,7 @@ kbd {
   background: var(--panel-2);
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 /* Thin dark scrollbars everywhere. */
@@ -238,7 +254,7 @@ button.danger:focus-visible {
   color: var(--text-dim);
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .icon-button:hover:not(:disabled) {
@@ -271,10 +287,31 @@ button.danger:focus-visible {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   height: 36px;
-  padding: 0 12px 0 14px;
+  padding: 0 8px 0 14px;
+}
+
+.sidebar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.sidebar-tool {
+  width: 26px;
+  height: 26px;
+}
+
+.button-svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sidebar-title {
@@ -310,6 +347,7 @@ button.danger:focus-visible {
   color: var(--text-dim);
   background: transparent;
   border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
 }
 
 .new-workspace:hover:not(:disabled) {
@@ -343,18 +381,19 @@ button.danger:focus-visible {
   gap: 8px;
   height: 30px;
   margin-bottom: 1px;
-  padding: 0 3px 0 10px;
+  /* Indented by depth in the folder tree. */
+  padding: 0 3px 0 calc(10px + var(--depth, 0) * 14px);
   border-radius: var(--radius);
   cursor: pointer;
   transition: background-color 0.1s;
 }
 
 .workspace-item:hover {
-  background: var(--panel-2);
+  background: var(--row-hover);
 }
 
 .workspace-item.selected {
-  background: var(--panel-3);
+  background: var(--row-selected);
 }
 
 /* A short bar in the workspace's color marks the selected row. */
@@ -434,6 +473,7 @@ button.danger:focus-visible {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--panel);
 }
 
 /* --------------------------------------------------------------- tab bar */
@@ -441,11 +481,9 @@ button.danger:focus-visible {
 .tabbar {
   flex: none;
   display: flex;
-  align-items: stretch;
-  height: 36px;
-  background: var(--panel);
-  /* The bottom line is a shadow so the active tab can cover it. */
-  box-shadow: inset 0 -1px 0 var(--border);
+  align-items: center;
+  height: 38px;
+  padding-left: 8px;
 }
 
 .tabs {
@@ -484,11 +522,11 @@ button.danger:focus-visible {
   flex: 0 1 auto;
   min-width: 84px;
   max-width: 220px;
-  height: 100%;
+  height: 28px;
+  margin-right: 3px;
   padding: 0 4px 0 12px;
   color: var(--text-dim);
-  border-right: 1px solid var(--border);
-  box-shadow: inset 0 -1px 0 var(--border);
+  border-radius: var(--radius);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.12s, color 0.12s;
@@ -496,24 +534,24 @@ button.danger:focus-visible {
 
 .tab:hover {
   color: var(--text);
-  background: var(--panel-2);
+  background: var(--row-hover);
 }
 
-/* Raised and joined to the terminal below, with a top line in the
-   workspace's color. */
+/* A raised pill with a short line in the workspace's color under it. */
 .tab.active {
   color: var(--text);
-  background: var(--bg);
-  box-shadow: none;
+  background: var(--row-selected);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .tab.active::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
   height: 2px;
+  border-radius: 2px;
   background: var(--ws-color, var(--accent));
 }
 
@@ -574,7 +612,7 @@ button.danger:focus-visible {
   width: 20px;
   height: 20px;
   font-size: 15px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   opacity: 0;
 }
 
@@ -586,13 +624,18 @@ button.danger:focus-visible {
 
 /* -------------------------------------------------------------- terminals */
 
+/* The terminals sit in a rounded card. Everything inside it is transparent, so its
+   background is painted once (and stays even when see-through). */
 .terminal-host {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  margin: 0 8px 8px;
   overflow: hidden;
   background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 
 .terminal-pane {
@@ -600,9 +643,9 @@ button.danger:focus-visible {
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: 6px 4px 4px 10px;
+  padding: 8px 4px 4px 10px;
   overflow: hidden;
-  background: var(--bg);
+  background: transparent;
 }
 
 .xterm-mount {
@@ -699,11 +742,23 @@ button.danger:focus-visible {
 
 /* ------------------------------------------------------------------ panes */
 
-/* One view per tab; its background shows through the gaps between panes. */
+/* One view per tab. In a split tab, each pane is a rounded box with a gap around it. */
 .tab-view {
   position: absolute;
   inset: 0;
-  background: var(--border);
+}
+
+.tab-view.multi {
+  inset: 5px;
+}
+
+.tab-view.multi .split-pane {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.tab-view.multi .split-pane.focused {
+  border-color: var(--border-strong);
 }
 
 .tab-view[hidden] {
@@ -717,7 +772,6 @@ button.danger:focus-visible {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
 }
 
 .split-pane > .terminal-pane {
@@ -1132,10 +1186,10 @@ button.danger:focus-visible {
   min-width: 220px;
   max-width: min(440px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
-  padding: 4px;
+  padding: 5px;
   background: var(--elevated);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   animation: td-pop 0.1s var(--ease);
 }
@@ -1276,7 +1330,7 @@ button.danger:focus-visible {
   max-height: 100%;
   background: var(--elevated);
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.35);
   animation: td-rise 0.16s var(--ease);
 }
@@ -1336,7 +1390,7 @@ button.danger:focus-visible {
   padding: 12px 20px;
   background: rgba(0, 0, 0, 0.12);
   border-top: 1px solid var(--border);
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }
 
 .dialog-error {
@@ -1680,7 +1734,7 @@ button.danger:focus-visible {
   align-items: stretch;
   min-width: 0;
   height: 34px;
-  background: #121418;
+  background: var(--titlebar);
   border-bottom: 1px solid var(--border);
   user-select: none;
   -webkit-user-select: none;
@@ -1966,7 +2020,8 @@ body.window-inactive .window-control:not(:hover) {
   color: var(--text-dim);
 }
 
-.layout-pane-select {
+.layout-pane-select,
+.folder-select {
   flex: 1 1 auto;
   min-width: 0;
   height: 30px;
@@ -1980,19 +2035,23 @@ body.window-inactive .window-control:not(:hover) {
   transition: border-color 0.12s, box-shadow 0.12s;
 }
 
-.layout-pane-select:hover {
+.layout-pane-select:hover,
+.folder-select:hover {
   border-color: var(--border-hover);
 }
 
 .layout-pane-select:focus,
-.layout-pane-select:focus-visible {
+.layout-pane-select:focus-visible,
+.folder-select:focus,
+.folder-select:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .layout-pane-select option,
-.layout-pane-select optgroup {
+.layout-pane-select optgroup,
+.folder-select option {
   color: var(--text);
   background: var(--elevated);
 }
@@ -2005,4 +2064,350 @@ body.window-inactive .window-control:not(:hover) {
   .layout-pane-select {
     transition: none;
   }
+}
+
+/* ---------------------------------------------------------- sidebar folders */
+
+.folder-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  margin-bottom: 1px;
+  padding: 0 3px 0 calc(6px + var(--depth, 0) * 14px);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.1s;
+}
+
+.folder-item:hover {
+  background: var(--row-hover);
+}
+
+.folder-item.selected {
+  background: var(--row-selected);
+}
+
+.folder-item.selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--folder-color, var(--accent));
+}
+
+.workspace-list:focus-visible .folder-item.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.folder-chevron {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 14px;
+  color: var(--text-faint);
+}
+
+.chevron-svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(90deg);
+  transition: transform 0.12s var(--ease);
+}
+
+.folder-item.collapsed .chevron-svg {
+  transform: none;
+}
+
+.folder-icon,
+.recent-icon {
+  flex: none;
+  display: inline-flex;
+  margin-right: 4px;
+  color: var(--folder-color, var(--text-dim));
+}
+
+.folder-svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  fill-opacity: 0.18;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--folder-color, var(--text));
+}
+
+.folder-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  background: var(--hover-tint);
+  border-radius: 8px;
+}
+
+.folder-count:empty {
+  display: none;
+}
+
+.folder-item:hover .ws-more,
+.folder-item.selected .ws-more {
+  opacity: 1;
+}
+
+/* Dragging workspaces and folders onto folders, or onto empty space (the top level). */
+.workspace-item.dragging,
+.folder-item.dragging {
+  opacity: 0.4;
+}
+
+.folder-item.drop-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.55);
+}
+
+.workspace-list.drop-top {
+  background: rgba(45, 212, 191, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.35);
+  border-radius: var(--radius-lg);
+}
+
+/* ------------------------------------------------------------ recent folders */
+
+.recent-section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 40%;
+  padding: 4px 6px 6px;
+  border-top: 1px solid var(--border);
+}
+
+.recent-toggle {
+  justify-content: flex-start;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+}
+
+.recent-toggle:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+
+.recent-chevron {
+  display: inline-flex;
+  color: var(--text-faint);
+}
+
+.recent-chevron .button-svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.6;
+  transform: rotate(90deg);
+  transition: transform 0.12s var(--ease);
+}
+
+.recent-section.closed .recent-chevron .button-svg {
+  transform: none;
+}
+
+.recent-section.closed .recent-list {
+  display: none;
+}
+
+.recent-list {
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 3px 0 10px;
+  color: var(--text-dim);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.recent-item:hover,
+.recent-item:focus-visible {
+  color: var(--text);
+  background: var(--row-hover);
+  outline: none;
+}
+
+.recent-item:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.recent-icon {
+  margin-right: 0;
+  color: var(--text-faint);
+}
+
+.recent-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.recent-item:hover .ws-more,
+.recent-item:focus-visible .ws-more {
+  opacity: 1;
+}
+
+.recent-item.missing .recent-name {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+/* -------------------------------------------------- folder and settings forms */
+
+.dialog-folder {
+  width: min(460px, 100%);
+}
+
+.dialog-settings {
+  width: min(540px, 100%);
+}
+
+.folder-select {
+  width: 100%;
+}
+
+.folder-preview .preview-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-preview .preview-name {
+  font-weight: 600;
+}
+
+.backdrop-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.backdrop-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  height: auto;
+  padding: 7px 7px 9px;
+  text-align: left;
+  white-space: normal;
+  background: var(--bg);
+  border-radius: var(--radius-lg);
+}
+
+.backdrop-choice[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.backdrop-sample {
+  height: 46px;
+  margin-bottom: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+
+.backdrop-none .backdrop-sample {
+  background: #16181d;
+}
+
+.backdrop-mica .backdrop-sample {
+  background:
+    linear-gradient(rgba(22, 24, 29, 0.55), rgba(22, 24, 29, 0.55)),
+    linear-gradient(135deg, #36507a, #5a3f73 55%, #2e5f63);
+}
+
+.backdrop-acrylic .backdrop-sample {
+  background:
+    linear-gradient(rgba(22, 24, 29, 0.45), rgba(22, 24, 29, 0.45)),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 10px, transparent 10px 22px),
+    linear-gradient(135deg, #2f6f8f, #6b4b8f);
+}
+
+.backdrop-name {
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.backdrop-detail {
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-faint);
+}
+
+.opacity-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.opacity-range {
+  flex: 1 1 auto;
+  accent-color: var(--accent);
+}
+
+.opacity-range:disabled {
+  opacity: 0.45;
+}
+
+.opacity-value {
+  min-width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.opacity-value.off {
+  color: var(--text-faint);
+}
+
+/* xterm.css paints the viewport black behind the terminal's canvas. A see-through
+   terminal has no background of its own, so that black would show: clear it. */
+body.see-through .xterm .xterm-viewport {
+  background-color: transparent !important;
 }

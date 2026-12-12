@@ -17,6 +17,8 @@
         "minHeight": 440,
         "backgroundColor": "#16181d",
         "decorations": false,
+        "transparent": true,
+        "dragDropEnabled": false,
         "shadow": true
       }
     ],

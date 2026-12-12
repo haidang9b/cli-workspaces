@@ -62,6 +62,12 @@ fn main() {
             api::overview,
             api::save_workspace,
             api::remove_workspace,
+            api::move_workspace,
+            api::save_folder,
+            api::remove_folder,
+            api::forget_dir,
+            api::preview_backdrop,
+            api::save_appearance,
             api::pick_folder,
             api::git_status,
             api::open_session,
@@ -73,6 +79,13 @@ fn main() {
             api::quit,
         ])
         .setup(|app| {
+            // The saved backdrop (Mica, Acrylic) shows through the page's background.
+            if let Some(window) = app.get_webview_window("main") {
+                let backdrop = api::saved_backdrop(&app.state::<Desktop>().paths);
+                if let Err(err) = api::apply_backdrop(&window, backdrop) {
+                    tracing::warn!(%err, "couldn't set the window backdrop");
+                }
+            }
             let handle = app.handle().clone();
             thread::Builder::new()
                 .name("session-exits".into())

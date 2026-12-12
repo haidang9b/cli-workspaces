@@ -23,6 +23,27 @@ const ICONS = {
     ['rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
     ['path', { d: 'M8 2.5v11M8 8h6.5' }],
   ],
+  // A folder of workspaces in the sidebar.
+  folder: [['path', { d: 'M1.5 4A1.5 1.5 0 0 1 3 2.5h3.2l1.6 1.6H13a1.5 1.5 0 0 1 1.5 1.5V12a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z' }]],
+  // An open folder: open a folder on disk without saving it.
+  folderOpen: [
+    ['path', { d: 'M1.5 12V4A1.5 1.5 0 0 1 3 2.5h3.2l1.6 1.6H12a1.5 1.5 0 0 1 1.5 1.5V7' }],
+    ['path', { d: 'M1.5 12.4 3.6 7.5h11l-2.1 5.4a1 1 0 0 1-.9.6H2.4a.9.9 0 0 1-.9-1.1z' }],
+  ],
+  // A folder with a plus: a new sidebar folder.
+  folderPlus: [
+    ['path', { d: 'M1.5 4A1.5 1.5 0 0 1 3 2.5h3.2l1.6 1.6H13a1.5 1.5 0 0 1 1.5 1.5V12a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z' }],
+    ['path', { d: 'M8 6.6v4.6M5.7 8.9h4.6' }],
+  ],
+  // A chevron pointing right; turned down (by CSS) when a folder is open.
+  chevron: [['path', { d: 'M6 3.8 10.2 8 6 12.2' }]],
+  // Settings: three sliders.
+  settings: [
+    ['path', { d: 'M2 4h5.2M10.8 4H14M2 8h1.7M7.3 8H14M2 12h6.7M12.3 12H14' }],
+    ['circle', { cx: 9, cy: 4, r: 1.8 }],
+    ['circle', { cx: 5.5, cy: 8, r: 1.8 }],
+    ['circle', { cx: 10.5, cy: 12, r: 1.8 }],
+  ],
   // Repository: a book.
   repo: [
     ['path', { d: 'M12.5 11.5V1.5H5A1.5 1.5 0 0 0 3.5 3v10A1.5 1.5 0 0 0 5 14.5h7.5v-3H5A1.5 1.5 0 0 0 3.5 13' }],

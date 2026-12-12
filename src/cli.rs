@@ -44,6 +44,9 @@ pub enum Command {
     /// Saved folders you work in, each with a name, icon and color
     #[command(visible_alias = "ws")]
     Workspace(WorkspaceArgs),
+    /// Folders that group your workspaces, such as work/ and learning/ (nested ok)
+    #[command(subcommand)]
+    Folder(FolderCommand),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -117,8 +120,12 @@ pub struct WorkspaceArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkspaceCommand {
-    /// List workspaces, most recently used first, with repository and git branch
-    List,
+    /// List workspaces as a tree of folders, most recently used first, with
+    /// repository and git branch
+    List {
+        /// Only this folder (and the folders inside it)
+        folder: Option<String>,
+    },
     /// Show one workspace: folder, icon, color, layout, repository, branch
     Show { name: String },
     /// Preview the built-in icons
@@ -133,6 +140,10 @@ pub enum WorkspaceCommand {
         name: String,
         /// Folder to save; defaults to the current folder
         dir: Option<PathBuf>,
+        /// Put it in this folder of the workspace tree, such as work or work/clients
+        /// (made if needed; see `cliws folder`)
+        #[arg(long)]
+        folder: Option<String>,
         /// Built-in icon name (see `ws icons`), or your own 1-8 characters / emoji
         #[arg(long)]
         icon: Option<String>,
@@ -147,11 +158,18 @@ pub enum WorkspaceCommand {
         #[arg(long = "pane", value_name = "PROGRAM")]
         panes: Vec<Launch>,
     },
-    /// Change a workspace's folder, icon, color or layout
+    /// Change a workspace's folder on disk, place in the tree, icon, color or layout
     Set {
         name: String,
+        /// Point it at another folder on disk
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Move it to this folder of the workspace tree, such as work/clients
+        #[arg(long, conflicts_with = "no_folder")]
+        folder: Option<String>,
+        /// Move it out of its folder, to the top level
+        #[arg(long)]
+        no_folder: bool,
         #[arg(long, conflicts_with = "no_icon")]
         icon: Option<String>,
         #[arg(long, conflicts_with = "no_color")]
@@ -186,6 +204,42 @@ pub enum WorkspaceCommand {
         /// Open the shell in this console instead of a new tab
         #[arg(long)]
         here: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FolderCommand {
+    /// List folders as a tree, with how many workspaces each holds
+    List,
+    /// Make a folder, such as work or work/clients (the ones above it too)
+    Add {
+        /// Folder path: names separated by '/'
+        path: String,
+        /// Color name (see `ws colors`) or #RRGGBB; folders inside it take it too
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Change a folder's color
+    Set {
+        path: String,
+        #[arg(long, conflicts_with = "no_color")]
+        color: Option<String>,
+        /// Remove its own color: it takes its parent's, or the default
+        #[arg(long)]
+        no_color: bool,
+    },
+    /// Rename or move a folder with everything in it (work/clients -> clients)
+    Rename { old: String, new: String },
+    /// Remove a folder; its workspaces and folders move up one level
+    Rm { path: String },
+    /// Show or set the color of folders without one of their own
+    DefaultColor {
+        /// Color name (see `ws colors`) or #RRGGBB; leave out to show the current one
+        #[arg(conflicts_with = "none")]
+        color: Option<String>,
+        /// No default color: such folders use the normal text color
+        #[arg(long)]
+        none: bool,
     },
 }
 

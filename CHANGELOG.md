@@ -10,6 +10,21 @@ Until 1.0, each milestone bumps the minor version (M3 session history will be
 
 ## 0.2.0 (unreleased)
 
+- **Folders**: group workspaces in folders such as `work/` and `learning/`,
+  nested up to 8 levels deep. They're config-only, like bookmark
+  folders, and the CLI (`cliws folder ...`, `ws add/set --folder`, `ws list`
+  as a tree), the TUI and the window share them. A folder's color is inherited
+  by the folders inside it; a default folder color covers the rest. In the
+  window: a collapsible tree, drag and drop, and a folder dialog.
+- **Open any folder** without saving it as a workspace (Ctrl+Shift+O, or the
+  button next to Workspaces). Recently opened folders are listed in the
+  sidebar and in the + menu, and can be saved as workspaces later.
+- **Settings** (Ctrl+,): a Mica or Acrylic backdrop behind the window, how
+  opaque its background is, and the default folder color. Saved in
+  `config.toml` under `[appearance]`.
+- **Rounded corners**: the terminals sit in a rounded card, tabs are pills,
+  split panes are rounded boxes, and menus and dialogs are rounder.
+
 - **New name: CLI Workspaces** (was termdock). The command is `cliws` and the
   window `cliws-app`. Config and data moved to `%APPDATA%\cli-workspaces` and
   `%LOCALAPPDATA%\cli-workspaces`: copy the old `termdock` folders there to

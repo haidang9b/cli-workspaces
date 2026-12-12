@@ -1,4 +1,5 @@
-// Menus, confirmations and the workspace form. See README.md for the API.
+// Menus, confirmations, the workspace and folder forms, and settings. See
+// README.md for the API.
 //
 // Everything renders into #overlay-root. Workspace names, folders and error
 // strings are untrusted, so the DOM is built with createElement/textContent
@@ -9,11 +10,15 @@
 // form) sits on top of it until it closes. Only the top overlay gets keys, and
 // focus can't leave it.
 
+import { icon } from './icons.js';
+
 const EDGE = 8; // keep menus this far from the window edges
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_ICON_CHARS = 8; // same limit as the backend (config::MAX_ICON_CHARS)
 const NAME_HINT = 'Letters, digits, - and _';
+const MAX_FOLDER_CHARS = 40; // same limit as the backend (config::MAX_FOLDER_CHARS)
+const TOP_LEVEL = 'None (top level)';
 const FALLBACK_ERROR = 'Something went wrong.';
 const LAYOUT_HINT = 'Opening this workspace starts these panes. With 1 pane and Shell, it just opens a shell.';
 const MAX_PANES = 9; // sanity cap on a layout's pane count from the backend
@@ -301,7 +306,15 @@ export function confirmDialog({
  * cancelled. `save` is the authority on what's valid: when it rejects, its
  * message is shown and the dialog stays open.
  */
-export function workspaceDialog({ overview = null, existing = null, defaultDir = '', pickFolder = null, save } = {}) {
+export function workspaceDialog({
+  overview = null,
+  existing = null,
+  defaultDir = '',
+  defaultName = '',
+  defaultFolder = null,
+  pickFolder = null,
+  save,
+} = {}) {
   return new Promise((resolve) => {
     const icons = (Array.isArray(overview?.icons) ? overview.icons : []).filter((icon) => icon && icon.name);
     const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((color) => color && color.name);
@@ -343,14 +356,18 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     const nameHint = hint(`${base}-name-hint`, nameInput);
     body.append(field('Name', nameInput.id, nameInput, nameHint));
 
-    // Folder
+    // Where it shows in the sidebar: a folder, or the top level.
+    const folderSelect = folderChoice(`${base}-folder`, overview, existing ? existing.folder : defaultFolder);
+    body.append(field('In folder', folderSelect.id, folderSelect));
+
+    // The folder on disk
     const dirInput = textInput(`${base}-dir`, { mono: true, placeholder: 'Full path of the folder' });
     const browseButton = attrs(make('button', 'browse', 'Browse…'), { type: 'button', title: 'Choose a folder' });
     browseButton.hidden = typeof pickFolder !== 'function';
     const dirRow = make('div', 'field-row');
     dirRow.append(dirInput, browseButton);
     const dirHint = hint(`${base}-dir-hint`, dirInput);
-    body.append(field('Folder', dirInput.id, dirRow, dirHint));
+    body.append(field('Path', dirInput.id, dirRow, dirHint));
 
     // Icon: None + built-ins (drawn in the chosen color) + custom text.
     const iconGrid = attrs(make('div', 'icon-grid'), { role: 'group', 'aria-labelledby': `${base}-icon-label` });
@@ -453,7 +470,7 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
       const wanted = String(text).trim().toLowerCase();
       return icons.find((icon) => String(icon.name).toLowerCase() === wanted) ?? null;
     };
-    nameInput.value = existing?.name ?? '';
+    nameInput.value = existing?.name ?? (defaultName || '');
     dirInput.value = existing?.dir ?? defaultDir ?? '';
     if (existing?.icon) {
       const builtIn = builtInFor(existing.icon);
@@ -620,6 +637,7 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
         original: existing?.name ?? null,
         name: nameInput.value.trim(),
         dir: dirInput.value.trim(),
+        folder: folderSelect.value || null,
         icon: iconName ?? (iconText() || null),
         color: colorName ?? normalizeHex(colorCustom.value),
         layout: currentLayout().id,
@@ -655,6 +673,7 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
 
     // --- Events --------------------------------------------------------------
     nameInput.addEventListener('input', changed);
+    folderSelect.addEventListener('change', changed);
     dirInput.addEventListener('input', changed);
     iconCustom.addEventListener('input', () => {
       iconName = null;
@@ -790,6 +809,548 @@ export function workspaceDialog({ overview = null, existing = null, defaultDir =
     nameInput.focus();
     if (editing) nameInput.select();
   });
+}
+
+// ---------------------------------------------------------------------------
+// Folder form
+
+/**
+ * Create or edit a sidebar folder. Resolves true once `save({ original, path, color })`
+ * succeeded, false when cancelled. `parent` is where a new folder goes (null: the top level).
+ * Editing can rename the folder and move it into another one.
+ */
+export function folderDialog({ overview = null, existing = null, parent = null, save } = {}) {
+  return new Promise((resolve) => {
+    const base = `td-folder-${++nextId}`;
+    const editing = Boolean(existing);
+    const folders = folderList(overview);
+    let closed = false;
+    let saving = false;
+    let touchedName = false;
+
+    const backdrop = make('div', 'backdrop');
+    const form = attrs(make('form', 'dialog dialog-folder'), {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': `${base}-title`,
+      tabindex: '-1',
+      novalidate: true,
+      autocomplete: 'off',
+    });
+    const header = make('div', 'dialog-header');
+    header.append(attrs(make('h2', 'dialog-title', editing ? 'Edit folder' : 'New folder'), { id: `${base}-title` }));
+    const body = make('div', 'dialog-body');
+
+    const nameInput = textInput(`${base}-name`, { maxLength: MAX_FOLDER_CHARS, placeholder: 'e.g. work' });
+    const nameHint = hint(`${base}-name-hint`, nameInput);
+    body.append(field('Name', nameInput.id, nameInput, nameHint));
+
+    // A folder can't go inside itself.
+    const own = existing?.path ?? null;
+    const inside = (path) => own !== null && (path === own || path.startsWith(`${own}/`));
+    const parentSelect = folderChoice(`${base}-parent`, overview, existing ? existing.parent : parent, inside);
+    body.append(field('Inside', parentSelect.id, parentSelect));
+
+    const inherited = () => {
+      const above = folders.find((folder) => folder.path === parentSelect.value);
+      return normalizeHex(above?.hex) ?? normalizeHex(overview?.appearance?.folderHex);
+    };
+    const color = colorChooser({
+      base: `${base}-color`,
+      overview,
+      initial: existing?.color ?? null,
+      noneLabel: 'Auto',
+      noneTitle: "No color of its own: the parent folder's, or the default folder color",
+      onChange: () => changed(),
+    });
+    body.append(color.field);
+
+    const previewIcon = make('span', 'preview-icon');
+    const folderIcon = icon('folder', 'folder-svg');
+    if (folderIcon) previewIcon.append(folderIcon);
+    const previewName = make('span', 'preview-name');
+    const preview = attrs(make('div', 'ws-preview folder-preview'), { 'aria-labelledby': `${base}-preview-label` });
+    preview.append(previewIcon, previewName);
+    body.append(group('Preview', `${base}-preview-label`, preview));
+    body.append(make('div', 'field-hint', 'Folders only group workspaces in the sidebar; nothing on disk changes.'));
+
+    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    errorBox.hidden = true;
+    body.append(errorBox);
+
+    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(make('button', 'primary', editing ? 'Save' : 'Create'), { type: 'submit' });
+    const actions = make('div', 'dialog-actions');
+    actions.append(cancelButton, saveButton);
+    form.append(header, body, actions);
+    backdrop.append(form);
+
+    nameInput.value = existing?.name ?? '';
+
+    const nameError = () => {
+      const name = nameInput.value.trim();
+      if (!name) return touchedName ? 'Enter a name.' : null;
+      if ([...name].length > MAX_FOLDER_CHARS) return `At most ${MAX_FOLDER_CHARS} characters.`;
+      if (/[\\/]/.test(name)) return 'No / or \\ in a name: pick the folder it goes in under Inside.';
+      // eslint-disable-next-line no-control-regex
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(name) || name === '.' || name === '..') return 'Pick another name.';
+      return null;
+    };
+    const path = () => (parentSelect.value ? `${parentSelect.value}/${nameInput.value.trim()}` : nameInput.value.trim());
+
+    const update = () => {
+      const hex = color.hex() ?? inherited();
+      if (hex) form.style.setProperty('--ws-color', hex);
+      else form.style.removeProperty('--ws-color');
+      const name = nameInput.value.trim();
+      previewName.textContent = name || 'name';
+      previewName.classList.toggle('placeholder', !name);
+      showHint(nameHint, nameInput, nameError(), name ? `Saved as ${path()}` : null);
+      color.update();
+      saveButton.disabled = saving || !name || Boolean(nameError() || color.error());
+      cancelButton.disabled = saving;
+    };
+    const showError = (text) => {
+      errorBox.textContent = text || FALLBACK_ERROR;
+      errorBox.hidden = false;
+    };
+    const changed = () => {
+      errorBox.hidden = true;
+      update();
+    };
+
+    const trySave = async () => {
+      if (saving || closed) return;
+      touchedName = true;
+      color.touch();
+      update();
+      if (nameError()) {
+        nameInput.focus();
+        return;
+      }
+      if (color.error()) {
+        color.focus();
+        return;
+      }
+      saving = true;
+      form.setAttribute('aria-busy', 'true');
+      update();
+      let failure = null;
+      try {
+        if (typeof save !== 'function') throw new Error('Saving is not available.');
+        await save({ original: own, path: path(), color: color.value() });
+      } catch (error) {
+        failure = errorText(error);
+      }
+      saving = false;
+      if (closed) return;
+      form.removeAttribute('aria-busy');
+      if (failure === null) {
+        entry.close(true);
+        return;
+      }
+      showError(failure);
+      update();
+      nameInput.focus({ preventScroll: true });
+    };
+
+    nameInput.addEventListener('input', changed);
+    parentSelect.addEventListener('change', changed);
+    cancelButton.addEventListener('click', () => {
+      if (!saving) entry.close(false);
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      trySave();
+    });
+    backdrop.addEventListener('mousedown', (event) => {
+      if (event.target === backdrop) event.preventDefault();
+    });
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: form,
+      done: (value) => {
+        closed = true;
+        resolve(value);
+      },
+      close: (value) => finish(entry, value),
+      onKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        const key = String(event.key ?? '');
+        if (key === 'Escape') {
+          if (!saving) entry.close(false);
+        } else if (key === 'Tab') {
+          trapTab(event, form);
+        } else if (key === 'Enter' && !event.altKey && !event.shiftKey) {
+          const target = event.target;
+          const inText = target instanceof HTMLInputElement && target.type === 'text';
+          if (!inText && target !== form && !event.ctrlKey && !event.metaKey) return;
+          trySave();
+        } else {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+
+    update();
+    open(entry);
+    nameInput.focus();
+    if (editing) nameInput.select();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+
+const BACKDROPS = [
+  { id: 'none', name: 'None', detail: 'A solid window' },
+  { id: 'mica', name: 'Mica', detail: 'Your wallpaper, blurred (Windows 11)' },
+  { id: 'acrylic', name: 'Acrylic', detail: 'What is behind the window, blurred' },
+];
+
+/**
+ * Appearance settings: the window's backdrop and opacity, and the default folder color.
+ * `preview({ backdrop, opacity })` is called on every change so the window can show it;
+ * resolves true once `save({ folderColor, backdrop, opacity })` succeeded, false when
+ * cancelled (the caller then puts the saved look back).
+ */
+export function settingsDialog({ overview = null, preview = null, save } = {}) {
+  return new Promise((resolve) => {
+    const base = `td-settings-${++nextId}`;
+    const appearance = overview?.appearance ?? {};
+    const minOpacity = clamp(Number(appearance.minOpacity) || 20, 5, 100);
+    const supported = { none: true, mica: appearance.mica !== false, acrylic: appearance.acrylic !== false };
+    let backdropId = BACKDROPS.some((b) => b.id === appearance.backdrop) ? appearance.backdrop : 'none';
+    let closed = false;
+    let saving = false;
+
+    const backdrop = make('div', 'backdrop');
+    const form = attrs(make('form', 'dialog dialog-settings'), {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': `${base}-title`,
+      tabindex: '-1',
+      novalidate: true,
+      autocomplete: 'off',
+    });
+    const header = make('div', 'dialog-header');
+    header.append(attrs(make('h2', 'dialog-title', 'Settings'), { id: `${base}-title` }));
+    const body = make('div', 'dialog-body');
+
+    // Backdrop: a radio group of three cards.
+    const backdropGroup = attrs(make('div', 'backdrop-choices'), {
+      role: 'radiogroup',
+      'aria-labelledby': `${base}-backdrop-label`,
+    });
+    const backdropChoices = BACKDROPS.map((choice) => {
+      const button = attrs(make('button', `backdrop-choice backdrop-${choice.id}`), {
+        type: 'button',
+        role: 'radio',
+        'aria-checked': 'false',
+        tabindex: '-1',
+        title: supported[choice.id] ? choice.detail : `${choice.name} needs a newer Windows`,
+      });
+      button.disabled = !supported[choice.id];
+      const sample = make('span', 'backdrop-sample');
+      button.append(sample, make('span', 'backdrop-name', choice.name), make('span', 'backdrop-detail', choice.detail));
+      return { id: choice.id, button };
+    });
+    backdropGroup.append(...backdropChoices.map((choice) => choice.button));
+    body.append(group('Window backdrop', `${base}-backdrop-label`, backdropGroup));
+
+    // Opacity of the window's background over the backdrop.
+    const opacityInput = attrs(make('input', 'opacity-range'), {
+      id: `${base}-opacity`,
+      type: 'range',
+      min: String(minOpacity),
+      max: '100',
+      step: '1',
+    });
+    opacityInput.value = String(clamp(Number(appearance.opacity) || Number(appearance.defaultOpacity) || 80, minOpacity, 100));
+    const opacityValue = make('span', 'opacity-value');
+    const opacityRow = make('div', 'opacity-row');
+    opacityRow.append(opacityInput, opacityValue);
+    const opacityHint = make('div', 'field-hint');
+    body.append(field('Background opacity', opacityInput.id, opacityRow, opacityHint));
+
+    const color = colorChooser({
+      base: `${base}-folder-color`,
+      overview,
+      initial: appearance.folderColor ?? null,
+      noneLabel: 'None',
+      noneTitle: 'Folders without a color use the normal text color',
+      onChange: () => changed(),
+      label: 'Default folder color',
+    });
+    body.append(color.field);
+    body.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
+
+    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    errorBox.hidden = true;
+    body.append(errorBox);
+
+    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(make('button', 'primary', 'Save'), { type: 'submit' });
+    const actions = make('div', 'dialog-actions');
+    actions.append(cancelButton, saveButton);
+    form.append(header, body, actions);
+    backdrop.append(form);
+
+    const opacity = () => clamp(Math.round(Number(opacityInput.value) || 100), minOpacity, 100);
+    let lastPreview = '';
+    const sendPreview = () => {
+      const values = { backdrop: backdropId, opacity: opacity() };
+      const key = JSON.stringify(values);
+      if (key === lastPreview || typeof preview !== 'function') return;
+      lastPreview = key;
+      try {
+        preview(values);
+      } catch (error) {
+        console.warn('preview', error);
+      }
+    };
+
+    const update = () => {
+      for (const choice of backdropChoices) {
+        const checked = choice.id === backdropId;
+        choice.button.setAttribute('aria-checked', String(checked));
+        choice.button.tabIndex = checked ? 0 : -1;
+      }
+      const solid = backdropId === 'none';
+      opacityInput.disabled = solid || saving;
+      opacityValue.textContent = `${opacity()}%`;
+      opacityValue.classList.toggle('off', solid);
+      opacityHint.textContent = solid
+        ? 'Pick Mica or Acrylic to see through the window.'
+        : 'Lower shows more of the backdrop. Text stays fully opaque.';
+      color.update();
+      saveButton.disabled = saving || Boolean(color.error());
+      cancelButton.disabled = saving;
+      sendPreview();
+    };
+    const changed = () => {
+      errorBox.hidden = true;
+      update();
+    };
+    const pick = (choice) => {
+      if (choice.button.disabled) return;
+      backdropId = choice.id;
+      changed();
+    };
+    for (const choice of backdropChoices) choice.button.addEventListener('click', () => pick(choice));
+    backdropGroup.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const usable = backdropChoices.filter((choice) => !choice.button.disabled);
+      const index = usable.findIndex((choice) => choice.button === document.activeElement);
+      if (index < 0) return;
+      let target;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') target = (index - 1 + usable.length) % usable.length;
+      else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') target = (index + 1) % usable.length;
+      else return;
+      event.preventDefault();
+      pick(usable[target]);
+      usable[target].button.focus();
+    });
+    opacityInput.addEventListener('input', changed);
+
+    const trySave = async () => {
+      if (saving || closed) return;
+      color.touch();
+      update();
+      if (color.error()) {
+        color.focus();
+        return;
+      }
+      saving = true;
+      form.setAttribute('aria-busy', 'true');
+      update();
+      let failure = null;
+      try {
+        if (typeof save !== 'function') throw new Error('Saving is not available.');
+        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity() });
+      } catch (error) {
+        failure = errorText(error);
+      }
+      saving = false;
+      if (closed) return;
+      form.removeAttribute('aria-busy');
+      if (failure === null) {
+        entry.close(true);
+        return;
+      }
+      errorBox.textContent = failure;
+      errorBox.hidden = false;
+      update();
+    };
+    cancelButton.addEventListener('click', () => {
+      if (!saving) entry.close(false);
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      trySave();
+    });
+    backdrop.addEventListener('mousedown', (event) => {
+      if (event.target === backdrop) event.preventDefault();
+    });
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: form,
+      done: (value) => {
+        closed = true;
+        resolve(value);
+      },
+      close: (value) => finish(entry, value),
+      onKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        const key = String(event.key ?? '');
+        if (key === 'Escape') {
+          if (!saving) entry.close(false);
+        } else if (key === 'Tab') {
+          trapTab(event, form);
+        } else if (key === 'Enter' && !event.altKey && !event.shiftKey) {
+          const target = event.target;
+          const inText = target instanceof HTMLInputElement && target.type === 'text';
+          if (!inText && target !== form && !event.ctrlKey && !event.metaKey) return;
+          trySave();
+        } else {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+
+    update();
+    open(entry);
+    (backdropChoices.find((choice) => choice.id === backdropId)?.button ?? saveButton).focus();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Shared pieces of the folder and settings forms
+
+/** overview.folders, parents before children: [{ path, name, depth, hex, ... }]. */
+function folderList(overview) {
+  return (Array.isArray(overview?.folders) ? overview.folders : []).filter(
+    (folder) => folder && typeof folder.path === 'string' && folder.path,
+  );
+}
+
+/**
+ * A <select> of sidebar folders: "None (top level)" (value '') and every folder by its whole
+ * path. `selected` is a path or null; `exclude(path)` hides folders (a folder's own subtree).
+ */
+function folderChoice(id, overview, selected, exclude = () => false) {
+  const select = attrs(make('select', 'folder-select'), { id });
+  select.append(Object.assign(make('option', '', TOP_LEVEL), { value: '' }));
+  const folders = folderList(overview).filter((folder) => !exclude(folder.path));
+  for (const folder of folders) {
+    // The whole path, so the closed list says where it is: "work / clients".
+    const option = make('option', '', folder.path.split('/').join(' / '));
+    option.value = folder.path;
+    option.title = folder.path;
+    select.append(option);
+  }
+  // A folder that isn't in the list (it was just removed) still shows, so saving keeps it.
+  if (selected && !folders.some((folder) => folder.path === selected) && !exclude(selected)) {
+    select.append(Object.assign(make('option', '', selected), { value: selected }));
+  }
+  select.value = selected && !exclude(selected) ? selected : '';
+  return select;
+}
+
+/**
+ * Color swatches: "none" + overview.colors + a custom #RRGGBB box with a native picker.
+ * Returns { field, value(), hex(), error(), update(), touch(), focus() }; value() is a color
+ * name, "#rrggbb" or null.
+ */
+function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange, label = 'Color' }) {
+  const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((c) => c && c.name);
+  let colorName = null;
+  let touched = false;
+  const swatches = attrs(make('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-label` });
+  const choices = [{ name: null, hex: null, button: choiceButton('swatch choice-none', noneLabel, noneTitle) }];
+  for (const color of colors) {
+    const hex = normalizeHex(color.value);
+    const button = choiceButton('swatch', '', color.name);
+    if (hex) button.style.setProperty('--swatch', hex);
+    choices.push({ name: String(color.name), hex, button });
+  }
+  swatches.append(...choices.map((choice) => choice.button));
+  const custom = textInput(`${base}-custom`, { className: 'custom-color', mono: true, maxLength: 7, placeholder: '#RRGGBB' });
+  const picker = attrs(make('input', 'color-picker'), { type: 'color', title: 'Pick a color', 'aria-label': 'Pick a custom color' });
+  const colorHint = hint(`${base}-hint`, custom);
+  const box = group(label, `${base}-label`, swatches, customRow(custom, picker), colorHint);
+
+  if (initial) {
+    const text = String(initial).trim();
+    const named = choices.find((choice) => choice.name !== null && choice.name.toLowerCase() === text.toLowerCase());
+    if (named) colorName = named.name;
+    else custom.value = text;
+  }
+  const hex = () =>
+    colorName !== null ? (choices.find((choice) => choice.name === colorName)?.hex ?? null) : normalizeHex(custom.value);
+  const error = () => {
+    const text = custom.value.trim();
+    return text && !normalizeHex(text) ? 'Use #RRGGBB, for example #a855f7.' : null;
+  };
+  picker.value = hex() ?? '#2dd4bf';
+
+  const api = {
+    field: box,
+    value: () => colorName ?? normalizeHex(custom.value),
+    hex,
+    error,
+    touch: () => {
+      touched = true;
+    },
+    focus: () => custom.focus(),
+    update: () => {
+      const text = custom.value.trim();
+      for (const choice of choices) {
+        const pressed = choice.name === null ? colorName === null && !text : choice.name === colorName;
+        choice.button.setAttribute('aria-pressed', String(pressed));
+      }
+      syncTabStop(swatches, choices);
+      showHint(colorHint, custom, touched || text.length >= 7 ? error() : null, null);
+    },
+  };
+  for (const choice of choices) {
+    choice.button.addEventListener('click', () => {
+      colorName = choice.name;
+      custom.value = '';
+      touched = false;
+      if (choice.hex) picker.value = choice.hex;
+      onChange();
+    });
+  }
+  custom.addEventListener('input', () => {
+    colorName = null;
+    const value = normalizeHex(custom.value);
+    if (value) picker.value = value;
+    onChange();
+  });
+  custom.addEventListener('blur', () => {
+    const value = normalizeHex(custom.value);
+    if (value && custom.value !== value) custom.value = value;
+    if (custom.value.trim()) touched = true;
+    onChange();
+  });
+  const picked = () => {
+    colorName = null;
+    custom.value = String(picker.value).toLowerCase();
+    onChange();
+  };
+  picker.addEventListener('input', picked);
+  picker.addEventListener('change', picked);
+  gridKeys(swatches, choices.map((choice) => choice.button));
+  return api;
 }
 
 /** overview.layouts ({ id, name, panes }), or the built-in presets when it's missing. */

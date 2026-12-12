@@ -4,6 +4,7 @@
 //! key, which makes the next key a cliws command. CLI Workspaces never types
 //! into a session on its own.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -18,8 +19,9 @@ use ratatui::layout::{Position, Rect};
 
 use crate::adapters::{self, ToolId};
 use crate::color::Rgb;
-use crate::config::Config;
+use crate::config::{Config, folder_and_ancestors, folder_parent};
 use crate::detect;
+use crate::folders::{self, TreeRow};
 use crate::git;
 use crate::launcher::{self, Launch};
 use crate::paths::Paths;
@@ -129,12 +131,26 @@ pub struct Note {
     until: Instant,
 }
 
+/// What a sidebar row shows, without its place: the selection follows this
+/// across refreshes and folder toggles, not the row number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidebarItem {
+    /// The "+ New workspace" button.
+    Button,
+    Folder(String),
+    Workspace(String),
+}
+
 pub struct App {
     pub paths: Paths,
     pub config: Config,
     pub state: State,
     /// Workspace names, most recently used first.
     pub recent: Vec<String>,
+    /// The sidebar rows below the button: folders and workspaces as a tree.
+    pub tree: Vec<TreeRow>,
+    /// Folders whose contents the sidebar hides. In memory only: all open at start.
+    pub collapsed: BTreeSet<String>,
     pub tools: Vec<(ToolId, bool)>,
     node: Option<PathBuf>,
     git: Option<PathBuf>,
@@ -143,7 +159,7 @@ pub struct App {
     pub active: usize,
     next_id: u64,
     pub sidebar_visible: bool,
-    /// Sidebar selection: 0 is the new-workspace button, then `recent[i - 1]`.
+    /// Sidebar selection: 0 is the new-workspace button, then `tree[i - 1]`.
     pub selected: usize,
     pub focus: Focus,
     pub prefix_armed: bool,
@@ -192,6 +208,8 @@ impl App {
             config,
             state,
             recent: Vec::new(),
+            tree: Vec::new(),
+            collapsed: BTreeSet::new(),
             tools,
             node,
             git,
@@ -216,9 +234,10 @@ impl App {
             quit: false,
             dirty: true,
         };
-        app.refresh_recent(None);
-        if !app.recent.is_empty() {
-            app.selected = 1;
+        app.refresh_rows(&SidebarItem::Button);
+        // Start on the most recently used workspace, ready for Enter.
+        if let Some(name) = app.recent.first().cloned() {
+            app.select(&SidebarItem::Workspace(name));
         }
         app
     }
@@ -239,11 +258,31 @@ impl App {
         self.tabs.get(self.active)
     }
 
+    /// The selected sidebar row, or `None` on the new-workspace button.
+    pub fn selected_row(&self) -> Option<&TreeRow> {
+        self.selected.checked_sub(1).and_then(|i| self.tree.get(i))
+    }
+
+    pub fn selected_item(&self) -> SidebarItem {
+        match self.selected_row() {
+            None => SidebarItem::Button,
+            Some(TreeRow::Folder { path, .. }) => SidebarItem::Folder(path.clone()),
+            Some(TreeRow::Workspace { name, .. }) => SidebarItem::Workspace(name.clone()),
+        }
+    }
+
     pub fn selected_workspace(&self) -> Option<&str> {
-        self.selected
-            .checked_sub(1)
-            .and_then(|i| self.recent.get(i))
-            .map(String::as_str)
+        match self.selected_row()? {
+            TreeRow::Workspace { name, .. } => Some(name),
+            TreeRow::Folder { .. } => None,
+        }
+    }
+
+    pub fn selected_folder(&self) -> Option<&str> {
+        match self.selected_row()? {
+            TreeRow::Folder { path, .. } => Some(path),
+            TreeRow::Workspace { .. } => None,
+        }
     }
 
     pub fn running_count(&mut self) -> usize {
@@ -373,24 +412,113 @@ impl App {
             Err(err) => self.note(format!("config.toml: {err:#}"), Tone::Bad),
         }
         self.state = State::load(&self.paths.state_file());
-        let keep = self.selected_workspace().map(str::to_owned);
-        self.refresh_recent(keep.as_deref());
+        let keep = self.selected_item();
+        self.refresh_rows(&keep);
         self.dirty = true;
     }
 
-    fn refresh_recent(&mut self, keep: Option<&str>) {
+    /// Rebuild the recent list and the sidebar tree, keeping the selection on `keep`.
+    fn refresh_rows(&mut self, keep: &SidebarItem) {
         self.recent = self
             .state
             .most_recent_first(self.config.workspaces.keys().map(String::as_str))
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if let Some(name) = keep
-            && let Some(index) = self.recent.iter().position(|n| n == name)
-        {
-            self.selected = index + 1;
+        self.collapsed.retain(|path| self.config.has_folder(path));
+        self.tree = folders::tree(&self.config, &self.state, &self.collapsed);
+        self.select(keep);
+    }
+
+    /// The sidebar index of `item` (0 is the button), if it's shown.
+    fn row_of(&self, item: &SidebarItem) -> Option<usize> {
+        let found = |row: &TreeRow| match (item, row) {
+            (SidebarItem::Folder(want), TreeRow::Folder { path, .. }) => want == path,
+            (SidebarItem::Workspace(want), TreeRow::Workspace { name, .. }) => want == name,
+            _ => false,
+        };
+        match item {
+            SidebarItem::Button => Some(0),
+            _ => self.tree.iter().position(found).map(|i| i + 1),
         }
-        self.selected = self.selected.min(self.recent.len());
+    }
+
+    /// Select `item`. If a collapsed folder hides it, select that folder; if
+    /// it's gone, stay at the same place in the list.
+    fn select(&mut self, item: &SidebarItem) {
+        let folder = match item {
+            SidebarItem::Button => None,
+            SidebarItem::Folder(path) => Some(path.as_str()),
+            SidebarItem::Workspace(name) => self
+                .config
+                .workspaces
+                .get(name)
+                .and_then(|ws| ws.folder.as_deref()),
+        };
+        let found = self.row_of(item).or_else(|| {
+            // The innermost folder above it that is shown.
+            folder_and_ancestors(folder?)
+                .into_iter()
+                .rev()
+                .find_map(|path| self.row_of(&SidebarItem::Folder(path.to_owned())))
+        });
+        self.selected = found.unwrap_or(self.selected).min(self.tree.len());
+    }
+
+    /// Show or hide what's in a folder. The selection stays where it is.
+    fn set_collapsed(&mut self, path: &str, collapsed: bool) {
+        let keep = self.selected_item();
+        if collapsed {
+            self.collapsed.insert(path.to_owned());
+        } else {
+            self.collapsed.remove(path);
+        }
+        self.refresh_rows(&keep);
+    }
+
+    fn toggle_folder(&mut self, path: &str) {
+        let collapsed = self.collapsed.contains(path);
+        self.set_collapsed(path, !collapsed);
+    }
+
+    /// → on a folder: open it if it's closed, or go to the first thing in it.
+    fn expand_or_enter(&mut self) {
+        let Some(TreeRow::Folder { path, depth }) = self.selected_row().cloned() else {
+            return;
+        };
+        if self.collapsed.contains(&path) {
+            self.set_collapsed(&path, false);
+            return;
+        }
+        // A folder's contents come right after it, one level deeper.
+        if self
+            .tree
+            .get(self.selected)
+            .is_some_and(|next| next.depth() == depth + 1)
+        {
+            self.selected += 1;
+        }
+    }
+
+    /// ←: close an open folder, otherwise go to the folder the row is in.
+    fn collapse_or_leave(&mut self) {
+        let parent = match self.selected_row() {
+            Some(TreeRow::Folder { path, .. }) if !self.collapsed.contains(path) => {
+                let path = path.clone();
+                self.set_collapsed(&path, true);
+                return;
+            }
+            Some(TreeRow::Folder { path, .. }) => folder_parent(path).map(str::to_owned),
+            Some(TreeRow::Workspace { name, .. }) => self
+                .config
+                .workspaces
+                .get(name)
+                .and_then(|ws| ws.folder.clone()),
+            None => None,
+        };
+        if let Some(parent) = parent {
+            self.select(&SidebarItem::Folder(parent));
+        }
     }
 
     /// The folder whose git status the corner shows: the selected workspace
@@ -530,13 +658,15 @@ impl App {
     }
 
     fn sidebar_key(&mut self, key: &KeyEvent, now: Instant) {
-        let last = self.recent.len();
+        let last = self.tree.len();
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(last),
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = last,
             KeyCode::Enter | KeyCode::Char(' ') => self.activate_sidebar(),
+            KeyCode::Right if self.selected_folder().is_some() => self.expand_or_enter(),
+            KeyCode::Left => self.collapse_or_leave(),
             KeyCode::Char('a' | '+' | 'n') => self.open_new_workspace(),
             KeyCode::Char('q') => self.request_quit(),
             KeyCode::Esc | KeyCode::Tab | KeyCode::Right if !self.tabs.is_empty() => {
@@ -546,10 +676,12 @@ impl App {
         }
     }
 
+    /// Enter on a sidebar row: the form, open/close a folder, or a workspace's Open menu.
     fn activate_sidebar(&mut self) {
-        match self.selected_workspace().map(str::to_owned) {
-            None => self.open_new_workspace(),
-            Some(name) => match self.workspace_target(&name) {
+        match self.selected_item() {
+            SidebarItem::Button => self.open_new_workspace(),
+            SidebarItem::Folder(path) => self.toggle_folder(&path),
+            SidebarItem::Workspace(name) => match self.workspace_target(&name) {
                 Some(target) => self.popup = Some(self.open_menu(target)),
                 None => self.note(format!("workspace {name:?} is gone"), Tone::Bad),
             },
@@ -723,21 +855,32 @@ impl App {
         let Some(Popup::NewWorkspace(form)) = &self.popup else {
             return;
         };
-        let (name, dir, icon, color) = form.values();
+        let values = form.values();
+        let name = values.name;
         let options = WorkspaceOptions {
-            dir,
-            icon,
-            color,
+            dir: values.dir,
+            folder: values.folder,
+            icon: values.icon,
+            color: values.color,
             ..WorkspaceOptions::default()
         };
         let result = workspaces::create(&self.paths, &name, options);
         match result {
             Ok(created) => {
                 self.popup = None;
+                // Open the folders it went in, so the new workspace shows.
+                if let Some(folder) = &created.workspace.folder {
+                    for path in folder_and_ancestors(folder) {
+                        self.collapsed.remove(path);
+                    }
+                }
                 self.reload();
-                self.refresh_recent(Some(&name));
+                self.select(&SidebarItem::Workspace(name.clone()));
                 self.focus = Focus::Sidebar;
                 let mut text = format!("Saved workspace {}", created.workspace.label(&name));
+                if let Some(folder) = &created.workspace.folder {
+                    text.push_str(&format!(" in {folder}/"));
+                }
                 if !created.same_folder_as.is_empty() {
                     text.push_str(&format!(
                         " (same folder as {})",
@@ -774,16 +917,17 @@ impl App {
         {
             if wheel != 0 {
                 self.selected =
-                    (self.selected as isize + wheel).clamp(0, self.recent.len() as isize) as usize;
+                    (self.selected as isize + wheel).clamp(0, self.tree.len() as isize) as usize;
                 self.dirty = true;
             } else if click {
-                let rows = layout::sidebar_rows(sidebar, self.recent.len(), self.selected);
+                let rows = layout::sidebar_rows(sidebar, self.tree.len(), self.selected);
                 self.focus = Focus::Sidebar;
                 if rows.button.contains(at) {
                     self.selected = 0;
                     self.open_new_workspace();
                 } else if let Some((_, index)) = rows.items.iter().find(|(row, _)| row.contains(at))
                 {
+                    // A folder opens or closes; a workspace shows its Open menu.
                     self.selected = index + 1;
                     self.activate_sidebar();
                 }
@@ -920,11 +1064,30 @@ impl App {
         self.switch_to(next, now);
     }
 
+    /// The new-workspace form: in the active tab's folder on disk, and in the
+    /// tree folder of the selected sidebar row.
     fn open_new_workspace(&mut self) {
-        let folder = self
+        let dir = self
             .active_tab()
             .map_or_else(|| self.paths.cwd.clone(), |tab| tab.target.dir.clone());
-        self.popup = Some(Popup::NewWorkspace(WorkspaceForm::new(&folder)));
+        let folder = match self.selected_item() {
+            SidebarItem::Button => None,
+            SidebarItem::Folder(path) => Some(path),
+            SidebarItem::Workspace(name) => self
+                .config
+                .workspaces
+                .get(&name)
+                .and_then(|ws| ws.folder.clone()),
+        };
+        let choices = folders::tree(&self.config, &State::default(), &BTreeSet::new())
+            .into_iter()
+            .filter_map(|row| match row {
+                TreeRow::Folder { path, .. } => Some(path),
+                TreeRow::Workspace { .. } => None,
+            })
+            .collect();
+        let form = WorkspaceForm::new(&dir).in_folder(folder.as_deref(), choices);
+        self.popup = Some(Popup::NewWorkspace(form));
         self.dirty = true;
     }
 
@@ -1438,6 +1601,269 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         assert!(app.tabs.is_empty());
         assert_eq!(app.focus, Focus::Sidebar);
+    }
+
+    /// Workspaces in folders, used in the order given: the first is the most recent.
+    fn app_with_tree(
+        items: &[(&str, Option<&str>)],
+    ) -> (tempfile::TempDir, App, mpsc::Receiver<Msg>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        fs::create_dir_all(&paths.cwd).unwrap();
+        for (name, folder) in items {
+            workspaces::create(
+                &paths,
+                name,
+                WorkspaceOptions {
+                    folder: folder.map(str::to_owned),
+                    ..WorkspaceOptions::default()
+                },
+            )
+            .unwrap();
+        }
+        let mut state = State::load(&paths.state_file());
+        for (i, (name, _)) in items.iter().enumerate() {
+            state.touch_workspace(name, 1_000 - i as u64);
+        }
+        state.save(&paths.state_file()).unwrap();
+        let config = Config::load(&paths.config_file()).unwrap();
+        let (tx, rx) = mpsc::channel();
+        (tmp, App::new(paths, config, tx, (100, 30)), rx)
+    }
+
+    /// The sidebar rows as text: `work/`, `  api`, `>` before the selection.
+    fn sidebar(app: &App) -> Vec<String> {
+        app.tree
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mark = if app.selected == i + 1 { ">" } else { "" };
+                let indent = "  ".repeat(row.depth());
+                match row {
+                    TreeRow::Folder { path, .. } => format!("{mark}{indent}{path}/"),
+                    TreeRow::Workspace { name, .. } => format!("{mark}{indent}{name}"),
+                }
+            })
+            .collect()
+    }
+
+    fn select(app: &mut App, item: SidebarItem) {
+        app.select(&item);
+        assert_eq!(app.selected_item(), item, "{:?}", sidebar(app));
+    }
+
+    const TREE: &[(&str, Option<&str>)] = &[
+        ("api", Some("work")),
+        ("loose", None),
+        ("acme", Some("work/clients")),
+        ("notes", Some("learning")),
+    ];
+
+    #[test]
+    fn sidebar_is_the_folder_tree_starting_on_the_most_recent_workspace() {
+        let (_tmp, app, _rx) = app_with_tree(TREE);
+        assert_eq!(
+            sidebar(&app),
+            [
+                "learning/",
+                "  notes",
+                "work/",
+                "  work/clients/",
+                "    acme",
+                ">  api",
+                "loose",
+            ]
+        );
+        assert_eq!(app.selected_workspace(), Some("api"));
+        // The flat recent list (header count, Where menu) is unchanged.
+        assert_eq!(app.recent, ["api", "loose", "acme", "notes"]);
+    }
+
+    #[test]
+    fn enter_space_and_clicks_open_and_close_folders() {
+        let (_tmp, mut app, _rx) = app_with_tree(TREE);
+        select(&mut app, SidebarItem::Folder("work".into()));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.popup.is_none(), "a folder has no Open menu");
+        assert_eq!(sidebar(&app), ["learning/", "  notes", ">work/", "loose"]);
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.tree.len(), 7);
+        assert_eq!(app.selected_folder(), Some("work"));
+
+        // A click on a folder row selects it and opens or closes it.
+        let sidebar_area = app.areas().sidebar.unwrap();
+        let rows = layout::sidebar_rows(sidebar_area, app.tree.len(), app.selected);
+        let (row, _) = rows.items[0];
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: row.x + 3,
+            row: row.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.on_mouse(click, Instant::now());
+        assert!(app.collapsed.contains("learning"));
+        assert_eq!(app.selected_item(), SidebarItem::Folder("learning".into()));
+        assert_eq!(sidebar(&app)[..2], [">learning/", "work/"]);
+        app.on_mouse(click, Instant::now());
+        assert!(app.collapsed.is_empty());
+    }
+
+    #[test]
+    fn selection_follows_its_row_not_its_place() {
+        let (tmp, mut app, _rx) = app_with_tree(TREE);
+        select(&mut app, SidebarItem::Workspace("loose".into()));
+        // Close a folder above it: fewer rows above, same workspace selected.
+        app.set_collapsed("work", true);
+        assert_eq!(sidebar(&app).last().map(String::as_str), Some(">loose"));
+
+        // Changed from outside (`cliws ws add`): a new row above it.
+        let paths = Paths::under(tmp.path());
+        workspaces::create(&paths, "aaa", WorkspaceOptions::default()).unwrap();
+        app.reload();
+        assert_eq!(app.selected_workspace(), Some("loose"));
+
+        // Moved into the closed folder: the folder that hides it is selected.
+        workspaces::update(
+            &paths,
+            "loose",
+            workspaces::SetOptions {
+                folder: Some("work".into()),
+                ..workspaces::SetOptions::default()
+            },
+        )
+        .unwrap();
+        app.reload();
+        assert_eq!(app.selected_folder(), Some("work"));
+        // Removed: the selection stays at the same place in the list.
+        workspaces::forget(&paths, "notes").unwrap();
+        select(&mut app, SidebarItem::Workspace("notes".into()));
+        let place = app.selected;
+        app.reload();
+        assert_eq!(app.selected, place.min(app.tree.len()));
+    }
+
+    #[test]
+    fn arrows_open_close_and_move_between_levels() {
+        let (_tmp, mut app, _rx) = app_with_tree(TREE);
+        select(&mut app, SidebarItem::Workspace("acme".into()));
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected_folder(), Some("work/clients"), "← goes up");
+        press(&mut app, KeyCode::Left);
+        assert!(app.collapsed.contains("work/clients"), "← closes");
+        assert_eq!(app.selected_folder(), Some("work/clients"));
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected_folder(), Some("work"), "closed: ← goes up");
+        press(&mut app, KeyCode::Left);
+        assert!(app.collapsed.contains("work"));
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected_folder(), Some("work"), "nothing above the top");
+
+        press(&mut app, KeyCode::Right);
+        assert!(!app.collapsed.contains("work"), "→ opens");
+        assert_eq!(app.selected_folder(), Some("work"));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(
+            app.selected_folder(),
+            Some("work/clients"),
+            "open: → goes in"
+        );
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.selected_workspace(), Some("acme"));
+        // On a workspace with no tabs, → does nothing (with tabs it goes to the tab).
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.selected_workspace(), Some("acme"));
+        assert_eq!(app.focus, Focus::Sidebar);
+        // An open, empty folder has nothing to go into.
+        let (_tmp2, mut empty, _rx2) = app_with_tree(&[]);
+        folders::create(&empty.paths, "empty", None).unwrap();
+        empty.reload();
+        select(&mut empty, SidebarItem::Folder("empty".into()));
+        press(&mut empty, KeyCode::Right);
+        assert_eq!(empty.selected_folder(), Some("empty"));
+    }
+
+    #[test]
+    fn new_workspace_form_starts_in_the_selected_folder() {
+        let (tmp, mut app, _rx) = app_with_tree(TREE);
+        let form_folder = |app: &App| match &app.popup {
+            Some(Popup::NewWorkspace(form)) => form.folder.value().to_owned(),
+            _ => panic!("expected the form"),
+        };
+        select(&mut app, SidebarItem::Workspace("notes".into()));
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(form_folder(&app), "learning", "the workspace's folder");
+        press(&mut app, KeyCode::Esc);
+        select(&mut app, SidebarItem::Workspace("loose".into()));
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(form_folder(&app), "", "top level");
+        press(&mut app, KeyCode::Esc);
+        select(&mut app, SidebarItem::Button);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(form_folder(&app), "");
+        press(&mut app, KeyCode::Esc);
+
+        // The folder itself, even closed; saving opens it to show the new one.
+        select(&mut app, SidebarItem::Folder("work/clients".into()));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.collapsed.contains("work/clients"));
+        press(&mut app, KeyCode::Char('a'));
+        let Some(Popup::NewWorkspace(form)) = &app.popup else {
+            panic!("expected the form");
+        };
+        assert_eq!(form.folder.value(), "work/clients");
+        assert_eq!(form.folders, ["learning", "work", "work/clients"]);
+        for c in "beta".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.popup.is_none(), "saved");
+        assert!(app.collapsed.is_empty());
+        assert_eq!(app.selected_workspace(), Some("beta"));
+        assert!(app.note.as_ref().unwrap().text.contains("in work/clients/"));
+        let config = Config::load(&Paths::under(tmp.path()).config_file()).unwrap();
+        assert_eq!(
+            config.workspaces["beta"].folder.as_deref(),
+            Some("work/clients")
+        );
+
+        // A new folder is typed in; a bad one is an error in the form.
+        press(&mut app, KeyCode::Char('a'));
+        for c in "gamma".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Tab);
+        }
+        app.on_key(
+            KeyEvent::new_with_kind(
+                KeyCode::Char('u'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+            Instant::now(),
+        );
+        for c in "side/..".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        let Some(Popup::NewWorkspace(form)) = &app.popup else {
+            panic!("form should stay open");
+        };
+        assert!(form.error.is_some());
+        for _ in 0..2 {
+            press(&mut app, KeyCode::Backspace);
+        }
+        for c in "web".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.popup.is_none());
+        assert_eq!(app.selected_workspace(), Some("gamma"));
+        assert!(app.tree.contains(&TreeRow::Folder {
+            path: "side/web".into(),
+            depth: 1
+        }));
     }
 
     #[test]

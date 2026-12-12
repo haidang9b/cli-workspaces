@@ -1,10 +1,14 @@
 //! Commands the window can call. Everything goes through the same library
 //! code as the `cliws` CLI, so the window and the CLI always agree.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cli_workspaces::adapters::{self, ToolId};
-use cli_workspaces::config::Config;
+use cli_workspaces::config::{
+    Appearance, Backdrop, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name, folder_parent,
+};
+use cli_workspaces::folders::{self, TreeRow};
 use cli_workspaces::launcher::{self, Launch};
 use cli_workspaces::layout::Layout;
 use cli_workspaces::paths::{self, Paths};
@@ -14,7 +18,8 @@ use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
 use cli_workspaces::{color, detect, git, icon};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State};
+use tauri::window::{Color, Effect, EffectsBuilder};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sessions::Sessions;
@@ -37,7 +42,15 @@ fn fail(err: impl Into<anyhow::Error>) -> String {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Overview {
+    /// Most recently used first.
     workspaces: Vec<WorkspaceView>,
+    /// Every folder, parents before their children.
+    folders: Vec<FolderView>,
+    /// Folders and workspaces in the order the sidebar shows them, all expanded.
+    tree: Vec<TreeItem>,
+    /// Folders opened without a workspace, most recent first.
+    recent_dirs: Vec<RecentDirView>,
+    appearance: AppearanceView,
     tools: Vec<ToolView>,
     profiles: Vec<ProfileView>,
     shell: String,
@@ -57,6 +70,8 @@ pub struct Overview {
 struct WorkspaceView {
     name: String,
     dir: String,
+    /// The folder it's in (`work/clients`), or `None` at the top level.
+    folder: Option<String>,
     /// As saved: a built-in name or custom text.
     icon: Option<String>,
     /// What to draw.
@@ -73,6 +88,59 @@ struct WorkspaceView {
     panes: Vec<Launch>,
     /// Whether the user saved a layout. If not, opening the workspace starts one plain shell.
     has_layout: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderView {
+    /// `work/clients`: what identifies it.
+    path: String,
+    /// `clients`
+    name: String,
+    /// `work`, or `None` at the top level.
+    parent: Option<String>,
+    depth: usize,
+    /// Its own color as saved, or `None` (then it takes its parent's or the default).
+    color: Option<String>,
+    /// The color it's drawn in, own or inherited, as #rrggbb.
+    hex: Option<String>,
+    /// Workspaces in it, nested ones included.
+    count: usize,
+}
+
+/// One row of the sidebar tree: `{ "kind": "folder", "path": .. }` or
+/// `{ "kind": "workspace", "name": .. }`, with its depth.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum TreeItem {
+    Folder { path: String, depth: usize },
+    Workspace { name: String, depth: usize },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentDirView {
+    dir: String,
+    /// The folder's own name, for menus.
+    name: String,
+    used: String,
+    exists: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppearanceView {
+    /// The default folder color as saved, or `None`.
+    folder_color: Option<String>,
+    folder_hex: Option<String>,
+    backdrop: Backdrop,
+    /// Background opacity over the backdrop, in percent, as saved (or the default).
+    opacity: u8,
+    min_opacity: u8,
+    default_opacity: u8,
+    /// Whether this Windows can show Mica (Windows 11) and Acrylic.
+    mica: bool,
+    acrylic: bool,
 }
 
 #[derive(Serialize)]
@@ -140,6 +208,51 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
         Err(err) => (Config::default(), Some(fail(err))),
     };
     let recent = Recent::load(&paths.state_file());
+    let counts = folders::counts(&config);
+    let folder_views = config
+        .folder_paths()
+        .into_iter()
+        .map(|path| FolderView {
+            name: folder_name(&path).to_owned(),
+            parent: folder_parent(&path).map(str::to_owned),
+            depth: path.matches('/').count(),
+            color: config.folders.get(&path).and_then(|f| f.color.clone()),
+            hex: config.folder_rgb(&path).map(|rgb| rgb.hex()),
+            count: counts.get(&path).copied().unwrap_or(0),
+            path,
+        })
+        .collect();
+    let tree = folders::tree(&config, &recent, &BTreeSet::new())
+        .into_iter()
+        .map(|row| match row {
+            TreeRow::Folder { path, depth } => TreeItem::Folder { path, depth },
+            TreeRow::Workspace { name, depth } => TreeItem::Workspace { name, depth },
+        })
+        .collect();
+    let recent_dirs = recent
+        .recent_dirs()
+        .into_iter()
+        .map(|(dir, at)| RecentDirView {
+            dir: dir.to_owned(),
+            name: Path::new(dir).file_name().map_or_else(
+                || dir.to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            used: short_ago(Some(at)),
+            exists: Path::new(dir).is_dir(),
+        })
+        .collect();
+    let build = windows_build();
+    let appearance = AppearanceView {
+        folder_color: config.appearance.folder_color.clone(),
+        folder_hex: config.appearance.folder_rgb().map(|rgb| rgb.hex()),
+        backdrop: config.appearance.backdrop(),
+        opacity: config.appearance.opacity.unwrap_or(DEFAULT_OPACITY),
+        min_opacity: MIN_OPACITY,
+        default_opacity: DEFAULT_OPACITY,
+        mica: build.is_some_and(|build| build >= WINDOWS_11),
+        acrylic: build.is_some(),
+    };
     let workspaces = recent
         .most_recent_first(config.workspaces.keys().map(String::as_str))
         .into_iter()
@@ -148,6 +261,7 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
             Some(WorkspaceView {
                 name: name.to_owned(),
                 dir: ws.dir.display().to_string(),
+                folder: ws.folder.clone(),
                 icon: ws.icon.clone(),
                 symbol: ws.symbol().map(str::to_owned),
                 color: ws.color.clone(),
@@ -184,6 +298,10 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
         .unwrap_or_default();
     Ok(Overview {
         workspaces,
+        folders: folder_views,
+        tree,
+        recent_dirs,
+        appearance,
         tools,
         profiles,
         shell,
@@ -212,9 +330,12 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
             .collect(),
         config_file: paths.config_file().display().to_string(),
         config_error,
-        windows_build: windows_build(),
+        windows_build: build,
     })
 }
+
+/// First Windows 11 build: Mica needs it.
+const WINDOWS_11: u32 = 22000;
 
 /// The Windows build number from `ver` ("Microsoft Windows [Version 10.0.26300.10248]").
 fn windows_build() -> Option<u32> {
@@ -255,6 +376,7 @@ pub async fn save_workspace(
     original: Option<String>,
     name: String,
     dir: String,
+    folder: Option<String>,
     icon: Option<String>,
     color: Option<String>,
     layout: Option<String>,
@@ -263,6 +385,7 @@ pub async fn save_workspace(
     let paths = &desk.paths;
     let name = name.trim().to_owned();
     let (icon, color) = (optional(icon), optional(color));
+    let folder = optional(folder);
     let dir = optional(Some(dir)).map(PathBuf::from);
     let layout = optional(layout)
         .map(|id| id.parse::<Layout>())
@@ -273,6 +396,7 @@ pub async fn save_workspace(
         None => {
             let options = WorkspaceOptions {
                 dir,
+                folder,
                 icon,
                 color,
                 layout,
@@ -284,6 +408,8 @@ pub async fn save_workspace(
             cli_workspaces::config::validate_workspace_name(&name).map_err(fail)?;
             let options = SetOptions {
                 dir,
+                clear_folder: folder.is_none(),
+                folder,
                 clear_icon: icon.is_none(),
                 clear_color: color.is_none(),
                 icon,
@@ -305,6 +431,131 @@ pub async fn save_workspace(
 #[tauri::command]
 pub async fn remove_workspace(desk: State<'_, Desktop>, name: String) -> Reply<()> {
     workspaces::forget(&desk.paths, &name).map_err(fail)
+}
+
+/// Put a workspace in a folder (`None`: the top level). Dragging in the sidebar.
+#[tauri::command]
+pub async fn move_workspace(
+    desk: State<'_, Desktop>,
+    name: String,
+    folder: Option<String>,
+) -> Reply<()> {
+    let folder = optional(folder);
+    let options = SetOptions {
+        clear_folder: folder.is_none(),
+        folder,
+        ..SetOptions::default()
+    };
+    workspaces::update(&desk.paths, &name, options)
+        .map(|_| ())
+        .map_err(fail)
+}
+
+/// Create a folder (`original` is `None`), or rename / move one and set its
+/// color. Returns the folder's path as saved. Same code as `cliws folder`.
+#[tauri::command]
+pub async fn save_folder(
+    desk: State<'_, Desktop>,
+    original: Option<String>,
+    path: String,
+    color: Option<String>,
+) -> Reply<String> {
+    let paths = &desk.paths;
+    let color = optional(color);
+    match optional(original) {
+        None => folders::create(paths, &path, color).map_err(fail),
+        Some(original) => {
+            let path = folders::rename(paths, &original, &path).map_err(fail)?;
+            folders::set_color(paths, &path, color).map_err(fail)?;
+            Ok(path)
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedView {
+    workspaces: usize,
+    folders: usize,
+    /// Where they went: the parent folder, or `None` for the top level.
+    into: Option<String>,
+}
+
+/// Remove a folder. What was inside moves up one level; no workspace is removed.
+#[tauri::command]
+pub async fn remove_folder(desk: State<'_, Desktop>, path: String) -> Reply<RemovedView> {
+    let removed = folders::remove(&desk.paths, &path).map_err(fail)?;
+    Ok(RemovedView {
+        workspaces: removed.workspaces,
+        folders: removed.folders,
+        into: removed.into,
+    })
+}
+
+/// Forget a folder from the recently opened ones. The folder itself is untouched.
+#[tauri::command]
+pub async fn forget_dir(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
+    let path = desk.paths.state_file();
+    let mut recent = Recent::load(&path);
+    recent.forget_dir(&dir);
+    recent.save(&path).map_err(fail)
+}
+
+/// Show `backdrop` behind the window now, without saving it (the settings
+/// dialog previews it while open).
+#[tauri::command]
+pub async fn preview_backdrop(window: WebviewWindow, backdrop: Backdrop) -> Reply<()> {
+    apply_backdrop(&window, backdrop).map_err(fail)
+}
+
+/// Save the appearance settings and show the backdrop. Same code as `cliws folder default-color`.
+#[tauri::command]
+pub async fn save_appearance(
+    desk: State<'_, Desktop>,
+    window: WebviewWindow,
+    folder_color: Option<String>,
+    backdrop: Backdrop,
+    opacity: u8,
+) -> Reply<()> {
+    let appearance = Appearance {
+        folder_color: optional(folder_color),
+        // Defaults are left out, so the config only holds what the user changed.
+        backdrop: (backdrop != Backdrop::None).then_some(backdrop),
+        opacity: (opacity != DEFAULT_OPACITY).then_some(opacity),
+    };
+    folders::save_appearance(&desk.paths, &appearance).map_err(fail)?;
+    apply_backdrop(&window, backdrop).map_err(fail)
+}
+
+/// Turn the window's backdrop effect on or off. The page draws its background
+/// over it with the chosen opacity.
+pub fn apply_backdrop(window: &WebviewWindow, backdrop: Backdrop) -> tauri::Result<()> {
+    // The webview's own background must be clear for a backdrop to show through;
+    // a solid window keeps an opaque one, so nothing flashes while the page loads.
+    let background = match backdrop {
+        Backdrop::None => Color(0x16, 0x18, 0x1d, 255),
+        Backdrop::Mica | Backdrop::Acrylic => Color(0, 0, 0, 0),
+    };
+    window.set_background_color(Some(background))?;
+    match backdrop {
+        Backdrop::None => window.set_effects(None),
+        Backdrop::Mica => {
+            window.set_effects(EffectsBuilder::new().effect(Effect::MicaDark).build())
+        }
+        Backdrop::Acrylic => window.set_effects(
+            EffectsBuilder::new()
+                .effect(Effect::Acrylic)
+                .color(Color(16, 18, 22, 96))
+                .build(),
+        ),
+    }
+}
+
+/// The backdrop saved in the config, for the window's start.
+pub fn saved_backdrop(paths: &Paths) -> Backdrop {
+    Config::load(&paths.config_file())
+        .map(|config| config.appearance.backdrop())
+        .unwrap_or_default()
 }
 
 /// Native folder picker. `None` if the user cancelled.
@@ -411,11 +662,23 @@ pub async fn open_session(
         .sessions
         .open(&spec, Size::new(rows, cols), node.as_deref(), output)
         .map_err(fail)?;
-    if let Some(name) = &workspace {
-        workspaces::mark_used(paths, name);
+    match &workspace {
+        Some(name) => workspaces::mark_used(paths, name),
+        None => remember_dir(paths, &dir),
     }
     tracing::info!(id, what = %launch.label(), dir, "desktop session opened");
     Ok(id)
+}
+
+/// Record a folder opened without a workspace, for "recent folders". A
+/// convenience: failures are only logged.
+fn remember_dir(paths: &Paths, dir: &str) {
+    let path = paths.state_file();
+    let mut recent = Recent::load(&path);
+    recent.touch_dir(dir, state::now());
+    if let Err(err) = recent.save(&path) {
+        tracing::warn!(%err, "couldn't save recent folders");
+    }
 }
 
 /// Keys the user typed (as xterm.js encoded them).

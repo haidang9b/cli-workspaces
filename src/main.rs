@@ -3,11 +3,13 @@ use std::process::{Command as Process, Stdio};
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use cli_workspaces::cli::{Cli, Command, ConfigCommand, ProfileCommand, WorkspaceCommand};
+use cli_workspaces::cli::{
+    Cli, Command, ConfigCommand, FolderCommand, ProfileCommand, WorkspaceCommand,
+};
 use cli_workspaces::paths::Paths;
 use cli_workspaces::profiles::{self, AddOptions};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
-use cli_workspaces::{detect, doctor, launcher, logging};
+use cli_workspaces::{detect, doctor, folders, launcher, logging};
 
 fn main() {
     quiet_on_closed_stdout();
@@ -80,7 +82,7 @@ fn real_main() -> Result<i32> {
             ProfileCommand::Rm { name } => profiles::remove(&paths, &name)?,
         },
         Command::Workspace(args) => match args.command {
-            WorkspaceCommand::List => workspaces::list(&paths)?,
+            WorkspaceCommand::List { folder } => workspaces::list(&paths, folder.as_deref())?,
             WorkspaceCommand::Show { name } => workspaces::show(&paths, &name)?,
             WorkspaceCommand::Icons => workspaces::icons(),
             WorkspaceCommand::Colors => workspaces::colors(),
@@ -88,6 +90,7 @@ fn real_main() -> Result<i32> {
             WorkspaceCommand::Add {
                 name,
                 dir,
+                folder,
                 icon,
                 color,
                 layout,
@@ -97,6 +100,7 @@ fn real_main() -> Result<i32> {
                 &name,
                 WorkspaceOptions {
                     dir,
+                    folder,
                     icon,
                     color,
                     layout,
@@ -106,6 +110,8 @@ fn real_main() -> Result<i32> {
             WorkspaceCommand::Set {
                 name,
                 dir,
+                folder,
+                no_folder,
                 icon,
                 color,
                 no_icon,
@@ -118,6 +124,8 @@ fn real_main() -> Result<i32> {
                 &name,
                 SetOptions {
                     dir,
+                    folder,
+                    clear_folder: no_folder,
                     icon,
                     color,
                     clear_icon: no_icon,
@@ -132,6 +140,20 @@ fn real_main() -> Result<i32> {
             WorkspaceCommand::Path { name } => workspaces::path(&paths, &name)?,
             WorkspaceCommand::Open { name, here } => {
                 return workspaces::open(&paths, &name, here);
+            }
+        },
+        Command::Folder(command) => match command {
+            FolderCommand::List => folders::list(&paths)?,
+            FolderCommand::Add { path, color } => folders::add(&paths, &path, color)?,
+            FolderCommand::Set {
+                path,
+                color,
+                no_color,
+            } => folders::set(&paths, &path, color, no_color)?,
+            FolderCommand::Rename { old, new } => folders::rename_cmd(&paths, &old, &new)?,
+            FolderCommand::Rm { path } => folders::remove_cmd(&paths, &path)?,
+            FolderCommand::DefaultColor { color, none } => {
+                folders::default_color(&paths, color, none)?;
             }
         },
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),

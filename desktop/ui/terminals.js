@@ -46,6 +46,26 @@ const THEME = {
   brightWhite: '#f3f4f6',
 };
 
+/** Sessions with an xterm, so a change of the window's opacity reaches all of them. */
+const live = new Set();
+/** Whether the window is see-through (a backdrop with opacity below 100%). */
+let seeThrough = false;
+
+/** The terminal theme: without a background of its own when see-through, so the pane's shows. */
+function themeFor(clear) {
+  return clear ? { ...THEME, background: '#16181d00' } : { ...THEME };
+}
+
+/**
+ * Call when the window's backdrop or opacity changes. See-through terminals draw no
+ * background of their own (the pane's translucent one shows); otherwise they stay opaque,
+ * which keeps text rendering at its best.
+ */
+export function setSeeThrough(on) {
+  seeThrough = Boolean(on);
+  for (const session of live) session._applySeeThrough();
+}
+
 // Session states:
 //   new         not started (or the first start failed)
 //   starting    api.openSession in flight: input is buffered, output is shown
@@ -244,6 +264,18 @@ export class TerminalSession {
     if (gen === this._gen && this._isVisible()) this.focus();
   }
 
+  /** Follow the window's see-through setting (see setSeeThrough). */
+  _applySeeThrough() {
+    const term = this._term;
+    if (!term || this._state === 'closed') return;
+    try {
+      term.options.allowTransparency = seeThrough;
+      term.options.theme = themeFor(seeThrough);
+    } catch (err) {
+      console.warn('see-through', err);
+    }
+  }
+
   /** End the backend session (if any) and dispose the terminal. Safe to call twice. */
   close() {
     if (this._state === 'closed') return;
@@ -254,6 +286,7 @@ export class TerminalSession {
     this._pending = [];
     this._pendingSize = 0;
     if (id !== null) ignoreFailure(() => this._api.close(id)); // it may be gone already
+    live.delete(this);
 
     for (const disposable of this._disposables) {
       try {
@@ -363,7 +396,8 @@ export class TerminalSession {
       cursorBlink: true,
       scrollback: 10000,
       allowProposedApi: true,
-      theme: { ...THEME },
+      allowTransparency: seeThrough,
+      theme: themeFor(seeThrough),
       // OSC 8 hyperlinks: the default handler would open the URL in a browser
       // window. CLI Workspaces makes no network calls, so a click does nothing.
       linkHandler: { activate() {}, allowNonHttpProtocols: false },
@@ -373,6 +407,7 @@ export class TerminalSession {
     }
     const term = new Terminal(options);
     this._term = term;
+    live.add(this);
 
     this._fitAddon = new Fit();
     term.loadAddon(this._fitAddon);

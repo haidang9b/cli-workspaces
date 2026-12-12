@@ -28,6 +28,9 @@ AP review      1d ago    github.com/me/shop            main ?3      D:\code\shop
 |---|---|
 | `doctor`: find installed CLIs, versions, config and session folders | ✅ ready |
 | Workspaces: named folders with icon + color, recent first, repo + branch, optional pane layout | ✅ ready |
+| Folders that group workspaces (`work/`, `learning/`, nested), shared by the CLI, the TUI and the window | ✅ ready |
+| Open any folder without saving it as a workspace; recently opened folders | ✅ ready |
+| Window look: rounded corners, Mica / Acrylic backdrop with adjustable opacity | ✅ ready |
 | `run`: start a CLI with a profile and/or in a workspace | ✅ ready |
 | Profiles: start folder, separate config folder, args, plain env vars | ✅ ready |
 | Desktop window (`cliws-app`, or just `cliws`): workspaces, session tabs, git status, real terminals inside | ✅ ready |
@@ -96,13 +99,16 @@ cliws tui
 
 Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to open the window. It starts in the folder you ran `cliws` from.
 
-- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Click a workspace and pick what to open there: its saved layout, a shell, any installed CLI, or one of your profiles. Double-click opens it right away: its [saved layout](#layouts) if it has one (marked with a small layout icon), otherwise a shell. The **⋯** button (or right-click) edits or removes a workspace. Removing one never touches the folder.
-- **+ New workspace** asks for a name, a folder (type it or click **Browse…**), an icon, a color and a layout, with a live preview. Under **Layout**, pick one of the five layouts and what each pane runs. It saves exactly like `cliws ws add`, with the same checks.
+- **Left: your workspaces**, in [folders](#folders) if you made any (folders first, then workspaces, most recently used first), with **+ New workspace** at the top. Click a workspace and pick what to open there: its saved layout, a shell, any installed CLI, or one of your profiles. Double-click opens it right away: its [saved layout](#layouts) if it has one (marked with a small layout icon), otherwise a shell. The **⋯** button (or right-click) edits or removes a workspace. Removing one never touches the folder.
+- **Folders** show as a tree in their colors, with how many workspaces each holds. Click one to open or close it. **Drag** a workspace or a folder onto a folder to move it there, or onto empty space to move it to the top level. The folder button next to **Workspaces** makes a new folder (inside the selected one); a folder's **⋯** menu has New workspace here, New folder inside, Edit (rename, move, color) and Remove (what's inside moves up; no workspace is removed).
+- **+ New workspace** asks for a name, the folder it goes **in** (the selected one by default), its **path** on disk (type it or click **Browse…**), an icon, a color and a layout, with a live preview. Under **Layout**, pick one of the five layouts and what each pane runs. It saves exactly like `cliws ws add`, with the same checks.
+- **Open any folder** without saving it: the open-folder button next to **Workspaces** (or Ctrl+Shift+O) asks for a folder, then what to run there. Folders you opened this way are listed under **Recent folders** at the bottom of the sidebar (and in the **+** menu) until you remove them; their **⋯** menu, or right-clicking such a tab, offers **Save as workspace…** if you want to keep one.
 - **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended: press Enter in it to start it again. Middle-click closes a tab.
 - **Middle: the session**, a real terminal. Every key goes straight to the program, except the shortcuts below. Pastes arrive as one paste.
 - **Split tabs.** The layout button at the right of the tab bar (or Ctrl+Shift+L) splits the active tab into 2, 3 or 4 terminals: 2 side by side, 2 stacked, 1 big + 2, or a 2 × 2 grid. A new pane starts empty and lists what can run there (a shell, a CLI or a profile; press its number). Drag the lines between panes to resize them (double-click one for even sizes), click a pane or press Alt+Arrow to move between them, and use a pane's **×** to end what runs in it. In a split tab only the pane you're in counts as seen: another pane that goes quiet after new output shows **●** in its header and on the tab. **Save as the layout of …** in the same menu saves the tab's layout and programs to its workspace.
 - **Bottom right: git**, like VS Code's status bar: the repository, the branch (with a branch icon), commits to pull and push (`1↓ 2↑`), and changed files (`+` staged, `~` modified, `?` untracked, `!` conflicts, ✓ clean). Hover any of them for details. It follows the active tab's folder and refreshes every 3 seconds.
-- **Title bar:** the version, the active tab and its folder in the middle, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
+- **Title bar:** the version, the active tab and its folder in the middle, the settings button, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
+- **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](#files-and-settings).
 
 ### Keys
 
@@ -110,6 +116,8 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 |---|---|
 | Ctrl+Shift+T | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
 | Ctrl+Shift+N | New workspace |
+| Ctrl+Shift+O | Open a folder without saving it as a workspace |
+| Ctrl+, | Settings: backdrop, opacity, default folder color |
 | Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
 | Ctrl+Shift+B | Show / hide the workspaces |
 | Ctrl+Shift+L | Layout of the active tab: split it, even sizes, or save it to the workspace |
@@ -121,7 +129,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+Shift+C | Copy the selection |
 | Ctrl+V, Ctrl+Shift+V | Paste |
 
-Right-click in a terminal also copies the selection. In the workspace list: ↑/↓ choose, Enter opens, F2 edits, Delete removes.
+Right-click in a terminal also copies the selection. In the workspace list: ↑/↓ choose, Enter opens (a workspace's menu, or a folder), → / ← open / close a folder (← on a workspace goes to its folder), F2 edits, Delete removes.
 
 Closing the window ends the programs in its tabs, so it asks first while any are still running. Claude Code saves conversations as it goes, so `claude --resume` brings one back.
 
@@ -129,7 +137,7 @@ Closing the window ends the programs in its tabs, so it asks first while any are
 
 Run `cliws tui` for the same thing inside a terminal, for example over SSH or in VS Code's terminal. CLI Workspaces draws the frame; the middle is the real terminal of the session you're looking at.
 
-- **Left: your workspaces**, most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. **+ New workspace** asks for a name, a folder (the current one by default), an icon and a color; ←/→ browse the built-in icons and colors, and a preview shows the result. It saves exactly like `cliws ws add`.
+- **Left: your workspaces**, in their [folders](#folders) (▾ open, ▸ closed), most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, or one of your profiles. Enter or a click on a folder opens or closes it; → / ← do too. **+ New workspace** asks for a name, a dir (the current one by default), an icon, a color and a folder; ←/→ browse the built-in icons, colors and existing folders, and a preview shows the result. It saves exactly like `cliws ws add`.
 - **Top: one tab per session**, in its workspace's icon and color. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended (press `r` to restart it, `x` to close it).
 - **Middle: the session.** Every key you press goes straight to the program, except the prefix key. A multi-line paste arrives as one paste, so a long prompt isn't sent line by line. Shift+Enter sends a line feed, which claude, gemini and codex take as "new line".
 - **Bottom right: git.** The repository and status of the active tab's folder (or of the selected workspace while you're in the list), refreshed every 3 seconds. The marks are the same as in [Repository and branch](#repository-and-branch).
@@ -153,7 +161,7 @@ Press **Ctrl+]**, let go, then:
 | `q` | Quit (asks first if anything is still running) |
 | `Ctrl+]` | Send Ctrl+] itself to the program |
 
-In the workspace list: ↑/↓ choose, Enter open, `a` new workspace, Esc back to the tab, `q` quit.
+In the workspace list: ↑/↓ choose, Enter open, → / ← open / close a folder (← on a workspace goes to its folder), `a` new workspace, Esc back to the tab, `q` quit.
 
 **Mouse:** click workspaces, **+ New workspace**, tabs and menu items. The wheel scrolls a session's history, or goes to the program if the program uses the mouse. Hold **Shift** while dragging to select text.
 
@@ -167,10 +175,10 @@ A workspace is a **name for a folder**, plus an icon and a color. Opening a work
 
 | Command | What it does |
 |---|---|
-| `cliws ws add <name> [FOLDER] [--icon I] [--color C] [--layout L] [--pane P]...` | Save a folder. `FOLDER` defaults to the current one. |
-| `cliws ws list` | All workspaces, most recently used first, with repository, branch and status. |
-| `cliws ws show <name>` | Everything about one: folder, icon, color, layout and panes, repository, repo root, subfolder, branch. |
-| `cliws ws set <name> [--dir D] [--icon I \| --no-icon] [--color C \| --no-color] [--layout L] [--pane P]... [--no-layout]` | Change a workspace. |
+| `cliws ws add <name> [DIR] [--folder F] [--icon I] [--color C] [--layout L] [--pane P]...` | Save a folder on disk. `DIR` defaults to the current one; `--folder work/clients` files it in a [folder](#folders). |
+| `cliws ws list [FOLDER]` | All workspaces as a tree of folders, most recently used first, with repository, branch and status. With a folder, just that part. |
+| `cliws ws show <name>` | Everything about one: dir, folder, icon, color, layout and panes, repository, repo root, subfolder, branch. |
+| `cliws ws set <name> [--dir D] [--folder F \| --no-folder] [--icon I \| --no-icon] [--color C \| --no-color] [--layout L] [--pane P]... [--no-layout]` | Change a workspace. `--folder` moves it to another folder, `--no-folder` to the top level. |
 | `cliws ws rename <old> <new>` | Rename. Settings and recent-use history move with it. |
 | `cliws ws rm <name>` | Forget it. The folder is not touched. |
 | `cliws ws path <name>` | Print the folder, for scripts. |
@@ -181,6 +189,35 @@ A workspace is a **name for a folder**, plus an icon and a color. Opening a work
 `ws` is short for `workspace`; both work. Names use letters, digits, `-` and `_`.
 
 **Using it** marks a workspace as recently used: `ws add`, `ws open`, and `run -w`.
+
+### Folders
+
+Folders group workspaces, like folders of bookmarks: `work/` with `api`, `web` and a nested `work/clients/`, `learning/` with `rust-book` and `ml-notes`. They live only in CLI Workspaces' config and have nothing to do with folders on disk: a workspace in `work/` can point anywhere, and moving it between folders never touches files. The CLI, `cliws tui` and the window all show the same tree.
+
+```
+> cliws ws list
+learning/
+  λ rust-book   2h ago  -                    (no repo)   D:\books\rust
+  ⚗ ml-notes    3d ago  -                    (no repo)   D:\notes\ml
+work/
+  clients/
+    AP acme     1d ago  github.com/me/acme   main ?3     D:\code\acme
+  ★ api         2m ago  github.com/me/shop   dev clean   D:\code\shop\api
+>_ dotfiles     5d ago  github.com/me/dots   main clean  C:\Users\me\dotfiles
+```
+
+| Command | What it does |
+|---|---|
+| `cliws folder list` | The folders as a tree, with how many workspaces each holds and their colors. |
+| `cliws folder add <path> [--color C]` | Make a folder, such as `work` or `work/clients` (the folders above it too). |
+| `cliws folder set <path> --color C \| --no-color` | Change a folder's color. |
+| `cliws folder rename <old> <new>` | Rename or move a folder with everything in it: `work/clients` → `clients` or `learning/clients`. |
+| `cliws folder rm <path>` | Remove a folder. Its workspaces and folders move up one level; no workspace is removed. |
+| `cliws folder default-color [C \| --none]` | Show or set the color of folders that have none of their own. |
+
+`cliws ws add api --folder work/clients` and `cliws ws set api --folder work` make the folder if it doesn't exist yet. Folder names can have spaces and most characters (not `/` or `\`, which separate levels), up to 40 characters, and nest up to 8 deep.
+
+A folder without a color of its own takes its parent folder's, and at the top the default folder color (`cliws folder default-color`, or Settings in the window). Without any, folders use the normal text color.
 
 ### Icons and colors
 
@@ -313,14 +350,20 @@ Lists each supported CLI: whether it's on PATH, its version, and whether its set
 | What | Where (Windows) |
 |---|---|
 | Config: profiles and workspaces | `%APPDATA%\cli-workspaces\config.toml` (`cliws config path` prints it) |
-| Recently used workspaces | `%LOCALAPPDATA%\cli-workspaces\state.json` |
+| Recently used workspaces and recently opened folders | `%LOCALAPPDATA%\cli-workspaces\state.json` |
 | Logs (7 days kept) | `%LOCALAPPDATA%\cli-workspaces\logs\` |
 
 `config.toml` is safe to edit by hand; CLI Workspaces keeps your comments and layout when it saves:
 
 ```toml
+[folders.work]
+color = "blue"       # folders inside it are blue too, unless they set their own
+
+[folders."work/clients"]
+
 [workspaces.shop]
 dir = 'D:\code\shop'
+folder = "work"      # shown inside work/ in the sidebar
 icon = "star"        # built-in icon, drawn in orange
 color = "orange"
 
@@ -337,6 +380,11 @@ args = ["--verbose"]
 [tui]
 prefix = "ctrl+q"    # key that starts a command in `cliws tui` (default "ctrl+]")
 shell = "pwsh"       # shell for shell tabs and `ws open --here` (default: %COMSPEC%, i.e. cmd.exe)
+
+[appearance]
+folder_color = "gray"  # folders without a color of their own (or a parent's)
+backdrop = "acrylic"   # the window's backdrop: "none" (default), "mica" (Windows 11) or "acrylic"
+opacity = 75           # the window's background over the backdrop, 20-100 percent (default 80)
 ```
 
 `prefix` can be Ctrl plus a letter, `space`, or one of `\ ] ^ _`. Keys programs need (Ctrl+C, Ctrl+D, Enter, Tab, Backspace) aren't allowed.
@@ -376,6 +424,8 @@ CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it look
 **`cliws tui` says it needs an interactive terminal.** It only runs in a real terminal window, not with its output piped or redirected. Use a subcommand in scripts.
 
 **`cliws` says the window isn't installed.** Copy `cliws-app.exe` into the same folder as `cliws.exe` (see [Install](#install)), or run `cliws tui`.
+
+**Mica looks just like a solid window.** Mica shows your desktop wallpaper, heavily blurred and tinted, so on a dark wallpaper it's subtle. Lower the opacity in Settings, or pick Acrylic, which shows the windows behind.
 
 **A program in a tab looks wrong.** Press Ctrl+] then `b` to give it the full width, and check the log in `%LOCALAPPDATA%\cli-workspaces\logs\` (run with `CLIWS_LOG=debug` for more). As a workaround, `cliws run <tool>` or `cliws ws open` give the program the whole terminal.
 

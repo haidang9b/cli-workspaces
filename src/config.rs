@@ -1,9 +1,9 @@
-//! Our own config file (`config.toml`): profiles, workspaces and settings.
+//! Our own config file (`config.toml`): profiles, workspaces, folders and settings.
 //!
 //! Reads go through serde. Writes go through `toml_edit`, so comments and
 //! formatting the user added by hand survive.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,8 +24,98 @@ pub struct Config {
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub workspaces: BTreeMap<String, Workspace>,
+    /// Folders that group workspaces in the sidebar, keyed by path (`work/clients`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<String, Folder>,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
     pub tui: TuiSettings,
+    #[serde(default, skip_serializing_if = "Appearance::is_default")]
+    pub appearance: Appearance,
+}
+
+/// A folder that groups workspaces, such as `work` or `work/clients`. Folders
+/// exist only in this config, like bookmark folders: they have nothing to do
+/// with folders on disk, and a workspace in `work` can point anywhere.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folder {
+    /// A color name or `#RRGGBB`. Without one, the folder takes its parent's
+    /// color, and at the top `[appearance] folder_color`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// The `[appearance]` section.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Appearance {
+    /// Color of folders that don't set one (and whose parents don't either).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_color: Option<String>,
+    /// Desktop window: what shows through its background. Default: nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+    /// Desktop window: how opaque the background is over the backdrop, in
+    /// percent (`MIN_OPACITY`-100). Default `DEFAULT_OPACITY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u8>,
+}
+
+/// What the desktop window shows through its background.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backdrop {
+    /// A solid background.
+    #[default]
+    None,
+    /// Windows 11 Mica: the desktop wallpaper, blurred and tinted.
+    Mica,
+    /// Acrylic: whatever is behind the window, blurred.
+    Acrylic,
+}
+
+/// Lowest `[appearance] opacity`: below it text gets hard to read.
+pub const MIN_OPACITY: u8 = 20;
+/// `[appearance] opacity` when it isn't set.
+pub const DEFAULT_OPACITY: u8 = 80;
+
+impl Appearance {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn backdrop(&self) -> Backdrop {
+        self.backdrop.unwrap_or_default()
+    }
+
+    /// The background opacity to use, in percent: 100 without a backdrop.
+    pub fn opacity(&self) -> u8 {
+        match self.backdrop() {
+            Backdrop::None => 100,
+            _ => self.opacity.unwrap_or(DEFAULT_OPACITY),
+        }
+    }
+
+    pub fn folder_rgb(&self) -> Option<Rgb> {
+        self.folder_color
+            .as_deref()
+            .and_then(|text| color::parse(text).ok())
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(text) = &self.folder_color {
+            color::parse(text)
+                .map_err(|err| ConfigError::BadAppearance(format!("folder_color: {err}")))?;
+        }
+        if let Some(opacity) = self.opacity
+            && !(MIN_OPACITY..=100).contains(&opacity)
+        {
+            return Err(ConfigError::BadAppearance(format!(
+                "opacity {opacity} must be {MIN_OPACITY}-100 (percent)"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// The `[tui]` section.
@@ -55,6 +145,9 @@ impl TuiSettings {
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
     pub dir: PathBuf,
+    /// The folder it's in, such as `work/clients`; `None`: the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// A built-in icon name (see `icon::BUILT_IN`), drawn in the workspace's
     /// color, or short custom text such as `AP` or an emoji.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +229,93 @@ pub enum ConfigError {
     NoConfigDirOverride { profile: String, tool: ToolId },
     #[error("[tui] {0}")]
     BadTuiSetting(String),
+    #[error("folder {folder:?}: {reason}")]
+    BadFolder { folder: String, reason: String },
+    #[error("[appearance] {0}")]
+    BadAppearance(String),
+}
+
+/// Longest folder name (one level of a folder path), in chars.
+pub const MAX_FOLDER_CHARS: usize = 40;
+/// Deepest folder nesting.
+pub const MAX_FOLDER_DEPTH: usize = 8;
+
+/// A folder path as typed (`work/clients`, ` work\clients/ `) in its saved
+/// form: levels separated by `/`, each trimmed, no empty levels.
+pub fn normalize_folder_path(text: &str) -> Result<String, ConfigError> {
+    let path = text
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    validate_folder_path(&path)?;
+    Ok(path)
+}
+
+/// Check a folder path in its saved form (see [`normalize_folder_path`]).
+pub fn validate_folder_path(path: &str) -> Result<(), ConfigError> {
+    let bad = |reason: String| ConfigError::BadFolder {
+        folder: path.to_owned(),
+        reason,
+    };
+    if path.is_empty() {
+        return Err(bad("a folder needs a name".to_owned()));
+    }
+    let levels: Vec<&str> = path.split('/').collect();
+    if levels.len() > MAX_FOLDER_DEPTH {
+        return Err(bad(format!(
+            "folders can be nested at most {MAX_FOLDER_DEPTH} deep"
+        )));
+    }
+    for level in levels {
+        if level.is_empty() || level.trim() != level {
+            return Err(bad(
+                "use names separated by '/', like work/clients, without spaces around them"
+                    .to_owned(),
+            ));
+        }
+        if level == "." || level == ".." {
+            return Err(bad(format!("{level:?} can't be a folder name")));
+        }
+        if level.chars().count() > MAX_FOLDER_CHARS {
+            return Err(bad(format!(
+                "{level:?} is too long: at most {MAX_FOLDER_CHARS} characters per name"
+            )));
+        }
+        if level.chars().any(|c| c.is_control() || c == '\\') {
+            return Err(bad(
+                "names can't contain control characters or '\\'".to_owned()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The last level of a folder path: `clients` for `work/clients`.
+pub fn folder_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The folder a folder is in: `work` for `work/clients`, `None` at the top.
+pub fn folder_parent(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+/// `path` and every folder above it, outermost first: `work`, `work/clients`.
+pub fn folder_and_ancestors(path: &str) -> Vec<&str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .chain(std::iter::once(path))
+        .collect()
+}
+
+/// Whether `path` is `folder` or inside it.
+pub fn folder_contains(folder: &str, path: &str) -> bool {
+    path == folder
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn validate_name(kind: &'static str, name: &str) -> Result<(), ConfigError> {
@@ -166,6 +346,7 @@ impl Workspace {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
+            folder: None,
             icon: None,
             color: None,
             layout: None,
@@ -232,6 +413,9 @@ impl Workspace {
                 "dir {} must be an absolute path",
                 self.dir.display()
             )));
+        }
+        if let Some(folder) = &self.folder {
+            validate_folder_path(folder).map_err(|err| bad(err.to_string()))?;
         }
         if let Some(icon) = &self.icon {
             let count = icon::resolve(icon).chars().count();
@@ -389,6 +573,16 @@ impl Config {
         self.workspaces
             .iter()
             .try_for_each(|(name, workspace)| workspace.validate(name))?;
+        for (path, folder) in &self.folders {
+            validate_folder_path(path)?;
+            if let Some(text) = &folder.color {
+                color::parse(text).map_err(|reason| ConfigError::BadFolder {
+                    folder: path.clone(),
+                    reason,
+                })?;
+            }
+        }
+        self.appearance.validate()?;
         if let Some(prefix) = &self.tui.prefix {
             crate::tui::keys::Prefix::parse(prefix).map_err(ConfigError::BadTuiSetting)?;
         }
@@ -427,6 +621,44 @@ impl Config {
             .with_context(|| format!("no workspace named {name:?}; see `cliws ws list`"))
     }
 
+    /// Every folder: the ones in `[folders]`, the ones workspaces are in, and
+    /// all folders above those. Sorted, so parents come before their children.
+    pub fn folder_paths(&self) -> BTreeSet<String> {
+        let named = self.folders.keys().map(String::as_str);
+        let used = self
+            .workspaces
+            .values()
+            .filter_map(|ws| ws.folder.as_deref());
+        named
+            .chain(used)
+            .flat_map(folder_and_ancestors)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Whether the folder exists (see [`Config::folder_paths`]).
+    pub fn has_folder(&self, path: &str) -> bool {
+        self.folders
+            .keys()
+            .any(|known| folder_contains(path, known))
+            || self
+                .workspaces
+                .values()
+                .filter_map(|ws| ws.folder.as_deref())
+                .any(|folder| folder_contains(path, folder))
+    }
+
+    /// A folder's color: its own, else the nearest parent's, else
+    /// `[appearance] folder_color`.
+    pub fn folder_rgb(&self, path: &str) -> Option<Rgb> {
+        folder_and_ancestors(path)
+            .into_iter()
+            .rev()
+            .filter_map(|folder| self.folders.get(folder)?.color.as_deref())
+            .find_map(|text| color::parse(text).ok())
+            .or_else(|| self.appearance.folder_rgb())
+    }
+
     /// Names of the workspaces with a pane that starts `profile`.
     pub fn workspaces_using_profile(&self, profile: &str) -> Vec<&str> {
         self.workspaces
@@ -439,6 +671,8 @@ impl Config {
 
 const PROFILES: &str = "profiles";
 const WORKSPACES: &str = "workspaces";
+const FOLDERS: &str = "folders";
+const APPEARANCE: &str = "appearance";
 
 /// Edits `config.toml` in place, keeping comments and layout.
 pub struct ConfigFile {
@@ -496,6 +730,70 @@ impl ConfigFile {
             .remove(old)
             .with_context(|| format!("no workspace named {old:?}"))?;
         section.insert(new, item);
+        Ok(())
+    }
+
+    /// Add or replace a folder's settings. Its parents need no entry.
+    pub fn set_folder(&mut self, path: &str, folder: &Folder) -> Result<()> {
+        validate_folder_path(path)?;
+        if let Some(text) = &folder.color {
+            color::parse(text).map_err(|reason| ConfigError::BadFolder {
+                folder: path.to_owned(),
+                reason,
+            })?;
+        }
+        self.set_entry(FOLDERS, path, folder)
+    }
+
+    /// Give `path` and every folder above it an entry, so they stay when they
+    /// become empty. Existing entries are left as they are.
+    pub fn ensure_folder(&mut self, path: &str) -> Result<()> {
+        validate_folder_path(path)?;
+        for folder in folder_and_ancestors(path) {
+            if !self.section(FOLDERS).contains_key(folder) {
+                self.set_entry(FOLDERS, folder, &Folder::default())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove a folder's entry (not the ones inside it). Returns whether it existed.
+    pub fn remove_folder(&mut self, path: &str) -> bool {
+        self.section(FOLDERS).remove(path).is_some()
+    }
+
+    /// Move a folder entry to another path, keeping its settings and comments.
+    /// If `new` has an entry already, that one wins and `old`'s is dropped.
+    pub fn move_folder(&mut self, old: &str, new: &str) -> Result<()> {
+        validate_folder_path(new)?;
+        let section = self.section(FOLDERS);
+        if let Some(item) = section.remove(old)
+            && !section.contains_key(new)
+        {
+            section.insert(new, item);
+        }
+        Ok(())
+    }
+
+    /// Replace the `[appearance]` section. Default settings remove it.
+    pub fn set_appearance(&mut self, appearance: &Appearance) -> Result<()> {
+        appearance.validate()?;
+        if appearance.is_default() {
+            self.doc.remove(APPEARANCE);
+            return Ok(());
+        }
+        let rendered = toml::to_string(appearance).context("serializing [appearance]")?;
+        let table = rendered
+            .parse::<DocumentMut>()
+            .context("re-parsing serialized [appearance]")?
+            .as_table()
+            .clone();
+        match self.doc.get_mut(APPEARANCE) {
+            Some(Item::Table(existing)) => merge_table(existing, table),
+            _ => {
+                self.doc.insert(APPEARANCE, Item::Table(table));
+            }
+        }
         Ok(())
     }
 

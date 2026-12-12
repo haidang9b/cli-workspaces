@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 pub const SIDEBAR_WIDTH: u16 = 28;
 /// Below this width the sidebar is hidden to leave room for the session.
 const MIN_WIDTH_FOR_SIDEBAR: u16 = 70;
-/// Rows above the workspace list in the sidebar: header and the new-workspace button.
+/// Rows above the workspace tree in the sidebar: header and the new-workspace button.
 pub const SIDEBAR_HEADER_ROWS: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,17 +60,17 @@ pub fn sidebar_inner(sidebar: Rect) -> Rect {
 }
 
 /// The rows of the sidebar: the new-workspace button, then one row per
-/// visible workspace as `(row, index into the recent list)`.
+/// visible folder or workspace as `(row, index into the sidebar tree)`.
 pub struct SidebarRows {
     pub header: Rect,
     pub button: Rect,
     pub items: Vec<(Rect, usize)>,
-    /// Workspaces hidden above and below the visible window.
+    /// Tree rows hidden above and below the visible window.
     pub hidden_above: usize,
     pub hidden_below: usize,
 }
 
-/// `selected` counts the button as 0 and workspaces from 1.
+/// `selected` counts the button as 0 and tree rows from 1.
 pub fn sidebar_rows(sidebar: Rect, count: usize, selected: usize) -> SidebarRows {
     let inner = sidebar_inner(sidebar);
     let row = |y: u16| Rect::new(inner.x, y, inner.width, 1);

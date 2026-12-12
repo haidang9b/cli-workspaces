@@ -1,10 +1,12 @@
-//! `cliws ws ...`: saved folders with a name, icon and color.
+//! `cliws ws ...`: saved folders with a name, icon and color, optionally
+//! grouped in folders (see `folders.rs`).
 //!
 //! A workspace remembers a folder. Opening one starts a plain shell there.
 //! The user can also save a layout by hand: then the desktop window opens the
 //! workspace as one tab split into panes, each starting the program saved for
 //! it (a shell or a CLI). Removing a workspace never touches the folder.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,8 +16,12 @@ use anyhow::{Context, Result, ensure};
 use unicode_width::UnicodeWidthStr;
 
 use crate::color;
-use crate::config::{Config, ConfigFile, Workspace, pane_count_mismatch, validate_workspace_name};
+use crate::config::{
+    Config, ConfigFile, Workspace, folder_contains, folder_name, normalize_folder_path,
+    pane_count_mismatch, validate_workspace_name,
+};
 use crate::detect;
+use crate::folders::{self, TreeRow};
 use crate::git;
 use crate::icon;
 use crate::launcher::{self, Launch};
@@ -24,28 +30,62 @@ use crate::paths::{self, Paths};
 use crate::state::{self, State};
 use crate::term;
 
-pub fn list(paths: &Paths) -> Result<()> {
+/// `ws list [FOLDER]`: the workspace tree (or one folder of it), with each
+/// workspace's repository and git status.
+pub fn list(paths: &Paths, only: Option<&str>) -> Result<()> {
     let config = Config::load(&paths.config_file())?;
-    if config.workspaces.is_empty() {
+    let only = only.map(normalize_folder_path).transpose()?;
+    if let Some(folder) = &only {
+        ensure!(
+            config.has_folder(folder),
+            "no folder named {folder:?}; see `cliws folder list`"
+        );
+    }
+    if config.workspaces.is_empty() && config.folders.is_empty() {
         println!("No workspaces yet. Save the current folder with `cliws ws add <name>`.");
         return Ok(());
     }
     let git = detect::find_binary("git", paths);
     let state = State::load(&paths.state_file());
     let now = state::now();
-    let order = state.most_recent_first(config.workspaces.keys().map(String::as_str));
+    let inside = |folder: Option<&str>| match (&only, folder) {
+        (None, _) => true,
+        (Some(only), Some(folder)) => folder_contains(only, folder),
+        (Some(_), None) => false,
+    };
+    // With a folder given, it's the top of what's shown.
+    let skip = only
+        .as_deref()
+        .map_or(0, |folder| folder.matches('/').count());
+    let tree: Vec<TreeRow> = folders::tree(&config, &state, &BTreeSet::new())
+        .into_iter()
+        .filter(|row| match row {
+            TreeRow::Folder { path, .. } => inside(Some(path)),
+            TreeRow::Workspace { name, .. } => inside(config.workspaces[name].folder.as_deref()),
+        })
+        .collect();
     let rows: Vec<Row> = thread::scope(|scope| {
-        let handles: Vec<_> = order
+        let handles: Vec<_> = tree
             .iter()
-            .filter_map(|name| config.workspaces.get_key_value(*name))
-            .map(|(name, ws)| {
+            .map(|row| {
                 let git = git.as_deref();
-                let used = state::ago(state.last_used(name), now);
+                let depth = row.depth() - skip;
+                let (name, ws) = match row {
+                    TreeRow::Folder { path, .. } => (path.as_str(), None),
+                    TreeRow::Workspace { name, .. } => (
+                        name.as_str(),
+                        config.workspaces.get_key_value(name).map(|(_, ws)| ws),
+                    ),
+                };
+                let used = ws
+                    .map(|_| state::ago(state.last_used(name), now))
+                    .unwrap_or_default();
                 scope.spawn(move || Row {
                     name,
                     ws,
+                    depth,
                     used,
-                    git: GitColumns::read(git, &ws.dir),
+                    git: ws.map(|ws| GitColumns::read(git, &ws.dir)),
                 })
             })
             .collect();
@@ -57,21 +97,41 @@ pub fn list(paths: &Paths) -> Result<()> {
 
     let on = term::color_enabled();
     // Pad by screen cells, not chars: an emoji icon takes two cells.
-    let width =
-        |text: &dyn Fn(&Row) -> String| rows.iter().map(|row| text(row).width()).max().unwrap_or(0);
-    let label_w = width(&|row| row.ws.label(row.name));
+    let width = |text: &dyn Fn(&Row) -> String| {
+        rows.iter()
+            .filter(|row| row.ws.is_some())
+            .map(|row| text(row).width())
+            .max()
+            .unwrap_or(0)
+    };
+    let label_w = width(&|row| row.label());
     let used_w = width(&|row| row.used.clone());
-    let repo_w = width(&|row| row.git.repo.clone());
-    let status_w = width(&|row| row.git.status.clone());
+    let repo_w = width(&|row| row.git.as_ref().map(|g| g.repo.clone()).unwrap_or_default());
+    let status_w = width(&|row| {
+        row.git
+            .as_ref()
+            .map(|g| g.status.clone())
+            .unwrap_or_default()
+    });
     for row in &rows {
-        let label = row.ws.label(row.name);
+        let indent = "  ".repeat(row.depth);
+        let (Some(ws), Some(git)) = (row.ws, &row.git) else {
+            let folder = folders::painted(folder_name(row.name), config.folder_rgb(row.name), on);
+            println!("{indent}{folder}");
+            continue;
+        };
+        let label = row.label();
         println!(
             "{}  {}  {}  {}  {}",
-            pad(&painted_label(row.name, row.ws, on), label.width(), label_w),
+            pad(
+                &format!("{indent}{}", painted_label(row.name, ws, on)),
+                label.width(),
+                label_w
+            ),
             pad(&row.used, row.used.width(), used_w),
-            pad(&row.git.repo, row.git.repo.width(), repo_w),
-            pad(&row.git.status, row.git.status.width(), status_w),
-            row.ws.dir.display()
+            pad(&git.repo, git.repo.width(), repo_w),
+            pad(&git.status, git.status.width(), status_w),
+            ws.dir.display()
         );
     }
     Ok(())
@@ -86,7 +146,13 @@ pub fn show(paths: &Paths, name: &str) -> Result<()> {
     let git = detect::find_binary("git", paths);
 
     println!("{}", painted_label(name, ws, on));
-    println!("  folder     {}", ws.dir.display());
+    println!("  dir        {}", ws.dir.display());
+    if let Some(folder) = &ws.folder {
+        println!(
+            "  in folder  {}",
+            folders::painted(folder, config.folder_rgb(folder), on)
+        );
+    }
     if let (Some(icon), Some(symbol)) = (&ws.icon, ws.symbol()) {
         let painted = term::paint(symbol, ws.rgb(), on);
         if icon == symbol {
@@ -204,11 +270,22 @@ fn painted_label(name: &str, ws: &Workspace, on: bool) -> String {
     term::paint(&ws.label(name), ws.rgb(), on)
 }
 
+/// A row of `ws list`: a workspace, or a folder (`ws` and `git` are `None`,
+/// `name` is the folder's path).
 struct Row<'a> {
     name: &'a str,
-    ws: &'a Workspace,
+    ws: Option<&'a Workspace>,
+    depth: usize,
     used: String,
-    git: GitColumns,
+    git: Option<GitColumns>,
+}
+
+impl Row<'_> {
+    /// The icon and name, indented like the tree, as it takes up screen cells.
+    fn label(&self) -> String {
+        let label = self.ws.map_or_else(String::new, |ws| ws.label(self.name));
+        format!("{}{label}", "  ".repeat(self.depth))
+    }
 }
 
 /// The repository and branch columns of `ws list`.
@@ -250,6 +327,8 @@ impl GitColumns {
 #[derive(Debug, Default)]
 pub struct WorkspaceOptions {
     pub dir: Option<PathBuf>,
+    /// The folder to put it in, such as `work/clients`, as typed. `None`: the top level.
+    pub folder: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
     /// `None`: no layout, so opening the workspace starts one plain shell.
@@ -291,6 +370,11 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
     );
     let dir = existing_dir(&paths.cwd, options.dir.as_deref().unwrap_or(Path::new(".")))?;
     let mut workspace = Workspace::new(dir);
+    workspace.folder = options
+        .folder
+        .as_deref()
+        .map(normalize_folder_path)
+        .transpose()?;
     workspace.icon = options.icon;
     workspace.color = options.color;
     set_layout(
@@ -302,6 +386,9 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
     )?;
 
     let mut file = ConfigFile::open(&paths.config_file())?;
+    if let Some(folder) = &workspace.folder {
+        file.ensure_folder(folder)?;
+    }
     file.set_workspace(name, &workspace)?;
     file.save()?;
     mark_used(paths, name);
@@ -320,6 +407,10 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
 #[derive(Debug, Default)]
 pub struct SetOptions {
     pub dir: Option<PathBuf>,
+    /// Move it to this folder (as typed). Applied after `clear_folder`.
+    pub folder: Option<String>,
+    /// Move it to the top level, out of any folder.
+    pub clear_folder: bool,
     pub icon: Option<String>,
     pub color: Option<String>,
     pub clear_icon: bool,
@@ -333,7 +424,7 @@ pub struct SetOptions {
     pub clear_layout: bool,
 }
 
-/// Change a workspace's folder, icon, color or layout.
+/// Change a workspace's folder, icon, color, layout or folder.
 pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
     let workspace = update(paths, name, options)?;
     println!("Updated workspace {}.", workspace.label(name));
@@ -347,6 +438,12 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
     let mut workspace = config.workspace(name)?.clone();
     if let Some(dir) = &options.dir {
         workspace.dir = existing_dir(&paths.cwd, dir)?;
+    }
+    if options.clear_folder {
+        workspace.folder = None;
+    }
+    if let Some(folder) = &options.folder {
+        workspace.folder = Some(normalize_folder_path(folder)?);
     }
     if options.clear_icon {
         workspace.icon = None;
@@ -370,6 +467,9 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
         set_layout(&config, name, &mut workspace, layout, panes)?;
     }
     let mut file = ConfigFile::open(&paths.config_file())?;
+    if let Some(folder) = &workspace.folder {
+        file.ensure_folder(folder)?;
+    }
     file.set_workspace(name, &workspace)?;
     file.save()?;
     Ok(workspace)

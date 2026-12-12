@@ -1,6 +1,7 @@
 //! Small, machine-written state that isn't config: when each workspace was
-//! last used, for the "recent workspaces" list. Lives in the data dir as
-//! `state.json`, so `config.toml` only changes when the user changes it.
+//! last used, for the "recent workspaces" list, and folders opened without a
+//! workspace, for "recent folders". Lives in the data dir as `state.json`, so
+//! `config.toml` only changes when the user changes it.
 //!
 //! Losing this file only loses the recent order, so read errors fall back
 //! to empty and write errors are logged, never fatal.
@@ -18,7 +19,14 @@ pub struct State {
     /// Workspace name -> last used, in seconds since the Unix epoch.
     #[serde(default)]
     pub workspace_used: BTreeMap<String, u64>,
+    /// Folder opened without a workspace -> last opened, like `workspace_used`.
+    /// Only the `MAX_RECENT_DIRS` most recent are kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dir_used: BTreeMap<String, u64>,
 }
+
+/// How many folders opened without a workspace are remembered.
+pub const MAX_RECENT_DIRS: usize = 10;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -64,6 +72,38 @@ impl State {
 
     pub fn forget_workspace(&mut self, name: &str) {
         self.workspace_used.remove(name);
+    }
+
+    /// Remember a folder opened without a workspace, forgetting the oldest
+    /// when there are too many.
+    pub fn touch_dir(&mut self, dir: &str, at: u64) {
+        self.dir_used.insert(dir.to_owned(), at);
+        while self.dir_used.len() > MAX_RECENT_DIRS {
+            let oldest = self
+                .dir_used
+                .iter()
+                .min_by_key(|(dir, at)| (**at, std::cmp::Reverse(dir.as_str())))
+                .map(|(dir, _)| dir.clone());
+            match oldest {
+                Some(dir) => self.dir_used.remove(&dir),
+                None => break,
+            };
+        }
+    }
+
+    pub fn forget_dir(&mut self, dir: &str) {
+        self.dir_used.remove(dir);
+    }
+
+    /// Folders opened without a workspace, most recent first, with when.
+    pub fn recent_dirs(&self) -> Vec<(&str, u64)> {
+        let mut dirs: Vec<(&str, u64)> = self
+            .dir_used
+            .iter()
+            .map(|(dir, at)| (dir.as_str(), *at))
+            .collect();
+        dirs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        dirs
     }
 
     pub fn last_used(&self, name: &str) -> Option<u64> {
@@ -118,6 +158,25 @@ mod tests {
         assert_eq!(state.last_used("b"), Some(5));
         state.forget_workspace("b");
         assert!(state.workspace_used.is_empty());
+    }
+
+    #[test]
+    fn recent_dirs_are_newest_first_and_capped() {
+        let mut state = State::default();
+        for i in 0..(MAX_RECENT_DIRS as u64 + 3) {
+            state.touch_dir(&format!("D:/dir{i:02}"), 100 + i);
+        }
+        let dirs = state.recent_dirs();
+        assert_eq!(dirs.len(), MAX_RECENT_DIRS);
+        assert_eq!(dirs[0].0, format!("D:/dir{:02}", MAX_RECENT_DIRS + 2));
+        assert!(
+            !state.dir_used.contains_key("D:/dir00"),
+            "oldest went first"
+        );
+        state.touch_dir("D:/dir05", 1_000);
+        assert_eq!(state.recent_dirs()[0], ("D:/dir05", 1_000));
+        state.forget_dir("D:/dir05");
+        assert_eq!(state.recent_dirs().len(), MAX_RECENT_DIRS - 1);
     }
 
     #[test]
