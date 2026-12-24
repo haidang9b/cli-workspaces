@@ -34,6 +34,7 @@ cd cli-workspaces
 .\build.cmd test [name]   :: tests, optionally filtered by name
 .\build.cmd fmt           :: format
 .\build.cmd check         :: fmt check + clippy (warnings are errors) + all tests
+.\build.cmd e2e           :: end-to-end tests in the real window (opens it for a few seconds)
 .\build.cmd dist          :: release build of both programs, zipped, with release notes, in dist\ (no installer)
 ```
 
@@ -47,7 +48,7 @@ Set `CLIWS_HOME=<some folder>` while trying things, so your real config and work
 
 - **`.\build.cmd check` must pass.** That's formatting, clippy with warnings as errors, and every test in both crates.
 - **Tests never touch the real home folder.** Every path comes from `Paths`; tests build one on a temporary folder with `Paths::under`.
-- **Add tests** for what you change. Rendered output (TUI frames) is snapshot-tested with `insta`.
+- **Every new feature and every fix comes with a test.** A feature someone can use also needs an end-to-end one: `tests/cli_e2e.rs`, `tests/tui_e2e.rs`, or `desktop/e2e/` for the window (`.\build.cmd e2e`, needs Node 22). A fix needs a test that failed because of the bug. Which kind goes where: [specs/test-seams.md](specs/test-seams.md).
 - **No `unwrap()` / `expect()`** outside tests, except for states that can't happen, with a comment saying why.
 - **Keep dependencies small.** Prefer std and small crates, and ask in the issue before adding a heavy one.
 - **Tool-specific facts live in that tool's adapter** (`src/adapters/`), and nowhere else. Adding a CLI means adding one adapter file and registering it in `adapters::all()`.
