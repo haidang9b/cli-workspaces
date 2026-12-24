@@ -26,10 +26,11 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 - 🪟 **Every session is a tab**: real terminals in one window. Split a tab into 2-4 panes, and save that layout to a workspace so it opens the same way next time.
 - 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing.
 - 🚀 **Launcher and profiles**: `cliws run claude -p work -w api` starts a CLI with the right config folder, start folder, args and env vars.
-- 🌿 **Git at a glance**: repository, branch, commits to pull and push, and changed files, like VS Code's status bar. Read-only.
+- 🔎 **Review what the AI changed**: diffs next to the terminal that refresh as the CLI works, dots on files you haven't looked at, and comments on any line. **Copy review** turns them into one text to paste into your CLI.
+- 🌿 **Git built in**: a commit graph and history, stage, commit, push and pull, and **worktrees** so several CLIs can work on one repository without touching each other's files.
 - ⌨️ **In a terminal too**: `cliws tui` is the same layout inside a terminal, for SSH or VS Code's terminal.
 - 🩺 **Doctor**: `cliws doctor` lists the CLIs you have installed, their versions and where they keep their files.
-- 🔒 **Safe by design**: no network calls, no credentials read, no secrets stored, nothing typed for you.
+- 🔒 **Safe by design**: no AI or API calls, no credentials read, no secrets stored, nothing typed for you. Only your own git goes online, when you click Push, Pull or Fetch.
 
 ## 🎬 Demo
 
@@ -93,6 +94,7 @@ cliws tui
 |---|---|
 | [Install](docs/install.md) | The installer, the portable zip, building from source, updating and uninstalling |
 | [The desktop window](docs/desktop-window.md) | Sidebar, tabs, split panes, git status, settings and every shortcut |
+| [Reviewing changes](docs/review.md) | Diffs, comments, commits, the history graph and worktrees |
 | [Inside a terminal: `cliws tui`](docs/tui.md) | The same layout in a terminal, its prefix key and mouse support |
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |
 | [Running CLIs and profiles](docs/running-clis.md) | `cliws run`, `cliws profile` and `cliws doctor` |
@@ -122,6 +124,7 @@ Please read the [Contributing Guide](CONTRIBUTING.md) before opening a pull requ
 - [x] Workspaces, folders that group them, and saved pane layouts
 - [x] The terminal manager inside a terminal: `cliws tui`
 - [x] The desktop window, with split tabs and a Mica / Acrylic backdrop
+- [x] Review panel: diffs with comments, commit graph, stage / commit / push, worktrees
 - [ ] **Session history**: search past sessions from every CLI and resume one from a single place
 - [ ] **Config sync**: one shared source for instructions and MCP servers, written out to each CLI's own format
 

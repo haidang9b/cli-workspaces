@@ -1004,6 +1004,180 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
 }
 
 // ---------------------------------------------------------------------------
+// Worktree form
+
+/**
+ * Make a worktree: another folder of the repository, on its own branch. Resolves true once
+ * `save({ branch, base, path, workspace })` succeeded, false when cancelled.
+ * `current`: the branch checked out now; `branches`: the others; `folder`: where worktrees go;
+ * `workspaceName`: the workspace it's made from (`like`), or the repository's name.
+ */
+export function worktreeDialog({ current = null, branches = [], folder = '', workspaceName = '', like = false, save } = {}) {
+  return new Promise((resolve) => {
+    const base = `td-worktree-${++nextId}`;
+    let closed = false;
+    let saving = false;
+    let ownPath = false; // the user typed a folder; stop suggesting
+    let ownName = false;
+
+    const backdrop = make('div', 'backdrop');
+    const form = attrs(make('form', 'dialog dialog-workspace'), {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': `${base}-title`,
+      tabindex: '-1',
+      novalidate: true,
+      autocomplete: 'off',
+    });
+    const header = make('div', 'dialog-header');
+    header.append(attrs(make('h2', 'dialog-title', 'New worktree'), { id: `${base}-title` }));
+    const body = make('div', 'dialog-body');
+    body.append(
+      make(
+        'p',
+        'dialog-message',
+        'Another folder of this repository on its own branch, so a second CLI can work without touching these files.',
+      ),
+    );
+
+    const branchInput = textInput(`${base}-branch`, { mono: true, maxLength: 200, placeholder: 'e.g. feature/login' });
+    const branchHint = hint(`${base}-branch-hint`, branchInput);
+    body.append(field('Branch', branchInput.id, branchInput, branchHint));
+
+    const baseSelect = attrs(make('select', 'folder-select'), { id: `${base}-base` });
+    const option = (value, text) => {
+      const node = make('option', '', text);
+      node.value = value;
+      return node;
+    };
+    baseSelect.append(option('', current ? `${current} (checked out now)` : 'What is checked out now'));
+    for (const branch of branches) baseSelect.append(option(branch, branch));
+    const baseHint = hint(`${base}-base-hint`, baseSelect);
+    body.append(field('Starts from', baseSelect.id, baseSelect, baseHint));
+
+    const pathInput = textInput(`${base}-path`, { mono: true });
+    body.append(field('Folder', pathInput.id, pathInput));
+
+    const nameInput = textInput(`${base}-name`, { maxLength: 64, placeholder: 'Leave empty to not save it' });
+    const nameHint = hint(`${base}-name-hint`, nameInput);
+    body.append(field('Save as workspace', nameInput.id, nameInput, nameHint));
+
+    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    errorBox.hidden = true;
+    body.append(errorBox);
+
+    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(make('button', 'primary', 'Create'), { type: 'submit' });
+    const actions = make('div', 'dialog-actions');
+    actions.append(cancelButton, saveButton);
+    form.append(header, body, actions);
+    backdrop.append(form);
+
+    const slug = (text) => text.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    const nameError = () => {
+      const name = nameInput.value.trim();
+      return name && !NAME_RE.test(name) ? NAME_HINT : null;
+    };
+    const update = () => {
+      const branch = branchInput.value.trim();
+      const short = slug(branch);
+      if (!ownPath) pathInput.value = `${folder}${folder.includes('\\') ? '\\' : '/'}${short}`;
+      if (!ownName) nameInput.value = short ? slug(`${workspaceName}-${short.split('-').slice(-3).join('-')}`).slice(0, 64) : '';
+      const exists = branches.includes(branch);
+      showHint(branchHint, branchInput, /\s/.test(branch) ? 'No spaces in a branch name.' : null, exists ? 'This branch exists: the worktree opens it as it is.' : null);
+      baseSelect.disabled = exists;
+      showHint(nameHint, nameInput, nameError(), like ? `Listed next to ${workspaceName}, with its icon and color.` : null);
+      saveButton.textContent = saving ? 'Creating…' : 'Create';
+      saveButton.disabled = saving || !branch || /\s/.test(branch) || !pathInput.value.trim() || Boolean(nameError());
+      cancelButton.disabled = saving;
+    };
+    const changed = () => {
+      errorBox.hidden = true;
+      update();
+    };
+
+    const trySave = async () => {
+      if (saving || closed || saveButton.disabled) return;
+      saving = true;
+      form.setAttribute('aria-busy', 'true');
+      update();
+      let failure = null;
+      try {
+        await save({
+          branch: branchInput.value.trim(),
+          base: baseSelect.value || null,
+          path: pathInput.value.trim(),
+          workspace: nameInput.value.trim() || null,
+        });
+      } catch (error) {
+        failure = errorText(error);
+      }
+      saving = false;
+      form.removeAttribute('aria-busy');
+      if (failure === null) {
+        entry.close(true);
+        return;
+      }
+      errorBox.textContent = failure || FALLBACK_ERROR;
+      errorBox.hidden = false;
+      update();
+      branchInput.focus({ preventScroll: true });
+    };
+
+    branchInput.addEventListener('input', changed);
+    baseSelect.addEventListener('change', changed);
+    pathInput.addEventListener('input', () => {
+      ownPath = true;
+      changed();
+    });
+    nameInput.addEventListener('input', () => {
+      ownName = true;
+      changed();
+    });
+    cancelButton.addEventListener('click', () => {
+      if (!saving) entry.close(false);
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      trySave();
+    });
+    backdrop.addEventListener('mousedown', (event) => {
+      if (event.target === backdrop) event.preventDefault();
+    });
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: form,
+      done: (value) => {
+        closed = true;
+        resolve(value);
+      },
+      close: (value) => finish(entry, value),
+      onKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        const key = String(event.key ?? '');
+        if (key === 'Escape') {
+          if (!saving) entry.close(false);
+        } else if (key === 'Tab') {
+          trapTab(event, form);
+        } else if (key === 'Enter' && event.target instanceof HTMLInputElement) {
+          trySave();
+        } else {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+
+    update();
+    open(entry);
+    branchInput.focus();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Settings
 
 const BACKDROPS = [

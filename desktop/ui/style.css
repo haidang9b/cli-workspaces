@@ -155,18 +155,21 @@ kbd {
 
 #app {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  /* The last column is the review panel (review.css); 0 wide while it's closed. */
+  --side: 248px;
+  --review: 0px;
+  grid-template-columns: var(--side) minmax(0, 1fr) var(--review);
   grid-template-rows: 34px minmax(0, 1fr) 26px;
   grid-template-areas:
-    "title title"
-    "sidebar main"
-    "status status";
+    "title title title"
+    "sidebar main review"
+    "status status status";
   height: 100%;
   overflow: hidden;
 }
 
 body.sidebar-hidden #app {
-  grid-template-columns: 0 minmax(0, 1fr);
+  --side: 0px;
 }
 
 body.sidebar-hidden #sidebar {
@@ -1208,8 +1211,9 @@ mark.search-hit {
   border-top: 1px solid var(--border);
 }
 
+/* The key hints give way first, so the repository's name stays readable. */
 .status-left {
-  flex: 1 1 auto;
+  flex: 1 20 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1270,6 +1274,10 @@ mark.search-hit {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+.git-item:hover {
+  color: var(--text);
 }
 
 .git-text {

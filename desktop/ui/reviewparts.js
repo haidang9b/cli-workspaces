@@ -1,0 +1,82 @@
+// Small pieces the review panel's views share. Text goes in through textContent only.
+
+export function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+export function button(className, text, title, onClick) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  if (title) node.title = title;
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Change kinds: the letter to show, and what it means. */
+const KINDS = {
+  added: ['A', 'Added'],
+  modified: ['M', 'Modified'],
+  deleted: ['D', 'Deleted'],
+  renamed: ['R', 'Renamed'],
+  copied: ['C', 'Copied'],
+  typeChanged: ['T', 'Turned into another type of file'],
+  untracked: ['U', 'New, not tracked by git yet'],
+  repository: ['G', 'A folder with a git repository of its own'],
+  conflicted: ['!', 'Has conflicts'],
+};
+
+/**
+ * A file in a list. `fresh`: null, or why it deserves a look (a dot with that tooltip).
+ * `actions`: buttons shown on hover.
+ */
+export function fileRow(file, { selected = false, comments = 0, fresh = null, actions = [] } = {}) {
+  const row = el('div', `file-row${fresh ? ' fresh' : ''}`);
+  row.dataset.path = file.path;
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(selected));
+  const [letter, meaning] = KINDS[file.kind] ?? KINDS.modified;
+  row.append(el('span', `file-kind kind-${file.kind}`, letter));
+  const path = file.path.replace(/\/$/, '');
+  const cut = path.lastIndexOf('/');
+  row.append(el('span', 'file-name', path.slice(cut + 1)), el('span', 'file-dir', cut > 0 ? path.slice(0, cut) : ''));
+  if (comments) {
+    const badge = el('span', 'file-comments', String(comments));
+    badge.title = plural(comments, 'comment');
+    row.append(badge);
+  }
+  if (file.added !== null || file.removed !== null) {
+    const counts = el('span', 'file-counts');
+    if (file.added) counts.append(el('span', 'count-added', `+${file.added}`));
+    if (file.removed) counts.append(el('span', 'count-removed', `−${file.removed}`));
+    row.append(counts);
+  }
+  if (actions.length) {
+    const box = el('span', 'file-actions');
+    box.append(...actions);
+    row.append(box);
+  }
+  const dot = el('span', 'file-dot');
+  row.append(dot);
+  row.title = [file.path, file.oldPath ? `${meaning} from ${file.oldPath}` : meaning, fresh].filter(Boolean).join('\n');
+  return row;
+}
+
+/** ↑/↓/Home/End move the selection in a list; `pick(row)` selects. */
+export function listKeys(list, selector, pick) {
+  list.addEventListener('keydown', (event) => {
+    if (event.target !== list || event.ctrlKey || event.altKey || event.metaKey) return;
+    const rows = [...list.querySelectorAll(selector)];
+    const at = rows.findIndex((row) => row.getAttribute('aria-selected') === 'true');
+    const next = { ArrowDown: at + 1, ArrowUp: at < 0 ? 0 : at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    if (!rows[next]) return;
+    rows[next].scrollIntoView({ block: 'nearest' });
+    pick(rows[next]);
+  });
+}

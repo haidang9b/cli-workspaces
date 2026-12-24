@@ -2,12 +2,16 @@
 //! git status in the corner, and the real terminals inside (xterm.js).
 //!
 //! Like the CLI, it only manages terminals: it starts the real, installed
-//! CLIs, passes your keys through, stores no secrets, and makes no network calls.
+//! CLIs, passes your keys through, stores no secrets, and makes no
+//! network calls of its own.
+//! The review panel runs your own git, which goes online only when you click
+//! Push, Pull or Fetch.
 
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod review;
 mod sessions;
 
 use std::path::PathBuf;
@@ -70,6 +74,22 @@ fn main() {
             api::save_appearance,
             api::pick_folder,
             api::git_status,
+            review::git_changes,
+            review::git_changes_since,
+            review::git_bases,
+            review::git_diff,
+            review::git_history,
+            review::git_commit_detail,
+            review::git_stage,
+            review::git_unstage,
+            review::git_discard,
+            review::git_commit,
+            review::git_push,
+            review::git_pull,
+            review::git_fetch,
+            review::git_worktrees,
+            review::add_worktree,
+            review::remove_worktree,
             api::open_session,
             api::write_session,
             api::write_session_bytes,

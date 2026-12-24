@@ -1,7 +1,8 @@
 # CLI Workspaces desktop UI
 
 The window of `cliws-app`: workspaces on the left, sessions as tabs, git
-status bottom-right, and the real terminals inside (xterm.js). Plain HTML,
+status bottom-right, the review panel on the right, and the real terminals
+inside (xterm.js). Plain HTML,
 CSS and JavaScript served by Tauri from this folder. There is no bundler and
 no npm step. Our files are ES modules; xterm.js is vendored as UMD globals
 (`Terminal`, `FitAddon.FitAddon`, `WebglAddon.WebglAddon`,
@@ -14,7 +15,8 @@ These come from the project's CLAUDE.md and are not optional.
 - **Never type into a session.** The only bytes sent to `api.write` /
   `api.writeBytes` come from xterm.js's `onData` / `onBinary`: keys the user
   pressed, the user's pastes, and xterm.js's own standard answers to terminal
-  queries. No auto-prompts, no macros, no "send command" buttons.
+  queries. No auto-prompts, no macros, no "send command" buttons. "Copy
+  review" only fills the clipboard.
 - **No network.** No external URLs, CDNs, web fonts or images. The CSP is
   `script-src 'self'; style-src 'self' 'unsafe-inline'`, so no inline
   `<script>` and no `onclick=` attributes. Use `addEventListener`.
@@ -33,6 +35,11 @@ These come from the project's CLAUDE.md and are not optional.
 | `dialogs.js` | agent A | menus, confirm, the workspace form |
 | `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
 | `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
+| `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
+| `history.js` | done | its History view: the commit graph (SVG) and one commit's changes |
+| `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
+| `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
+| `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`: what those share |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
@@ -77,6 +84,9 @@ These come from the project's CLAUDE.md and are not optional.
 - `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
+- `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees` read;
+  `gitStage / gitUnstage / gitDiscard / gitCommit / gitPush / gitPull / gitFetch / addWorktree / removeWorktree`
+  change something, so they're called only from their button's click. Shapes: `api.js` and `src/git/`.
 - `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
 - `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes })`: `layout` null keeps the saved
   layout; 'single' with one shell means "no layout". `folder` is always sent (null: top level).
@@ -116,6 +126,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
         #welcome.welcome (h1, p#welcome-text, p.welcome-keys with <kbd>, p.welcome-note)
         …one .terminal-pane per tab, appended by app.js
+    aside#review.review [hidden] [.wide]   filled by review.js; body.review-open gives it a grid column
     footer#statusbar.statusbar > #status-left.status-left, #status-right.status-right
   #overlay-root          dialogs.js renders menus and dialogs here
   div#tooltip.tooltip    tooltip.js adds it: the tooltip of the hovered item (role=tooltip, above everything)
@@ -313,6 +324,26 @@ export class TerminalSession {
   Otherwise `seen`.
 - `fit()` only when the pane is visible; skip if the proposed size is unchanged.
 
+## review.js
+
+`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), setDir, refresh, restore }`. app.js calls
+`setDir` with the folder the status bar follows, and `refresh` every 3 s and on window focus. `host` is what the
+panel needs from app.js (status messages, the Open menu, focus); the panel never sees a `TerminalSession`.
+
+- One load at a time (`refresh` → `load`): always `gitChanges`, then what the open view needs. An answer for a
+  folder that isn't shown anymore is dropped. The list and the diff are rebuilt only when their data changed.
+- **Looked at**: `looked` maps a file to the `stamp` it had when its diff was on screen in a focused window. A
+  different stamp shows the dot. Staging keeps files looked at (`carry`).
+- **Comments** belong to a repository and a scope: `'work'`, or a commit id. They keep the text of their lines,
+  and `locate` finds them again after every change (nearest match; a very short text only nearby). Not found:
+  shown on top as "these lines changed". Kept in sessionStorage only, never in config or logs.
+- While a comment is being written the diff doesn't change under it; the new version shows when it's done.
+- git actions go through `act`: one at a time, git's message stays in `.review-error` until closed.
+- The panel is a grid column (`--review-width`, localStorage `cliws.reviewWidth`; open or not in
+  `cliws.reviewOpen`). `.wide` covers the terminals instead, so they keep their size. Container queries put the
+  list beside the diff from 900px.
+- Everything from git is untrusted text: `textContent` only.
+
 ## app.js (agent C)
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
@@ -400,7 +431,7 @@ export class TerminalSession {
 - Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
-  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
+  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
   Ctrl+Shift+R (rename the active tab), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
   other text fields),
   Alt+Arrow (pane focus, split tabs only),

@@ -14,6 +14,7 @@ import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, s
 import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
+import { createReview } from './review.js';
 import { initTooltips, setTip } from './tooltip.js';
 
 // ---------------------------------------------------------------------------
@@ -47,6 +48,7 @@ const HINTS = [
   { combos: [['Ctrl', 'Shift', 'N']], text: 'new workspace' },
   { combos: [['Ctrl', 'Shift', 'O']], text: 'open folder' },
   { combos: [['Ctrl', 'Shift', 'L']], text: 'layout' },
+  { combos: [['Ctrl', 'Shift', 'G']], text: 'review' },
   { combos: [['Ctrl', '='], ['Ctrl', '-']], text: 'text size' },
 ];
 
@@ -83,6 +85,9 @@ const dom = {
   newFolder: byId('new-folder'),
   openFolder: byId('open-folder'),
   openSettings: byId('open-settings'),
+  review: byId('review'),
+  toggleReview: byId('toggle-review'),
+  reviewCount: byId('review-count'),
   workspaceList: byId('workspace-list'),
   recentSection: byId('recent-section'),
   recentToggle: byId('recent-toggle'),
@@ -145,6 +150,27 @@ const state = {
   fitTimer: 0,
   quitAsking: false,
 };
+
+/** The panel on the right: changes, history, worktrees (review.js). */
+const review = createReview({
+  root: dom.review,
+  api,
+  host: {
+    message: (text, tone) => showMessage(text, tone),
+    resized: () => fitActiveSoon(),
+    focusTerminal() {
+      const tab = activeTab();
+      if (tab) focusPane(tab, tab.focus);
+      else focusHome();
+    },
+    workspaceAt: () => activeTab()?.target.workspace ?? (activeTab() ? null : state.selected),
+    openMenu: (dir, anchor) => openLaunchMenu(targetForDir(dir), anchor),
+    sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
+    workspacesChanged: () => refreshOverview(),
+    gitChanged: () => refreshGit(),
+    opened: (open) => dom.toggleReview.setAttribute('aria-expanded', String(open)),
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -342,6 +368,24 @@ function workspaceTarget(ws) {
 
 function folderTarget(dir) {
   return { dir, workspace: null, name: folderName(dir), symbol: null, hex: null };
+}
+
+/** A folder path to compare: Windows ignores case and takes both slashes. */
+const samePath = (dir) => {
+  const path = String(dir).replace(/[\\/]+$/, '');
+  return state.overview?.windowsBuild ? path.replaceAll('/', '\\').toLowerCase() : path;
+};
+
+/** Whether `dir` is the folder `parent`, or somewhere in it. */
+function isInside(dir, parent) {
+  const [inner, outer] = [samePath(dir), samePath(parent)];
+  return inner === outer || (inner.startsWith(outer) && /[\\/]/.test(inner[outer.length]));
+}
+
+/** What a tab opened in `dir` belongs to: the workspace saved for it, else just the folder. */
+function targetForDir(dir) {
+  const ws = state.overview?.workspaces.find((one) => samePath(one.dir) === samePath(dir));
+  return ws ? workspaceTarget(ws) : folderTarget(dir);
 }
 
 /** Tabs show the workspace's current icon and color (they may have been edited). True if any changed. */
@@ -2918,6 +2962,9 @@ function renderGit(dir, result, error = null) {
   if (key === state.git.shownKey) return;
   state.git.shownKey = key;
   dom.statusRight.title = dir ?? '';
+  const changed = result ? result.staged + result.modified + result.untracked + result.conflicted : 0;
+  dom.reviewCount.textContent = changed > 99 ? '99+' : String(changed);
+  dom.reviewCount.hidden = !changed;
 
   if (!dir || result === undefined) {
     dom.statusRight.replaceChildren();
@@ -2950,7 +2997,7 @@ function gitParts(git) {
   const parts = [gitItem('git-repo', 'repo', git.repo ?? '', `Repository ${git.repo ?? ''}`)];
 
   if (git.branch) {
-    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}`));
+    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}\nClick for its history`));
   } else if (git.commit) {
     parts.push(gitItem('git-branch', 'commit', git.commit, `Detached HEAD at ${git.commit}`));
   } else {
@@ -2971,7 +3018,7 @@ function gitParts(git) {
   ].filter(([, n]) => n > 0);
   if (counts.length) {
     const text = counts.map(([mark, n]) => `${mark}${n}`).join(' ');
-    const title = counts.map(([, n, what]) => `${plural(n, 'file')} ${what}`).join(', ');
+    const title = `${counts.map(([, n, what]) => `${plural(n, 'file')} ${what}`).join(', ')}\nClick to review them`;
     parts.push(gitItem(`git-changes tone-${tone}`, null, text, title));
   } else {
     parts.push(gitItem(`git-changes tone-${tone}`, null, '✓', 'No changes'));
@@ -2979,9 +3026,16 @@ function gitParts(git) {
   return parts;
 }
 
+/** The status bar's git items open the review panel: the branch its history, the rest the changes. */
+function onGitClick(event) {
+  const item = event.target instanceof Element ? event.target.closest('.git-item') : null;
+  if (item) review.show(item.matches('.git-branch') ? 'history' : 'changes');
+}
+
 /** Asks for the git status of gitDir(). One request at a time; stale answers are dropped. */
 async function refreshGit() {
   const dir = gitDir();
+  review.setDir(dir);
   // Another folder now: clear the old folder's status right away.
   if (dir !== state.git.shownDir) renderGit(dir, undefined);
   if (state.git.busy) {
@@ -3121,6 +3175,8 @@ function shortcutFor(event) {
         return { once: true, run: () => focusSearch() };
       case 'B':
         return { once: true, run: toggleSidebar };
+      case 'G':
+        return { once: true, run: () => review.toggle(undefined, { focus: true }) };
       case 'L':
         return { once: true, run: () => layoutMenu(dom.tabLayout) };
       case 'R':
@@ -3193,6 +3249,7 @@ function onContextMenu(event) {
 function onWindowFocus() {
   run(refreshOverview);
   refreshGit();
+  review.refresh();
   updateBadges();
 }
 
@@ -3236,6 +3293,9 @@ function wireEvents() {
   dom.newFolder.addEventListener('click', () => run(() => newFolder()));
   dom.openFolder.addEventListener('click', () => run(() => openFolder(dom.openFolder)));
   dom.openSettings.addEventListener('click', () => run(openSettings));
+  dom.toggleReview.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.toggleReview.addEventListener('click', () => review.toggle());
+  dom.statusRight.addEventListener('click', onGitClick);
   dom.recentToggle.addEventListener('click', toggleRecent);
   dom.recentList.addEventListener('click', onRecentClick);
   dom.recentList.addEventListener('keydown', onRecentKeyDown);
@@ -3275,7 +3335,9 @@ function startTimers() {
     updateBadges();
   }, BADGE_MS);
   setInterval(() => {
-    if (!document.hidden) refreshGit();
+    if (document.hidden) return;
+    refreshGit();
+    review.refresh();
   }, GIT_POLL_MS);
   setInterval(() => {
     if (!document.hidden) run(refreshOverview);
@@ -3294,6 +3356,7 @@ async function start() {
     [dom.newFolder, 'folderPlus'],
     [dom.openFolder, 'folderOpen'],
     [dom.openSettings, 'settings'],
+    [dom.toggleReview, 'review'],
     [dom.recentToggle.querySelector('.recent-chevron'), 'chevron'],
   ]) {
     const svg = button ? icon(name, 'button-svg') : null;
@@ -3326,6 +3389,7 @@ async function start() {
   wireEvents();
   startTimers();
   refreshGit();
+  review.restore();
   focusHome();
   exposeDiagnostics();
 }

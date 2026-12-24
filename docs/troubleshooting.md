@@ -10,6 +10,8 @@
 
 **The repository column shows `-` or `(git not found)`.** The folder isn't in a git repository, or `git` isn't on PATH.
 
+**Push, pull or fetch fails, but works in a terminal.** The window has no terminal to ask for a password in. git must log in without one: through Git Credential Manager (comes with Git for Windows), or an SSH key loaded in `ssh-agent`. Push once from a tab to set that up. The panel shows git's own message, without any credentials in it.
+
 **Ctrl+] does nothing in `cliws tui`.** Some terminals or keyboard layouts don't send it. Pick another key with `prefix` under `[tui]` in `config.toml`. In VS Code's terminal, avoid `ctrl+q`, which VS Code keeps for itself on Windows.
 
 **`cliws tui` says it needs an interactive terminal.** It only runs in a real terminal window, not with its output piped or redirected. Use a subcommand in scripts.

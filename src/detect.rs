@@ -39,20 +39,26 @@ pub fn read_version(binary: &Path, timeout: Duration) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Run `command` and return its stdout if it exits successfully within `timeout`.
-///
-/// stdout is read on its own thread while we wait, so a chatty command can't
-/// fill the pipe and hang. On timeout the process is killed.
-pub fn capture(mut command: Command, timeout: Duration) -> Option<String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    // From the desktop app (which has no console) every git call would
-    // otherwise flash a console window. Output still comes through the pipes.
+/// From the desktop app (which has no console) every git call would otherwise
+/// flash a console window. Output still comes through the pipes.
+pub(crate) fn no_window(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+/// Run `command` and return its stdout if it exits successfully within `timeout`.
+///
+/// stdout is read on its own thread while we wait, so a chatty command can't
+/// fill the pipe and hang. On timeout the process is killed.
+pub fn capture(mut command: Command, timeout: Duration) -> Option<String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    no_window(&mut command);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

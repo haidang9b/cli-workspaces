@@ -1,8 +1,30 @@
-//! Git status for a folder: branch, ahead/behind, and change counts.
-//! Shown by `ws list` and in the TUI's bottom-right corner.
+//! The user's own git, run for them.
 //!
-//! Read-only: runs `git --no-optional-locks status`, which never takes the
+//! This file: the status of a folder (branch, ahead/behind, change counts),
+//! shown by `ws list` and in the bottom-right corner of the TUI and the window.
+//! Read-only: it runs `git --no-optional-locks status`, which never takes the
 //! index lock, so it can't get in the way of the user's own git commands.
+//!
+//! The submodules are the window's review panel, all through [`Git`]:
+//! `changes` (what changed, uncommitted or since a base branch), `diff` (one
+//! file's lines), `history` (commits and their graph), `actions` (stage,
+//! discard, commit, push, pull: only when the user clicks) and `worktree`.
+
+mod actions;
+mod changes;
+mod diff;
+mod history;
+mod run;
+#[cfg(test)]
+mod testing;
+mod worktree;
+
+pub use actions::Committed;
+pub use changes::{Bases, ChangeKind, Changes, FileChange};
+pub use diff::{FileDiff, Hunk, Line, LineKind, Source};
+pub use history::{CommitDetail, CommitRow, Edge, GraphRow, History, Ref, RefKind};
+pub use run::{Git, GitError, scrub};
+pub use worktree::{NewWorktree, Worktree, Worktrees};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -32,6 +54,33 @@ pub struct GitStatus {
 }
 
 impl GitStatus {
+    /// Files with changes of any kind. One changed both in the index and on disk counts twice.
+    pub fn changed(&self) -> u32 {
+        self.staged + self.modified + self.untracked + self.conflicted
+    }
+
+    /// Take in a `# branch.*` line of `status --porcelain=v2 --branch`, without the `# `.
+    fn read_header(&mut self, header: &str) {
+        let (key, value) = header.split_once(' ').unwrap_or((header, ""));
+        match key {
+            "branch.oid" if value != "(initial)" => {
+                self.commit = Some(value.chars().take(7).collect());
+            }
+            "branch.head" if value != "(detached)" => self.branch = Some(value.to_owned()),
+            "branch.upstream" => self.has_upstream = true,
+            "branch.ab" => {
+                for part in value.split_whitespace() {
+                    if let Some(n) = part.strip_prefix('+') {
+                        self.ahead = n.parse().unwrap_or(0);
+                    } else if let Some(n) = part.strip_prefix('-') {
+                        self.behind = n.parse().unwrap_or(0);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn is_clean(&self) -> bool {
         self.staged == 0 && self.modified == 0 && self.untracked == 0 && self.conflicted == 0
     }
@@ -176,24 +225,7 @@ pub fn parse_porcelain_v2(text: &str) -> GitStatus {
     let mut status = GitStatus::default();
     for line in text.lines() {
         if let Some(header) = line.strip_prefix("# ") {
-            let (key, value) = header.split_once(' ').unwrap_or((header, ""));
-            match key {
-                "branch.oid" if value != "(initial)" => {
-                    status.commit = Some(value.chars().take(7).collect());
-                }
-                "branch.head" if value != "(detached)" => status.branch = Some(value.to_owned()),
-                "branch.upstream" => status.has_upstream = true,
-                "branch.ab" => {
-                    for part in value.split_whitespace() {
-                        if let Some(n) = part.strip_prefix('+') {
-                            status.ahead = n.parse().unwrap_or(0);
-                        } else if let Some(n) = part.strip_prefix('-') {
-                            status.behind = n.parse().unwrap_or(0);
-                        }
-                    }
-                }
-                _ => {}
-            }
+            status.read_header(header);
             continue;
         }
         let mut fields = line.splitn(3, ' ');

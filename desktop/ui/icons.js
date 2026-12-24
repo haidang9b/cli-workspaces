@@ -49,6 +49,30 @@ const ICONS = {
     ['circle', { cx: 7, cy: 7, r: 4.5 }],
     ['path', { d: 'M10.4 10.4 14 14' }],
   ],
+  // The review panel: a page with a plus and a minus.
+  review: [
+    ['rect', { x: 2.5, y: 1.5, width: 11, height: 13, rx: 1.5 }],
+    ['path', { d: 'M8 4.2v4M6 6.2h4M6 11.2h4' }],
+  ],
+  // A comment on a line.
+  comment: [
+    ['path', { d: 'M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H8l-3.2 2.8V11H3.5A1.5 1.5 0 0 1 2 9.5z' }],
+    ['path', { d: 'M8 4.4v4.2M5.9 6.5h4.2' }],
+  ],
+  // Stage, unstage, discard.
+  plus: [['path', { d: 'M8 3.5v9M3.5 8h9' }]],
+  minus: [['path', { d: 'M3.5 8h9' }]],
+  undo: [
+    ['path', { d: 'M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6' }],
+    ['path', { d: 'M5.8 3.5 2.8 6.5l3 3' }],
+  ],
+  refresh: [
+    ['path', { d: 'M13.2 8a5.2 5.2 0 1 1-1.6-3.8' }],
+    ['path', { d: 'M13.4 1.8v3h-3' }],
+  ],
+  // Use the whole width, and back.
+  expand: [['path', { d: 'M6.5 3 2 8l4.5 5M9.5 3 14 8l-4.5 5' }]],
+  close: [['path', { d: 'M3.5 3.5l9 9M12.5 3.5l-9 9' }]],
   // Repository: a book.
   repo: [
     ['path', { d: 'M12.5 11.5V1.5H5A1.5 1.5 0 0 0 3.5 3v10A1.5 1.5 0 0 0 5 14.5h7.5v-3H5A1.5 1.5 0 0 0 3.5 13' }],
