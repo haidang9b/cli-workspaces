@@ -56,6 +56,41 @@ export const api = {
    */
   gitStatus: (dir) => invoke('git_status', { dir }),
 
+  // The review panel. `dir` is any folder in the repository; paths are from its top folder.
+  // Those that change something are called only when the user clicks their button.
+
+  /** What isn't committed: { root, branch, commit, ahead, behind, conflicted, staged, unstaged, … }. */
+  gitChanges: (dir) => invoke('git_changes', { dir }),
+  /** Files changed since this branch left `base`, uncommitted ones included. */
+  gitChangesSince: (dir, base) => invoke('git_changes_since', { dir, base }),
+  /** Branches to compare with: { default, all }. */
+  gitBases: (dir) => invoke('git_bases', { dir }),
+  /**
+   * One file's lines: { hunks: [{ heading, lines: [{ kind, old, new, text, cr }] }], binary, truncated, notes }.
+   * `source`: { kind: 'unstaged' | 'staged' | 'untracked' | 'conflicted' }, { kind: 'branch', base }
+   * or { kind: 'commit', id }.
+   */
+  gitDiff: (dir, source, path, oldPath = null) => invoke('git_diff', { dir, source, path, oldPath }),
+  /** { key, commits, lanes, more, changed }, or null when nothing changed since the key `known`. */
+  gitHistory: (dir, all, limit, known = null) => invoke('git_history', { dir, all, limit, known }),
+  gitCommitDetail: (dir, id) => invoke('git_commit_detail', { dir, id }),
+  gitStage: (dir, paths) => invoke('git_stage', { dir, paths }),
+  gitUnstage: (dir, paths) => invoke('git_unstage', { dir, paths }),
+  /** Throws unstaged changes away. Ask first. */
+  gitDiscard: (dir, paths) => invoke('git_discard', { dir, paths }),
+  /** Resolves to { id, subject }. */
+  gitCommit: (dir, message) => invoke('git_commit', { dir, message }),
+  gitPush: (dir) => invoke('git_push', { dir }),
+  gitPull: (dir) => invoke('git_pull', { dir }),
+  gitFetch: (dir) => invoke('git_fetch', { dir }),
+  /** { all: [{ path, branch, commit, main, current, missing, changed, ahead, behind }], folder }. */
+  gitWorktrees: (dir) => invoke('git_worktrees', { dir }),
+  /** Make a worktree, saved as `workspace` if given (looking `like` another one). → { dir, workspace } */
+  addWorktree: (dir, { path, branch, base = null, workspace = null, like = null }) =>
+    invoke('add_worktree', { dir, path, branch, base, workspace, like }),
+  /** Remove a worktree's folder. Resolves to the names of the workspaces forgotten with it. */
+  removeWorktree: (dir, path) => invoke('remove_worktree', { dir, path }),
+
   /**
    * Start a session. `launch` is {kind:'shell'} or {kind:'tool', tool, profile}.
    * `onOutput(Uint8Array)` receives everything the program prints, in order.

@@ -91,6 +91,19 @@ pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
+/// A path to compare: resolved when it exists, and without regard to case on Windows.
+pub fn comparable(path: &Path) -> PathBuf {
+    let path = path
+        .canonicalize()
+        .map(strip_verbatim)
+        .unwrap_or_else(|_| path.to_owned());
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().replace('/', "\\").to_lowercase())
+    } else {
+        path
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

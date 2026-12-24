@@ -1,0 +1,1031 @@
+/* The review panel (review.js): changes, history and worktrees, right of the terminals.
+   Theme variables are in style.css. */
+
+body.review-open #app {
+  /* --review-width is what the user dragged. Room for the terminals always stays. */
+  --review: clamp(300px, var(--review-width, 46vw), calc(100vw - var(--side) - 240px));
+}
+
+.review {
+  grid-area: review;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  container-type: inline-size;
+}
+
+/* The whole width: over the terminals, which keep their size underneath. */
+.review.wide {
+  grid-column: 2 / 4;
+  grid-row: 2;
+}
+
+body.review-wide #main {
+  visibility: hidden;
+}
+
+.review-divider {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.review-divider:hover,
+.review-divider:active {
+  background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
+}
+
+.review.wide .review-divider {
+  display: none;
+}
+
+/* The title bar's button, with the number of changed files. */
+.review-toggle {
+  position: relative;
+}
+
+.review-toggle[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--hover-tint);
+}
+
+.review-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 14px;
+  padding: 0 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  color: #04201c;
+  background: var(--accent);
+  border-radius: 7px;
+}
+
+/* ------------------------------------------------------------------- frame */
+
+.review-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 8px;
+}
+
+.review-tabs {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.review-tab {
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--text-dim);
+  background: transparent;
+  border-color: transparent;
+}
+
+.review-tab[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+  border-color: var(--border-strong);
+}
+
+.review-view {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.review-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 10px 8px;
+}
+
+.review-bar .compare {
+  flex: 0 1 230px;
+  width: auto;
+  min-width: 120px;
+}
+
+.review-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.review-empty {
+  margin: 0;
+  padding: 24px 20px;
+  text-align: center;
+  color: var(--text-dim);
+}
+
+.review-empty:empty {
+  display: none;
+}
+
+.review-hint {
+  flex: none;
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.review-error {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-height: 30%;
+  margin: 0 10px 8px;
+  padding: 8px 6px 8px 10px;
+  overflow: auto;
+  font-size: 12px;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: var(--radius);
+}
+
+.review-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.link-button {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.link-button.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* The list over the diff; side by side when there's room. */
+.review-split {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template: minmax(120px, 42%) minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  border-top: 1px solid var(--border);
+}
+
+.review-split > :first-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.list-side,
+.diff-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+@container (min-width: 900px) {
+  .review-split {
+    grid-template: minmax(0, 1fr) / minmax(280px, 34%) minmax(0, 1fr);
+  }
+
+  .history-view .review-split {
+    grid-template-columns: minmax(380px, 48%) minmax(0, 1fr);
+  }
+
+  .review-split > :first-child {
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+}
+
+/* ------------------------------------------------------------------- files */
+
+.commit-box {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.review textarea.text-input {
+  width: 100%;
+  height: auto;
+  padding: 6px 10px;
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.commit-message {
+  min-height: 46px;
+  max-height: 200px;
+}
+
+.commit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.commit-actions button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+/* Lists and the diff take the keyboard as a whole: a thin line is enough. */
+.review .file-list:focus-visible,
+.review .commit-list:focus-visible,
+.review .diff-view:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.files {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 0 8px;
+  overflow-y: auto;
+}
+
+.section-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px 0 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.section-actions,
+.file-actions {
+  display: flex;
+  gap: 1px;
+  margin-left: auto;
+}
+
+.section-actions .icon-button,
+.file-actions .icon-button {
+  width: 22px;
+  height: 22px;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  margin: 0 6px;
+  padding: 0 6px;
+  white-space: nowrap;
+  color: #b4b9c2;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.file-row:hover {
+  background: var(--row-hover);
+}
+
+.file-row[aria-selected="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+}
+
+/* Not looked at yet, or changed since. */
+.file-row.fresh .file-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.file-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.file-row.fresh .file-dot {
+  background: var(--accent);
+}
+
+.file-kind {
+  flex: none;
+  width: 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--warn);
+}
+
+.kind-added,
+.kind-untracked,
+.kind-copied {
+  color: var(--good);
+}
+
+.kind-deleted,
+.kind-conflicted {
+  color: var(--bad);
+}
+
+.kind-renamed {
+  color: var(--info);
+}
+
+.kind-repository {
+  color: var(--text-dim);
+}
+
+.file-name {
+  flex: 0 1 auto;
+  min-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-dir {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.file-comments {
+  flex: none;
+  min-width: 16px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  color: #201402;
+  background: var(--accent-2);
+  border-radius: 8px;
+}
+
+.file-counts {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.count-added {
+  color: var(--good);
+}
+
+.count-removed {
+  color: #f87171;
+}
+
+/* The buttons take the place of the counts under the pointer. */
+.file-row .file-actions {
+  display: none;
+}
+
+.file-row:hover .file-actions {
+  display: flex;
+}
+
+.file-row:hover:has(.file-actions) .file-counts {
+  display: none;
+}
+
+/* -------------------------------------------------------------------- diff */
+
+.diff-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.diff-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.diff-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.diff-note {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.hunk-head {
+  display: flex;
+  gap: 12px;
+  padding: 4px 12px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--text-faint);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.hunk-line {
+  flex: none;
+}
+
+.hunk-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-line {
+  display: flex;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 19px;
+}
+
+.diff-gutter {
+  position: relative;
+  flex: none;
+  display: flex;
+  width: 82px;
+  font-size: 11px;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.diff-number {
+  width: 34px;
+  text-align: right;
+}
+
+.diff-number::before {
+  content: attr(data-n);
+}
+
+.diff-plus {
+  position: absolute;
+  top: 1px;
+  right: -6px;
+  z-index: 1;
+  display: none;
+  width: 18px;
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+  color: #04201c;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.diff-plus-svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.diff-line:hover .diff-plus,
+.diff-line.cursor .diff-plus {
+  display: flex;
+}
+
+.diff-code {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 12px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.diff-line[data-index] .diff-code::before {
+  content: " ";
+  display: inline-block;
+  width: 16px;
+  color: var(--text-dim);
+}
+
+.diff-line.added {
+  background: rgba(34, 197, 94, 0.11);
+}
+
+.diff-line.added .diff-code::before {
+  content: "+";
+  color: var(--good);
+}
+
+.diff-line.removed {
+  background: rgba(239, 68, 68, 0.11);
+}
+
+.diff-line.removed .diff-code::before {
+  content: "−";
+  color: #f87171;
+}
+
+/* The part of a line that changed. */
+.diff-line mark {
+  color: inherit;
+  background: rgba(34, 197, 94, 0.32);
+  border-radius: 2px;
+}
+
+.diff-line.removed mark {
+  background: rgba(239, 68, 68, 0.36);
+}
+
+.diff-line.note {
+  padding-left: 98px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.diff-cr {
+  margin-left: 6px;
+  padding: 0 3px;
+  font-size: 9px;
+  color: var(--text-dim);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diff-line.commented .diff-gutter {
+  box-shadow: inset 3px 0 var(--accent-2);
+}
+
+.diff-line.dragging,
+.diff-line.choosing {
+  background: var(--accent-soft);
+}
+
+.diff-line.dragging .diff-gutter,
+.diff-line.choosing .diff-gutter,
+.diff-line.cursor .diff-gutter {
+  color: var(--text);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+/* ---------------------------------------------------------------- comments */
+
+.comment,
+.comment-editor {
+  margin: 6px 12px 8px;
+  padding: 8px 10px;
+  font-family: var(--font-ui);
+  background: var(--elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.comment {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.comment.outdated {
+  border-color: var(--border-strong);
+}
+
+.comment.flash {
+  animation: review-flash 1.2s ease-out;
+}
+
+@keyframes review-flash {
+  from {
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.5);
+  }
+}
+
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.comment-place {
+  flex: 1 1 auto;
+}
+
+.comment-outdated {
+  color: var(--warn);
+}
+
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.comment-quote {
+  margin: 4px 0 6px;
+  padding: 4px 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+}
+
+.comment-note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--warn);
+}
+
+.comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.comment-actions button {
+  height: 26px;
+  font-size: 12.5px;
+}
+
+.review-notes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.review-notes .link-button {
+  color: var(--accent-2);
+}
+
+/* ----------------------------------------------------------------- history */
+
+.segments {
+  flex: none;
+  display: flex;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.segment {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.segment[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.commit-list {
+  min-height: 0;
+  padding: 4px 0;
+  overflow: hidden auto;
+}
+
+.commit-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px; /* history.js: ROW */
+  padding: 0 10px 0 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 26px;
+}
+
+.commit-row:hover {
+  background: var(--row-hover);
+}
+
+.commit-row[aria-selected="true"] {
+  background: var(--row-selected);
+}
+
+.commit-row.pending .commit-subject {
+  font-style: italic;
+  color: var(--accent);
+}
+
+.graph {
+  flex: none;
+  max-width: 45%;
+  fill: none;
+  stroke-width: 2;
+}
+
+.graph-ring {
+  fill: var(--elevated);
+  stroke-width: 2.5;
+}
+
+.ref {
+  flex: 0 1 auto;
+  min-width: 30px;
+  max-width: 150px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-dim);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.ref-branch {
+  color: var(--text);
+  border-color: var(--ref-color);
+}
+
+.ref-branch.current {
+  font-weight: 600;
+  color: #0b1210;
+  background: var(--ref-color);
+}
+
+.ref-tag {
+  color: var(--warn);
+  border-style: dashed;
+}
+
+.commit-subject {
+  flex: 1 1 0;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit-author {
+  flex: 0 1 auto;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.commit-age {
+  flex: none;
+  min-width: 26px;
+  font-size: 11.5px;
+  text-align: right;
+  color: var(--text-dim);
+}
+
+.commit-id {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+/* Little room: the tooltip still has the author and the time. */
+@container (max-width: 560px) {
+  .commit-author,
+  .commit-id {
+    display: none;
+  }
+}
+
+.load-more {
+  display: flex;
+  margin: 8px auto;
+}
+
+/* The commit scrolls as one: message, files, changes. */
+.commit-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.commit-detail .diff-view {
+  margin-top: 8px;
+  overflow: visible;
+  border-top: 1px solid var(--border);
+}
+
+.detail-head {
+  padding: 12px 14px 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.detail-subject {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.detail-body {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #b4b9c2;
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* --------------------------------------------------------------- worktrees */
+
+.worktree-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 10px 10px;
+  overflow-y: auto;
+}
+
+.worktree {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 8px 10px 8px 12px;
+  background: var(--row-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.worktree.current {
+  border-color: var(--accent);
+}
+
+.worktree.missing .worktree-text {
+  opacity: 0.55;
+}
+
+.worktree-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.worktree-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.worktree-name > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worktree-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.worktree-facts {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.tag {
+  flex: none;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 15px;
+  color: var(--text-dim);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+/* ----------------------------------------------------------- little room */
+
+/* The narrowest panel: all three tabs and the git buttons still fit. The title bar has the count too. */
+@container (max-width: 360px) {
+  .review-tab {
+    padding: 0 7px;
+  }
+
+  .review-tab .count {
+    display: none;
+  }
+
+  .commit-actions {
+    gap: 4px;
+  }
+
+  .commit-actions button {
+    padding: 0 7px;
+  }
+}
+
+/* A low window: a one-line message box, so some files always show under it. */
+@media (max-height: 620px) {
+  .review textarea.commit-message {
+    height: 32px;
+    min-height: 32px;
+    max-height: 64px;
+  }
+
+  .review-split {
+    grid-template-rows: minmax(150px, 50%) minmax(0, 1fr);
+  }
+}
+
+@media (max-height: 620px) {
+  @container (min-width: 900px) {
+    .review-split {
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
+}

@@ -399,7 +399,7 @@ export class TerminalSession {
       allowTransparency: seeThrough,
       theme: themeFor(seeThrough),
       // OSC 8 hyperlinks: the default handler would open the URL in a browser
-      // window. CLI Workspaces makes no network calls, so a click does nothing.
+      // window. A program's output shouldn't open anything, so a click does nothing.
       linkHandler: { activate() {}, allowNonHttpProtocols: false },
     };
     if (this._windowsBuild) {
@@ -733,30 +733,36 @@ function toError(err) {
   return new Error(typeof err === 'string' ? err : String(err));
 }
 
-function copyText(text) {
-  const fallback = () => {
-    const previous = document.activeElement;
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.top = '0';
-    area.style.left = '0';
-    area.style.opacity = '0';
-    area.style.pointerEvents = 'none';
-    document.body.appendChild(area);
-    area.select();
-    try {
-      document.execCommand('copy');
-    } catch {
-      // nothing else to try
-    }
-    area.remove();
-    if (previous && typeof previous.focus === 'function') previous.focus();
-  };
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    navigator.clipboard.writeText(text).catch(fallback);
-  } else {
-    fallback();
+/** Put `text` on the clipboard. Resolves to whether it worked. */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return copyWithSelection(text);
   }
+}
+
+/** The old way, for when the clipboard API is missing or refuses. */
+function copyWithSelection(text) {
+  const previous = document.activeElement;
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '0';
+  area.style.left = '0';
+  area.style.opacity = '0';
+  area.style.pointerEvents = 'none';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    // nothing else to try
+  }
+  area.remove();
+  if (previous && typeof previous.focus === 'function') previous.focus();
+  return copied;
 }

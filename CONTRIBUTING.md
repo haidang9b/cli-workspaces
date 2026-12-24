@@ -9,7 +9,7 @@ For anything bigger than a small fix, please [open an issue](https://github.com/
 CLI Workspaces has two hard rules. A change that breaks either one won't be merged, however useful it is:
 
 1. **Wrap, never rewrite.** CLI Workspaces starts the real, installed CLIs in real terminals and passes keys and output through untouched. It has no chat of its own, never calls a model API, and doesn't re-implement a CLI's own features (tools, permissions, slash commands, MCP clients, login).
-2. **Nothing that could put an account at risk.** No reading or reusing a CLI's credentials, no network traffic to AI providers, nothing that types into a session on its own (auto-prompt, auto-approve, auto-continue, macros), no switching accounts to get around limits, no patching the CLIs or their internal files, and no secrets stored anywhere.
+2. **Nothing that could put an account at risk.** No reading or reusing a CLI's credentials, no network traffic to AI providers, nothing that types into a session on its own (auto-prompt, auto-approve, auto-continue, macros, "send to agent" buttons), no switching accounts to get around limits, no patching the CLIs or their internal files, and no secrets stored anywhere.
 
 The full text of both rules, the architecture and the conventions are in [CLAUDE.md](CLAUDE.md). It's written for Claude Code, and it's also the contributor reference: please read the rules and the part about the area you're changing. What users are promised is in [Safety and privacy](docs/safety.md).
 

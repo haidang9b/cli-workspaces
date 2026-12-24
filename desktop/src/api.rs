@@ -33,9 +33,9 @@ pub struct Desktop {
     pub quitting: std::sync::atomic::AtomicBool,
 }
 
-type Reply<T> = Result<T, String>;
+pub(crate) type Reply<T> = Result<T, String>;
 
-fn fail(err: impl Into<anyhow::Error>) -> String {
+pub(crate) fn fail(err: impl Into<anyhow::Error>) -> String {
     format!("{:#}", err.into())
 }
 
@@ -359,7 +359,7 @@ fn windows_build() -> Option<u32> {
     })
 }
 
-fn optional(text: Option<String>) -> Option<String> {
+pub(crate) fn optional(text: Option<String>) -> Option<String> {
     text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
 }
 

@@ -5,9 +5,11 @@
 CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exactly like you running their official CLI by hand. Nothing in it could get an account flagged:
 
 - **It wraps, never rewrites.** It starts the real, installed CLIs and passes your keystrokes through untouched. It has no chat of its own.
-- **No AI or API traffic.** CLI Workspaces makes no network calls at all.
+- **No AI or API traffic.** CLI Workspaces makes no network calls of its own. The one thing that goes online is **your own git**, with its own login, when you click **Push**, **Pull** or **Fetch** in the [review panel](review.md). Nothing is fetched in the background.
 - **No credentials.** It never reads, copies or reuses a CLI's login files or tokens. Each CLI logs in by itself.
 - **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles refuse them.
 - **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you. The only bytes it sends a program on its own are the standard answers every terminal gives when a program asks (cursor position, terminal type). Windows' console needs them to start.
-- **Read-only where it matters.** git is only read; the CLIs' config and session files are only checked for existence.
+- **Your review stays yours.** **Copy review** puts your comments on the clipboard; you paste them into a CLI yourself. Comments quote your code, so they're kept only while the window is open and never written to config, state or logs.
+- **git changes only on your click.** Status, diffs and history are read-only and take no locks. Staging, discarding, committing, pushing, pulling and worktrees happen when you click their button, and nothing is ever forced: no force push, no amend, no automatic merge or rebase.
+- **Read-only for the CLIs' files.** Their config and session files are only checked for existence.
 - **Local only.** Everything stays on your machine.

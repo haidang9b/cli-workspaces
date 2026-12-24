@@ -15,6 +15,23 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.2 (unreleased)
 
+- **Review panel** (Ctrl+Shift+G, or the new title bar button): see what the
+  AI changed right next to the terminal. It follows the tab you're in,
+  refreshes by itself, and puts a dot on files you haven't looked at or that
+  changed since. Compare what isn't committed, or the whole branch with
+  another one. Guide: `docs/review.md`.
+- **Comment on lines**: click a line number (drag for several) and write.
+  Comments follow their lines when the file changes. **Copy review** puts
+  them all on the clipboard with file, lines and quotes; paste them into your
+  CLI. Nothing is ever typed into a session for you.
+- **Commit graph and history** for this branch or all of them, with each
+  commit's message, files and changes.
+- **Stage, commit, discard, push, pull and fetch** with your own git, its
+  hooks and its login, only when you click. Discarding asks first, a pull only
+  moves the branch forward, and nothing is ever forced. These buttons are the
+  only thing in CLI Workspaces that goes online.
+- **Worktrees**: make another folder of the repository on its own branch,
+  saved as a workspace, so several CLIs can work side by side.
 - **Shorter README, guides in `docs/`**: the README is now a quick overview
   (what it is, install, quick start), and the detail moved to one page per
   feature in `docs/`. The zip and the installer include that folder.
