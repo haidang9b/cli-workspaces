@@ -1,0 +1,77 @@
+# Glossary
+
+The words CLI Workspaces uses for its own ideas. Use them in specs, tickets, test names, code and docs, and not the ones listed under _Avoid_. `/grill` adds to this page as terms get settled. It holds meanings only: how things work belongs in CLAUDE.md, and what a feature does in its spec.
+
+## Places
+
+**Workspace**:
+A named place to work that the user saved: one **directory** with an icon, a color and perhaps a **layout**. Several workspaces can point at the same directory.
+_Avoid_: project, bookmark
+
+**Folder**:
+A group of **workspaces** in the sidebar, such as `work/clients`. It exists only in CLI Workspaces' config, never on disk.
+_Avoid_: group, category
+
+**Directory**:
+A folder on disk. Specs and code say "directory" (`dir`) so it can't be mistaken for a **folder**; text shown to users may say "folder on disk" or "path".
+_Avoid_: folder, when it could mean either
+
+**Recent folder**:
+A **directory** the user opened without saving it as a **workspace**. The name matches the window's sidebar, although it isn't a **folder**.
+_Avoid_: unsaved workspace, temporary workspace
+
+## What runs
+
+**Tool**:
+One of the AI coding CLIs that CLI Workspaces starts: Claude Code, Copilot CLI, Gemini CLI, Codex CLI. Text shown to users says "CLI".
+_Avoid_: agent, assistant, model, provider
+
+**Adapter**:
+The description of one **tool**: its command, where it keeps things, its environment variables. It describes the tool and never runs or controls it.
+_Avoid_: plugin, driver, integration
+
+**Profile**:
+A saved way to start one **tool**: config directory, start directory, arguments and plain environment variables. It may keep two accounts apart, but it isn't an account and holds no login.
+_Avoid_: account, credentials
+
+**Launch**:
+What a **session** runs: a shell, a **tool**, or a tool with a **profile**. Written `shell`, `claude`, `claude:work`.
+_Avoid_: command, preset
+
+**Session**:
+One real program running in a terminal inside CLI Workspaces, from its start until it exits or is closed. It always comes from a **launch** the user picked or saved.
+_Avoid_: process, terminal, conversation
+
+**Waiting**:
+Said of a **session** whose program probably wants the user: it printed something they haven't seen and then went quiet, or rang the bell. It's a guess from the outside, never read from the conversation.
+_Avoid_: idle, finished, done
+
+## The interface
+
+**Surface**:
+One of the three ways to use CLI Workspaces: the **window**, the **TUI**, or the `cliws` commands. A spec says which ones each behavior is in.
+_Avoid_: frontend, client
+
+**Window**:
+The desktop app, `cliws-app`.
+_Avoid_: GUI, desktop client
+
+**TUI**:
+The terminal manager inside a terminal, `cliws tui`.
+_Avoid_: console app, text mode
+
+**Tab**:
+One entry in the tab bar. In the **window** it holds one to four **panes**; in the **TUI**, exactly one **session**.
+_Avoid_: window
+
+**Pane**:
+One part of a **tab** in the **window**. It holds one **session**, or is empty until the user picks something to run.
+_Avoid_: split, terminal
+
+**Layout**:
+A preset arrangement of **panes** (`single`, `columns`, `rows`, `main-side`, `grid`). A **workspace** may save one, with a **launch** for each pane.
+_Avoid_: split, template
+
+## Not settled yet
+
+**Session** has a second meaning in CLAUDE.md's plan for M3 ("session history", "past sessions"): a conversation that a **tool** saved to disk and can resume. That isn't a running program, and one can exist without the other. Until M3's `/grill` picks a name, say **saved session** for it, and never plain "session".

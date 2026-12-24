@@ -70,12 +70,30 @@ build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
 build.cmd fmt                :: cargo fmt
 build.cmd check              :: fmt --check + clippy -D warnings + test, both crates (run before calling a task done)
+build.cmd e2e                :: end-to-end tests in the real window (Node 22+, opens it for a few seconds)
+build.cmd eval list          :: the evals of the skills in .claude/skills; how to run them: specs/evals.md
 build.cmd dist [-Tag vX.Y.Z] :: release build of both, zip + release notes in dist\ (installer: CI only, see Versioning > Releases)
 ```
 
 From the Bash tool, call it as `cmd.exe //d //c ".\\build.cmd <args>"`. Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`, so cmd won't run a script from the current folder unless it's written `.\build.cmd`.
 
-A task is done only when `build.cmd check` passes.
+A task is done only when `build.cmd check` passes, and `build.cmd e2e` too if `desktop/` changed.
+
+**Every new feature and every bug fix comes with a test that failed before the change.** A feature someone can use also gets
+an end-to-end test on each surface it's on. No exceptions for small ones; if something can't be tested, say so and why.
+
+## Spec-driven development
+
+Bigger features are agreed on in writing before they're built. The user types the steps: `/grill` (settle the idea), `/spec`,
+`/tickets`, `/build <ticket>` (test-first, one ticket per session), then `/retro`; `/next` shows where things stand. `/audit`
+checks a diff against these rules and its spec. Small changes don't need the steps: use the `tdd` skill, `e2e` for end-to-end
+tests, `investigate` for a bug whose cause isn't known, and `fix` for a bug (it writes the failing test first). When to use it, and what each
+status means: `specs/README.md`.
+
+- Before changing something a spec covers, read `specs/<feature>/spec.md`. Don't build one that isn't `agreed`.
+- Use the words in `GLOSSARY.md`. Above all, a **folder** is a sidebar group and a **directory** is on disk.
+- Where tests go and how to run them: `specs/test-seams.md`. Changed a skill? Run its eval (`specs/evals.md`). Why something surprising is the way it is: `specs/decisions/`
+  (made with the first decision).
 
 ## CLI surface
 
@@ -147,9 +165,16 @@ src/
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
                          #   workspaces, running-clis, configuration, safety, troubleshooting). Detail goes here.
+GLOSSARY.md              # the project's own words, and which ones to avoid
+specs/                   # specs and tickets of features being built, decisions, test seams. Not in docs/: that ships
+                         #   to users in the zip and the installer
+.claude/skills/          # next, grill, spec, tickets, build, audit, retro; tdd, e2e, investigate, fix. Each has evals/
+.claude/evals/           # the runner for those evals
 CONTRIBUTING.md          # for contributors: the hard rules in short, build, checks, pull requests
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
+tests/cli_e2e.rs         # runs the real binary's commands
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
+tests/skills.rs          # every skill has an eval, and specs and tickets are well formed
 scripts/dist.ps1         # release build + zip + release notes (build.cmd dist); -Installer on CI
 scripts/cliws-setup.iss  # the Inno Setup installer, compiled only by the release workflow
 .github/workflows/release.yml  # tag vX.Y.Z -> check, dist.ps1, draft GitHub release
@@ -162,6 +187,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   tauri.conf.json (decorations off: the UI draws its own title bar), icons/
   capabilities/default.json  # core:default + the window calls the title bar needs (minimize,
                  #   toggle-maximize, close, start-dragging, set-title). Nothing else.
+  e2e/           # window.mjs opens the real window and drives it (mouse, keys); *.test.mjs are the tests
   ui/            # plain HTML/CSS/JS ES modules, no bundler. ui/README.md is the contract between them:
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
