@@ -4,8 +4,9 @@
 //! A workspace remembers a folder. Opening one starts a plain shell there.
 //! The user can also save a layout by hand: then the desktop window opens the
 //! workspace as one tab split into panes, each starting the program saved for
-//! it (a shell or a CLI). A workspace may also have saved commands, which start
-//! only when the user picks one. Removing a workspace never touches the folder.
+//! it (a shell, a CLI, or a command saved in the workspace). A command starts only
+//! when the user picks it or opens such a layout. Removing a workspace never touches
+//! the folder.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -226,7 +227,8 @@ pub fn layouts() {
     println!(
         "\nSave one with `cliws ws set <name> --layout <id> --pane <program> ...`: one --pane\n\
          per pane, left to right then top to bottom, or none for all shells. A program is\n\
-         shell, a CLI such as claude, or <cli>:<profile> such as claude:work.\n\
+         shell, a CLI such as claude, <cli>:<profile> such as claude:work, or run:<command>\n\
+         such as run:dev for a command saved in the workspace.\n\
          The desktop window opens such a workspace as one tab split into those panes."
     );
 }
@@ -422,7 +424,8 @@ pub struct SetOptions {
     pub panes: Option<Vec<Launch>>,
     /// Go back to no layout: one plain shell. Applied before `layout` / `panes`.
     pub clear_layout: bool,
-    /// Names of saved commands to remove. Applied before `commands`.
+    /// Names of saved commands to remove. Applied before `commands`, and both before
+    /// the layout. Refused while a pane of the layout runs it.
     pub remove_commands: Vec<String>,
     /// Commands to save, as (name, command line). A name in use gets the new line.
     pub commands: Vec<(String, String)>,
@@ -470,6 +473,16 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
     if options.color.is_some() {
         workspace.color = options.color;
     }
+    // Before the layout, whose panes may run a command saved in the same call.
+    for command in &options.remove_commands {
+        config.command(name, command)?;
+        workspace.commands.remove(command);
+    }
+    for (command, line) in &options.commands {
+        workspace
+            .commands
+            .insert(command.trim().to_owned(), line.trim().to_owned());
+    }
     if options.clear_layout {
         workspace.layout = None;
         workspace.panes.clear();
@@ -480,13 +493,19 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
         set_layout(&config, name, &mut workspace, layout, panes)?;
     }
     for command in &options.remove_commands {
-        config.command(name, command)?;
-        workspace.commands.remove(command);
-    }
-    for (command, line) in &options.commands {
-        workspace
-            .commands
-            .insert(command.trim().to_owned(), line.trim().to_owned());
+        let panes = workspace.panes_running(command);
+        ensure!(
+            panes.is_empty() || workspace.commands.contains_key(command),
+            "workspace {name:?}: command {command:?} can't be removed, because {}; \
+             change the layout first, with --pane or --no-layout",
+            match panes.as_slice() {
+                [pane] => format!("pane {pane} of its layout runs it"),
+                panes => {
+                    let numbers: Vec<_> = panes.iter().map(usize::to_string).collect();
+                    format!("panes {} of its layout run it", numbers.join(" and "))
+                }
+            }
+        );
     }
     let mut file = ConfigFile::open(&paths.config_file())?;
     if let Some(folder) = &workspace.folder {
@@ -500,8 +519,9 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
 /// Give `workspace` the layout `layout` with `panes` (empty: all shells),
 /// storing as little as possible: one plain shell is the same as no layout,
 /// and panes that are all shells are left out. A profile named in a new or
-/// changed pane must exist and be for that pane's CLI. An unchanged pane isn't
-/// checked again, so a profile removed since doesn't block other edits.
+/// changed pane must exist and be for that pane's CLI, and a command must be
+/// one of the workspace's. An unchanged pane isn't checked again, so a profile
+/// removed since doesn't block other edits.
 fn set_layout(
     config: &Config,
     name: &str,
@@ -530,6 +550,16 @@ fn set_layout(
                 "workspace {name:?}, pane {}: profile {profile:?} is for {}, not {tool}",
                 i + 1,
                 saved.tool
+            );
+        }
+        if let Launch::Command { name: command } = pane
+            && before.get(i) != Some(pane)
+        {
+            ensure!(
+                workspace.commands.contains_key(command),
+                "workspace {name:?}, pane {}: no command named {command:?}; save one with \
+                 `cliws ws set {name} --command {command}=\"...\"`",
+                i + 1
             );
         }
     }
@@ -1063,23 +1093,189 @@ mod tests {
         assert_eq!(after, before);
     }
 
+    /// What `ws set` gets for `--layout L --pane P...`.
+    fn layout_of(layout: Layout, texts: &[&str]) -> SetOptions {
+        SetOptions {
+            layout: Some(layout),
+            panes: Some(panes(texts)),
+            ..SetOptions::default()
+        }
+    }
+
     #[test]
-    fn a_layout_does_not_take_a_saved_command_yet() {
-        // specs/saved-commands/tickets/02-layouts.md changes this.
+    fn a_layout_runs_a_command_of_its_workspace() {
         let (_tmp, paths) = setup();
         add(&paths, "api", options("projects/api")).unwrap();
         update(&paths, "api", commands(&[], &[("dev", "npm run dev")])).unwrap();
-        let options = SetOptions {
-            layout: Some(Layout::Columns),
-            panes: Some(panes(&["shell", "run:dev"])),
-            ..SetOptions::default()
-        };
-        let err = update(&paths, "api", options).unwrap_err().to_string();
+        update(
+            &paths,
+            "api",
+            layout_of(Layout::Columns, &["claude", "run:dev"]),
+        )
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.layout, Some(Layout::Columns));
+        assert_eq!(ws.pane_launches(), panes(&["claude", "run:dev"]));
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains(r#"panes = ["claude", "run:dev"]"#), "{text}");
+    }
+
+    #[test]
+    fn a_layout_takes_only_commands_the_workspace_has() {
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        update(&paths, "api", commands(&[], &[("dev", "npm run dev")])).unwrap();
+        update(
+            &paths,
+            "api",
+            layout_of(Layout::Columns, &["run:dev", "shell"]),
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(paths.config_file()).unwrap();
+
+        let err = update(
+            &paths,
+            "api",
+            layout_of(Layout::MainSide, &["run:dev", "shell", "run:test"]),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
-            err.contains("pane 2: a layout can't run a saved command"),
+            err.contains(r#"workspace "api", pane 3: no command named "test""#),
             "{err}"
         );
-        assert!(!saved(&paths, "api").has_layout());
+        // Another workspace's command is none of its own, and a new workspace has none yet.
+        let new = with_layout(Some(Layout::Rows), &["shell", "run:dev"]);
+        let err = create(&paths, "web", new).err().unwrap().to_string();
+        assert!(
+            err.contains(r#"workspace "web", pane 2: no command named "dev""#),
+            "{err}"
+        );
+        let after = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert_eq!(after, before);
+
+        // Saved in the same call, it's there.
+        update(
+            &paths,
+            "api",
+            SetOptions {
+                commands: pairs(&[("test", "npm test")]),
+                ..layout_of(Layout::Rows, &["run:test", "run:dev"])
+            },
+        )
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.panes, panes(&["run:test", "run:dev"]));
+    }
+
+    #[test]
+    fn a_command_that_a_layout_runs_is_not_removed() {
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        let change = |options: SetOptions| update(&paths, "api", options);
+        change(SetOptions {
+            commands: pairs(&[("dev", "npm run dev"), ("test", "npm test")]),
+            ..layout_of(Layout::MainSide, &["run:dev", "run:test", "run:dev"])
+        })
+        .unwrap();
+
+        let before = std::fs::read_to_string(paths.config_file()).unwrap();
+        let refused = |options: SetOptions, why: &str| {
+            let err = change(options).unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+            let after = std::fs::read_to_string(paths.config_file()).unwrap();
+            assert_eq!(after, before);
+        };
+        refused(
+            commands(&["test"], &[]),
+            r#"workspace "api": command "test" can't be removed, because pane 2 of its layout runs it"#,
+        );
+        refused(
+            commands(&["dev"], &[]),
+            "because panes 1 and 3 of its layout run it",
+        );
+        // Under another name it would be gone for the layout too.
+        refused(commands(&["test"], &[("unit", "npm test")]), "pane 2 of");
+
+        // Taken out of the layout first, or in the same call, it goes.
+        change(SetOptions {
+            remove_commands: vec!["test".into()],
+            commands: pairs(&[("unit", "npm test")]),
+            ..layout_of(Layout::Columns, &["run:dev", "run:unit"])
+        })
+        .unwrap();
+        // Removing one and saving it again only changes its line.
+        change(commands(&["dev"], &[("dev", "npm start")])).unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!(ws.panes, panes(&["run:dev", "run:unit"]));
+        assert_eq!(
+            saved_commands(&paths),
+            pairs(&[("dev", "npm start"), ("unit", "npm test")])
+        );
+        change(SetOptions {
+            clear_layout: true,
+            ..commands(&["dev", "unit"], &[])
+        })
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert!(!ws.has_layout() && ws.commands.is_empty(), "{ws:?}");
+    }
+
+    #[test]
+    fn a_command_taken_out_of_the_config_by_hand_does_not_break_the_layout() {
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        let both = SetOptions {
+            commands: pairs(&[("dev", "npm run dev")]),
+            ..layout_of(Layout::Columns, &["run:dev", "shell"])
+        };
+        update(&paths, "api", both).unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        let without = text.replace("dev = \"npm run dev\"\n", "");
+        assert_ne!(without, text);
+        std::fs::write(paths.config_file(), without).unwrap();
+
+        // Like the window saving the whole form again.
+        update(
+            &paths,
+            "api",
+            SetOptions {
+                clear_icon: true,
+                ..layout_of(Layout::Columns, &["run:dev", "claude"])
+            },
+        )
+        .unwrap();
+        let ws = saved(&paths, "api");
+        assert_eq!((ws.icon, ws.panes), (None, panes(&["run:dev", "claude"])));
+        // In a new place it has to exist.
+        let moved = layout_of(Layout::Columns, &["claude", "run:dev"]);
+        assert!(update(&paths, "api", moved).is_err());
+    }
+
+    #[test]
+    fn a_layout_and_its_commands_stay_with_the_workspace() {
+        let (_tmp, paths) = setup();
+        add(&paths, "docs", options("projects/api")).unwrap();
+        let others = std::fs::read_to_string(paths.config_file()).unwrap();
+        add(&paths, "api", options("projects/api")).unwrap();
+        let both = SetOptions {
+            commands: pairs(&[("dev", "npm run dev")]),
+            ..layout_of(Layout::Columns, &["run:dev", "shell"])
+        };
+        update(&paths, "api", both).unwrap();
+
+        rename(&paths, "api", "site").unwrap();
+        let ws = saved(&paths, "site");
+        assert_eq!(ws.panes, panes(&["run:dev", "shell"]));
+        let config = Config::load(&paths.config_file()).unwrap();
+        assert_eq!(config.command("site", "dev").unwrap(), "npm run dev");
+        // Still in use, under the new name too.
+        assert!(update(&paths, "site", commands(&["dev"], &[])).is_err());
+
+        // Removing the workspace takes both with it, without asking to change the layout first.
+        remove(&paths, "site").unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert_eq!(text, others);
     }
 
     #[test]

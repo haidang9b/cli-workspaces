@@ -60,7 +60,8 @@ impl Launch {
 pub enum BadLaunch {
     #[error(
         "{0:?} isn't something CLI Workspaces can start: use shell, a CLI ({tools}), \
-         or <cli>:<profile> such as claude:work",
+         <cli>:<profile> such as claude:work, or run:<command> for a command saved in the \
+         workspace",
         tools = tool_names()
     )]
     Unknown(String),

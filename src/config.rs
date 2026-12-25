@@ -160,8 +160,9 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
     /// What each pane runs, left to right then top to bottom, written as
-    /// `"shell"`, `"claude"` or `"claude:work"`. Empty: every pane is a shell.
-    /// A profile named here may be missing; only starting that pane fails.
+    /// `"shell"`, `"claude"`, `"claude:work"` or `"run:dev"`. Empty: every pane is
+    /// a shell. A profile or command named here may be missing; only starting
+    /// that pane fails.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "pane_labels")]
     pub panes: Vec<Launch>,
     /// Command lines the user saved to start here, by name: `dev = "npm run dev"`.
@@ -393,6 +394,16 @@ impl Workspace {
             .any(|pane| matches!(pane, Launch::Tool { profile: Some(name), .. } if name == profile))
     }
 
+    /// The panes that run the saved command `command`, counted from 1.
+    pub fn panes_running(&self, command: &str) -> Vec<usize> {
+        let runs = |pane: &Launch| matches!(pane, Launch::Command { name } if name == command);
+        (1..)
+            .zip(&self.panes)
+            .filter(|(_, pane)| runs(pane))
+            .map(|(number, _)| number)
+            .collect()
+    }
+
     /// The icon's symbol, with built-in names resolved.
     pub fn symbol(&self) -> Option<&str> {
         self.icon.as_deref().map(icon::resolve)
@@ -451,17 +462,14 @@ impl Workspace {
         if !self.panes.is_empty() && self.panes.len() != layout.pane_count() {
             return Err(bad(pane_count_mismatch(layout, self.panes.len())));
         }
-        for (i, pane) in self.panes.iter().enumerate() {
+        for pane in &self.panes {
             match pane {
                 Launch::Tool {
                     profile: Some(profile),
                     ..
                 } => validate_profile_name(profile).map_err(|err| bad(err.to_string()))?,
-                Launch::Command { .. } => {
-                    return Err(bad(format!(
-                        "pane {}: a layout can't run a saved command yet",
-                        i + 1
-                    )));
+                Launch::Command { name } => {
+                    validate_command_name(name).map_err(|err| bad(err.to_string()))?
                 }
                 _ => {}
             }
@@ -1296,6 +1304,9 @@ mod tests {
         ws.validate("api").unwrap();
 
         ws.panes = vec![tool(ToolId::Claude, Some("not ok"))];
+        assert!(ws.validate("api").is_err());
+        let not_ok = "not ok".to_owned();
+        ws.panes = vec![Launch::Command { name: not_ok }];
         assert!(ws.validate("api").is_err());
     }
 

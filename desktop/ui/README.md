@@ -266,7 +266,7 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //   save({ original, name, dir, icon, color, layout, panes }) → Promise<void>; rejects with an error
 //   string, which the dialog shows (and stays open). original = existing?.name ?? null.
 //   layout: a layout id ('single', …), always set; panes: one launch value per pane of that layout
-//   ({ kind: 'shell' } or { kind: 'tool', tool, profile: null | name }), always that many.
+//   ({ kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
 //     Name (hint: letters, digits, - and _), In folder (select: None (top level) + every folder by its
 //     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), Icon, Color, live
@@ -281,9 +281,10 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //           one Tab stop). The chosen diagram numbers its boxes 1-4 left to right, top to bottom
 //           (main-side: 1 = big left, 2 = top right, 3 = bottom right) to match the rows below.
 //           Then one "Pane N" <select> per pane: Shell, each tool (disabled + " (not installed)" when
-//           missing), each profile "Claude Code · work" (disabled when its tool isn't installed). A saved
-//           choice stays selectable even when disabled, and a saved profile or tool that's gone shows as
-//           "(missing profile work)" / "(missing tool x)", so opening and saving never changes a pane.
+//           missing), each profile "Claude Code · work" (disabled when its tool isn't installed), each of
+//           existing.commands. A saved choice stays selectable even when disabled, and a saved profile, tool or
+//           command that's gone shows as "(missing profile work)" / "(missing tool x)" / "(missing command dev)",
+//           so opening and saving never changes a pane.
 //           Switching layouts keeps the first N choices (rows past N are hidden, not cleared, while the
 //           dialog is open); new panes start as Shell. Hint below: opening the workspace starts these
 //           panes; 1 pane + Shell just opens a shell. Classes: style.css "workspace form: layout".

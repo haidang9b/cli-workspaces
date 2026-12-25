@@ -215,7 +215,8 @@ pub enum WorkspaceCommand {
         /// New pane layout (see `ws layouts`); without --pane every pane is a shell
         #[arg(long, value_enum, conflicts_with = "no_layout")]
         layout: Option<Layout>,
-        /// What a pane runs: shell, a CLI (claude) or <cli>:<profile> (claude:work).
+        /// What a pane runs: shell, a CLI (claude), <cli>:<profile> (claude:work) or a
+        /// command saved in this workspace (run:dev).
         /// Give one per pane, left to right then top to bottom
         #[arg(long = "pane", value_name = "PROGRAM", conflicts_with = "no_layout")]
         panes: Vec<Launch>,
@@ -227,7 +228,7 @@ pub enum WorkspaceCommand {
         // Not parsed here: clap repeats what it can't parse, and that could be a token.
         #[arg(long = "command", value_name = "NAME=COMMAND")]
         commands: Vec<String>,
-        /// Remove a saved command (repeatable)
+        /// Remove a saved command (repeatable), unless a pane of the layout runs it
         #[arg(long = "no-command", value_name = "NAME")]
         no_commands: Vec<String>,
     },

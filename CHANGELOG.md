@@ -81,6 +81,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   folder on disk; type to find one, or switch to every folder. The one you pick
   opens in a new tab or in that pane, where it belongs, and Enter goes on with
   the same one after it ended.
+- **A layout can run your saved commands**, such as Claude Code on the left and
+  the dev server on the right. Set the panes up in the window and choose
+  **Save as the layout of …**, or use `--pane run:dev` with `cliws ws set`. The
+  command starts when you open the workspace's layout, never before. While a
+  layout runs a command, it can't be removed: cliws says which pane runs it.
 
 ## 0.2.4 (2026-12-25)
 

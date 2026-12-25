@@ -1,7 +1,7 @@
 // End to end in the real window. Run with `build.cmd e2e`.
 
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
@@ -173,5 +173,91 @@ test('a saved command starts when it is picked, and Enter runs it again', async 
     assert.match(log, /run:note/);
     assert.doesNotMatch(log, /runs\.txt/, 'the log has the name of a command, not its text');
     assert.deepEqual(window.problems, []);
+  });
+});
+
+test('a layout with a saved command is made in the window, and runs it only when it is opened', async () => {
+  // Every run adds a line to the file, which tells one run from the next.
+  const commands = { note: 'echo ran in %CLIWS_WORKSPACE%>> runs.txt && type runs.txt' };
+  await withProject({ files: {}, repo: false, shell: false, commands }, async (first, project) => {
+    let window = first;
+    const runs = async () => (await project.read('runs.txt').catch(() => '')).split(/\s*\r?\n/).filter(Boolean);
+    const ended = (tab) =>
+      window.waitFor(`the command to end in tab ${tab}`, (tab) => window.cliws.tabs()[tab]?.panes[0].exitCode === 0, tab);
+    const prompt = (tab) =>
+      window.waitFor(
+        `a prompt next to it in tab ${tab}`,
+        (tab) => /[>$#%]$/.test(window.cliws.tabs()[tab]?.panes[1]?.screen.trim() ?? ''),
+        tab,
+      );
+    const launches = async (tab) => (await window.tabs())[tab].panes.map((pane) => pane.launch);
+    const edit = async (name) => {
+      await window.click('#workspace-list li', name, { button: 'right' });
+      await window.click('.menu-item', 'Edit…');
+      await window.waitFor('the dialog', (dialog) => document.querySelector(dialog), DIALOG);
+      return window.look((dialog) => {
+        const selects = [...document.querySelectorAll(`${dialog} .layout-pane-select`)].filter((n) => n.getClientRects().length);
+        return {
+          runs: selects.map((select) => select.selectedOptions[0].textContent),
+          commands: [...selects[1].querySelectorAll('optgroup[label="Commands"] option')].map((n) => n.textContent),
+        };
+      }, DIALOG);
+    };
+    const save = async () => {
+      await window.click(`${DIALOG} button[type="submit"]`);
+      await window.waitFor('the dialog to close', (dialog) => !document.querySelector(dialog), DIALOG);
+    };
+    try {
+      await window.click('#workspace-list li', 'demo');
+      await window.click('.menu-item', 'note');
+      await ended(0);
+      await window.press('l', { ctrl: true, shift: true });
+      await window.click('.menu-item', '2 side by side');
+      await window.click('.pane-choice', 'Shell');
+      await prompt(0);
+      await window.press('l', { ctrl: true, shift: true });
+      await window.click('.menu-item', 'Save as the layout of demo');
+      await window.waitFor('the message', () =>
+        document.querySelector('#status-left').textContent.includes('Saved the layout of demo: run:note, shell'),
+      );
+      assert.match(await project.home.config(), /panes = \["run:note", "shell"\]/);
+
+      // The form saves every pane again, so it has to know what they run.
+      assert.deepEqual(await edit('demo'), { runs: ['note', 'Shell'], commands: ['note'] });
+      await window.hover(`${DIALOG} .layout-pane-label`, 'Pane 2'); // scrolls the panes into view
+      await window.screenshot('saved-command-layout-form');
+      await window.fill(`${DIALOG} input[id$="-name"]`, 'site');
+      await save();
+      assert.match(await project.home.config(), /\[workspaces\.site\][^[]*panes = \["run:note", "shell"\]/);
+      assert.deepEqual(await runs(), ['ran in demo'], 'saving a layout runs nothing');
+      assert.deepEqual(window.problems, []);
+      await window.stop();
+
+      window = await openWindow(project.home);
+      await window.click('#last-tabs button', 'Reopen 1 tab');
+      await prompt(0);
+      assert.deepEqual(await launches(0), [null, 'shell'], 'the tabs of last time start only shells');
+      assert.equal(await window.look(() => document.querySelector('.pane-choice-label').textContent), 'note');
+      assert.deepEqual(await runs(), ['ran in demo']);
+
+      await window.click('#workspace-list li', 'site', { count: 2 });
+      await ended(1);
+      await prompt(1);
+      assert.deepEqual(await launches(1), ['run:note', 'shell']);
+      assert.deepEqual(await runs(), ['ran in demo', 'ran in site']);
+      await window.screenshot('saved-command-layout');
+
+      // Taken out of config.toml by hand: the pane still says what it's for, and saving the form keeps it.
+      const config = path.join(project.home.root, 'cliws', 'config', 'config.toml');
+      const text = await readFile(config, 'utf8');
+      await writeFile(config, text.replace(/^note = .*\n/m, ''));
+      await window.reload();
+      assert.deepEqual(await edit('site'), { runs: ['(missing command note)', 'Shell'], commands: [] });
+      await save();
+      assert.match(await project.home.config(), /panes = \["run:note", "shell"\]/);
+      assert.deepEqual(window.problems, []);
+    } finally {
+      await window.stop();
+    }
   });
 });

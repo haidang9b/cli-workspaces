@@ -320,7 +320,7 @@ export function workspaceDialog({
     const icons = (Array.isArray(overview?.icons) ? overview.icons : []).filter((icon) => icon && icon.name);
     const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((color) => color && color.name);
     const layouts = layoutList(overview);
-    const launches = launchChoices(overview);
+    const launches = launchChoices(overview, existing?.commands);
     const base = `td-ws-${++nextId}`;
     const editing = Boolean(existing);
 
@@ -1641,8 +1641,9 @@ function layoutDiagram(layout) {
   return { diagram, boxes };
 }
 
-/** A launch in its plain shape: { kind: 'shell' } or { kind: 'tool', tool, profile: null | name }. */
+/** A launch in its plain shape: { kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }. */
 function normalizeLaunch(launch) {
+  if (launch?.kind === 'command' && launch.name) return { kind: 'command', name: String(launch.name) };
   if (!launch || launch.kind !== 'tool' || !launch.tool) return { kind: 'shell' };
   return { kind: 'tool', tool: String(launch.tool), profile: launch.profile ? String(launch.profile) : null };
 }
@@ -1650,14 +1651,15 @@ function normalizeLaunch(launch) {
 /** Identifies a launch; used as a <select> option value and never parsed back. */
 function launchKey(launch) {
   const plain = normalizeLaunch(launch);
+  if (plain.kind === 'command') return `run:${plain.name}`;
   return plain.kind === 'shell' ? 'shell' : JSON.stringify([plain.tool, plain.profile]);
 }
 
 /**
- * What a pane can run: Shell, each tool, each profile ("Claude Code · work").
- * Ones whose tool isn't installed are disabled. [{ key, label, launch, disabled, group }]
+ * What a pane can run: Shell, each tool, each profile ("Claude Code · work"), each of the workspace's
+ * `commands` ([{ name }]). Ones whose tool isn't installed are disabled. [{ key, label, launch, disabled, group }]
  */
-function launchChoices(overview) {
+function launchChoices(overview, commands) {
   const tools = (Array.isArray(overview?.tools) ? overview.tools : []).filter((tool) => tool && tool.id);
   const profiles = (Array.isArray(overview?.profiles) ? overview.profiles : []).filter(
     (profile) => profile && profile.name && profile.tool,
@@ -1682,13 +1684,16 @@ function launchChoices(overview) {
       group: 'Profiles',
     });
   }
+  for (const { name } of commands ?? []) {
+    choices.push({ launch: { kind: 'command', name }, label: name, disabled: false, group: 'Commands' });
+  }
   return choices.map((choice) => ({ ...choice, key: launchKey(choice.launch) }));
 }
 
 /**
  * A pane's <select>, set to `saved` (Shell when there's none). The saved choice
- * stays selectable even when its tool isn't installed, and a profile or tool
- * that's gone gets its own "(missing …)" option, so opening and saving the
+ * stays selectable even when its tool isn't installed, and a profile, tool or
+ * command that's gone gets its own "(missing …)" option, so opening and saving the
  * dialog never changes a pane by itself. `values` maps option values to launches.
  */
 function paneSelect(id, choices, saved) {
@@ -1697,13 +1702,13 @@ function paneSelect(id, choices, saved) {
   const initialKey = launchKey(initial);
   const own = choices.map((choice) => (choice.key === initialKey ? { ...choice, disabled: false } : choice));
   if (!own.some((choice) => choice.key === initialKey)) {
-    own.push({
-      key: initialKey,
-      launch: initial,
-      label: initial.profile ? `(missing profile ${initial.profile})` : `(missing tool ${initial.tool})`,
-      disabled: false,
-      group: initial.profile ? 'Profiles' : 'Tools',
-    });
+    const [what, name, group] =
+      initial.kind === 'command'
+        ? ['command', initial.name, 'Commands']
+        : initial.profile
+          ? ['profile', initial.profile, 'Profiles']
+          : ['tool', initial.tool, 'Tools'];
+    own.push({ key: initialKey, launch: initial, label: `(missing ${what} ${name})`, disabled: false, group });
   }
   const groups = new Map();
   const values = new Map();

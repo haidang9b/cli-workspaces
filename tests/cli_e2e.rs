@@ -879,6 +879,44 @@ fn a_command_from_saving_it_to_removing_it() {
 }
 
 #[test]
+fn a_layout_with_a_command_from_saving_it_to_removing_it() {
+    let home = Home::new();
+    home.cliws(&["ws", "add", "api", "api"]).ok();
+    let without = home.config();
+    let set = |args: &[&str]| home.cliws(&[&["ws", "set", "api"], args].concat());
+
+    // Every run would leave a file.
+    set(&["--command", "dev=echo ran> ran.txt"]).ok();
+    // The name alone isn't enough, and the message says how it's written.
+    let ran = set(&["--layout", "columns", "--pane", "shell", "--pane", "dev"]);
+    assert_eq!(ran.code, Some(2), "{}", ran.err);
+    assert!(ran.err.contains("run:<command>"), "{}", ran.err);
+    set(&[
+        "--layout", "columns", "--pane", "shell", "--pane", "run:dve",
+    ])
+    .refused(r#"workspace "api", pane 2: no command named "dve""#);
+    let set_up = set(&[
+        "--layout", "columns", "--pane", "shell", "--pane", "run:dev",
+    ])
+    .ok();
+    assert!(set_up.out.contains("shell, run:dev"), "{}", set_up.out);
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    assert!(shown.contains("  panes      shell, run:dev\n"), "{shown}");
+
+    set(&["--no-command", "dev"])
+        .refused(r#"command "dev" can't be removed, because pane 2 of its layout runs it"#);
+    // A terminal gets a plain shell, whatever the layout.
+    home.cliws(&["ws", "open", "api", "--here"]).ok();
+    assert!(
+        !home.path("projects/api/ran.txt").exists(),
+        "a command starts only when its layout is opened in the window"
+    );
+
+    set(&["--no-layout", "--no-command", "dev"]).ok();
+    assert_eq!(home.config(), without);
+}
+
+#[test]
 fn a_closed_pipe_is_not_an_error() {
     // `cliws ws icons | head -1`: the reader leaves before we're done.
     use std::process::Stdio;

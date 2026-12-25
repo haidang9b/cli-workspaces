@@ -70,12 +70,13 @@ A workspace can save a **layout**: how the desktop window splits its tab, and wh
 | `main-side` | 3: 1 big on the left, 2 stacked on the right |
 | `grid` | 4: 2 × 2 |
 
-A pane runs `shell`, a CLI (`claude`, `copilot`, `gemini`, `codex`), or a CLI with one of your [profiles](running-clis.md#profiles) (`claude:work`). Give one `--pane` per pane, left to right then top to bottom, or none to make every pane a shell:
+A pane runs `shell`, a CLI (`claude`, `copilot`, `gemini`, `codex`), a CLI with one of your [profiles](running-clis.md#profiles) (`claude:work`), or a [command](#commands) saved in the workspace (`run:dev`). Give one `--pane` per pane, left to right then top to bottom, or none to make every pane a shell:
 
 ```cmd
 cliws ws add api --layout main-side --pane claude:work --pane shell --pane gemini
 cliws ws set api --layout grid                     :: four shells
 cliws ws set api --pane claude --pane shell --pane shell --pane codex   :: same layout, new panes
+cliws ws set api --command dev="npm run dev" --layout columns --pane claude --pane run:dev   :: the dev server next to Claude Code
 cliws ws set api --no-layout                       :: back to one plain shell
 cliws ws layouts                                   :: list the layouts
 ```
@@ -89,7 +90,7 @@ layout = "grid"
 panes = ["claude:work", "shell", "gemini", "shell"]
 ```
 
-Layouts are used by the desktop window. `cliws tui` and `cliws ws open` still open one shell. If a pane names a profile you've since removed, only that pane fails to start, with a message saying why; `cliws profile rm` tells you which workspaces use the profile.
+Layouts are used by the desktop window. `cliws tui` and `cliws ws open` still open one shell. If a pane names a profile you've since removed, only that pane fails to start, with a message saying why; `cliws profile rm` tells you which workspaces use the profile. A command can't be removed while a pane runs it: change the layout first, or in the same call (`--no-layout --no-command dev`).
 
 ## Commands
 
@@ -102,7 +103,7 @@ cliws ws set api --no-command test             :: remove one
 cliws ws show api                              :: lists them
 ```
 
-In the desktop window they are in the workspace's menu below the CLIs, in the **+** menu once you've picked the workspace, and in an empty pane's list. A command starts only when you pick it. It runs in the workspace's folder, through the same shell as a shell tab (`cmd`, unless you set another one in [`config.toml`](configuration.md)), so `&&`, quotes and `%VARIABLES%` work as they do there. When it ends, the tab says so, and **Enter** runs it again.
+In the desktop window they are in the workspace's menu below the CLIs, in the **+** menu once you've picked the workspace, and in an empty pane's list. A command starts only when you pick it, or open a [layout](#layouts) with a pane that runs it (`--pane run:dev`). It runs in the workspace's folder, through the same shell as a shell tab (`cmd`, unless you set another one in [`config.toml`](configuration.md)), so `&&`, quotes and `%VARIABLES%` work as they do there. When it ends, the tab says so, and **Enter** runs it again.
 
 Two kinds are refused:
 
@@ -117,7 +118,7 @@ dev = "npm run dev"
 test = "npm test -- --watch"
 ```
 
-`cliws tui` doesn't list them yet, and a layout can't start them yet.
+`cliws tui` doesn't list them yet.
 
 ## Repository and branch
 
