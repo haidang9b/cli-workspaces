@@ -2181,9 +2181,8 @@ function showPicker(pane) {
  * a CLI comes Resume…, for its own saved sessions.
  */
 function pickerItems(pane) {
-  const { workspace } = pane.tab.target;
-  const items = launchItems(state.overview ?? normalizeOverview({}), workspace ? findWorkspace(workspace) : null);
-  const at = pane.before ? items.findIndex((item) => launchLabel(item.value) === launchLabel(pane.before)) : -1;
+  const items = paneLaunches(pane);
+  const at = beforeIn(items, pane);
   if (at > 0) {
     const [ran] = items.splice(at, 1);
     if (ran.separatorBefore && items[at]) items[at].separatorBefore = true;
@@ -2197,6 +2196,17 @@ function pickerItems(pane) {
     items.unshift({ ...resumeItem(), separatorBefore: false, detail: `saved by ${tool.name}`, only: tool });
   }
   return items;
+}
+
+/** What can run in the pane, in the usual order. */
+function paneLaunches({ tab }) {
+  const { workspace } = tab.target;
+  return launchItems(state.overview ?? normalizeOverview({}), workspace ? findWorkspace(workspace) : null);
+}
+
+/** Where in `items` the CLI or command is that ran in a reopened pane, or -1: a command may have been removed since. */
+function beforeIn(items, { before }) {
+  return before ? items.findIndex((item) => launchLabel(item.value) === launchLabel(before)) : -1;
 }
 
 function onPickerKey(event, list) {
@@ -2378,11 +2388,12 @@ async function setTabLayout(tab, id) {
   });
 }
 
-/** Saves the tab's layout, and what each pane runs, as its workspace's layout. */
+/** Saves the tab's layout, and what each pane runs or waits with, as its workspace's layout. */
 async function saveTabLayout(tab) {
   const ws = tab.target.workspace ? findWorkspace(tab.target.workspace) : null;
   if (!ws) throw new Error('This tab is not in a workspace.');
-  const panes = tab.panes.map((pane) => savedLaunch(pane.launch ?? SHELL));
+  const waitsWith = (pane) => (beforeIn(paneLaunches(pane), pane) < 0 ? null : pane.before);
+  const panes = tab.panes.map((pane) => savedLaunch(pane.launch ?? waitsWith(pane) ?? SHELL));
   await api.saveWorkspace({
     original: ws.name,
     name: ws.name,

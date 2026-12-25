@@ -35,6 +35,7 @@ async function withHome(check, commands = {}) {
         windows.push(window);
         return window;
       },
+      config: home.config,
       state,
       async writeState(state) {
         await mkdir(path.dirname(home.stateFile), { recursive: true });
@@ -276,6 +277,37 @@ describe('The tabs of last time', { concurrency: WINDOWS }, () => {
       assert.match(await runs(), /^ran/);
       assert.deepEqual(window.problems, []);
     }, { note: line });
+  });
+
+  test('a pane that waits is saved in a layout as what is on top of its list', async () => {
+    await withHome(async ({ dirs, open, writeState, config }) => {
+      const claude = { launch: { kind: 'tool', tool: 'claude' } };
+      const command = (name) => ({ launch: { kind: 'command', name } });
+      await writeState({
+        workspace_used: {},
+        tabs: [
+          { dir: dirs.demo, workspace: 'demo', layout: 'columns', panes: [claude, command('note')], front: true },
+          // A command that was removed since, so nothing waits there.
+          { dir: dirs.api, workspace: 'api', layout: 'columns', panes: [command('gone'), claude] },
+        ],
+      });
+      const window = await open();
+      await offered(window, 2);
+      await window.click('#last-tabs button', 'Reopen 2 tabs');
+      const save = async (name, runs) => {
+        await window.click('.tab', name);
+        await window.press('l', { ctrl: true, shift: true });
+        await window.click('.menu-item', `Save as the layout of ${name}`);
+        await says(window, `Saved the layout of ${name}: ${runs}.`);
+      };
+      await save('demo', 'claude, run:note');
+      assert.match(await config(), /\[workspaces\.demo\][^[]*panes = \["claude", "run:note"\]/);
+      await save('api', 'shell, claude');
+      assert.match(await config(), /\[workspaces\.api\][^[]*panes = \["shell", "claude"\]/);
+      const running = (await window.tabs()).flatMap((tab) => tab.panes.map((pane) => pane.launch));
+      assert.deepEqual(running, [null, null, null, null], 'saving starts nothing');
+      assert.deepEqual(window.problems, []);
+    }, { note: 'echo ran>> runs.txt' });
   });
 
   test('are those of the window that was quit last, when there were two', async () => {

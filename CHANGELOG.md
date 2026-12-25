@@ -30,6 +30,7 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   you click. Shells start again; a pane that ran a CLI comes back empty with
   that CLI first in its list, so no new conversation starts by itself. It works
   after a crash too. What a program said it was doing is never saved.
+  **Save as the layout of …** keeps the CLI of a pane that still waits.
 - **Go anywhere with Ctrl+Shift+P.** One box finds your open tabs, workspaces
   and recent folders by a few letters of their name, their folder or what a
   program says it's doing. Enter goes to the tab, or shows what you can run in

@@ -19,7 +19,7 @@ Save `npm run dev` in a workspace as `dev`. It is then in the workspace's menu n
 ### Everywhere
 
 - **B1.** A workspace can save commands, each with a name. Written as a launch, one is `run:dev`.
-- **B2.** A command runs as the pane's own program, through the user's shell, in the workspace's directory. It is never typed into a session. When it ends, the pane says so, and Enter runs it again.
+- **B2.** A command runs as the pane's own program, through the user's shell, in the workspace's directory. It is never typed into a session. When it ends, the pane says so, and Enter runs it again. In `cliws tui` that is `r`, as for every program there, and Enter closes the tab.
 - **B3.** A command starts only when the user picks it or opens a layout it is part of.
 - **B4.** A text with a token in it, or an option such as `--api-key`, is refused as in profiles, and the message shows at most 4 characters of it.
 - **B5.** A command that starts one of the CLIs is refused, and the message points to profiles. A saved `claude -p "go on"` would be an automatic prompt.
