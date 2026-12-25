@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::adapters::{self, Adapter, ToolId};
+use crate::config::Profile;
 
 const APP: &str = "cli-workspaces";
 
@@ -107,6 +108,14 @@ impl Paths {
     pub fn tool_config_dir(&self, adapter: &dyn Adapter) -> PathBuf {
         self.tool_dir_from_env(adapter.id())
             .map_or_else(|| self.in_home(adapter.config_dir_name()), Path::to_owned)
+    }
+
+    /// The config dir that a profile gives its tool, or `None` when it's the
+    /// usual one. A relative one is another directory each time: this is the
+    /// one that `cliws run` would give it from here.
+    pub fn profile_config_dir(&self, profile: &Profile) -> Option<PathBuf> {
+        let started_in = profile.cwd.as_deref().unwrap_or(Path::new(""));
+        Some(self.cwd.join(started_in).join(profile.own_tool_dir()?))
     }
 
     /// A path under the home dir, written with `/` separators: `in_home(".claude/settings.json")`.

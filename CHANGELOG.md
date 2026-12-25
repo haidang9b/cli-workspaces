@@ -60,7 +60,9 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   one for the MCP servers they should have. `cliws sync` shows what would change
   in each installed CLI's own files, and `cliws sync --apply` writes it, after a
   backup. What you wrote there yourself stays exactly as it is, and a key is
-  never written, only the name of its variable. Guide: `docs/config-sync.md`.
+  never written, only the name of its variable. For Claude Code's MCP servers it
+  shows the commands to run, and `--profile work` does a profile's own config
+  folder. Guide: `docs/config-sync.md`.
 - Fixed: `cliws profile add --env` without a name (`--env <value>`) repeated the
   whole value in its error message, and that could be a token.
 - Fixed: in a repository where git takes more than three seconds, the review

@@ -1400,7 +1400,8 @@ fn claude_that_writes_its_arguments(home: &Home) -> PathBuf {
 
 /// Run `lines` in the shell they are written for.
 fn run_in_shell(home: &Home, lines: &[&str]) {
-    let mut path = vec![home.path("bin")];
+    let cliws = Path::new(env!("CARGO_BIN_EXE_cliws")).parent().unwrap();
+    let mut path = vec![home.path("bin"), cliws.to_owned()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let mut shell = if cfg!(windows) {
         let script = home.path("lines.ps1");
@@ -1498,6 +1499,74 @@ fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
         ]
     );
     assert!(gone.contains("sign-in"), "{gone}");
+}
+
+#[test]
+fn a_profile_and_the_usual_config_directory_each_get_the_shared_files() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let work = home.path("claude-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let dir = work.to_str().unwrap();
+    let add = [
+        "profile",
+        "add",
+        "work",
+        "--tool",
+        "claude",
+        "--config-dir",
+        dir,
+    ];
+    cliws(&add).ok();
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared");
+    std::fs::write(shared.join("instructions.md"), "Be brief.\n").unwrap();
+    let server = "[mcp_servers.x]\ncommand = 'a b'\nenv_vars = ['X_TOKEN']\n";
+    std::fs::write(shared.join("mcp.toml"), server).unwrap();
+
+    let usual = cliws(&["sync", "--apply"]).ok().out;
+    assert!(usual.contains("aren't included: work."), "{usual}");
+    assert!(home.path("claude/CLAUDE.md").exists() && !work.join("CLAUDE.md").exists());
+
+    let out = cliws(&["sync", "--profile", "work", "--apply"]).ok().out;
+    assert!(
+        std::fs::read_to_string(work.join("CLAUDE.md"))
+            .unwrap()
+            .contains("Be brief.")
+    );
+    assert!(!seen.exists(), "cliws started claude");
+    let lines: Vec<&str> = out
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .collect();
+    let lines: Vec<&str> = lines
+        .into_iter()
+        .filter(|line| line.starts_with("cliws "))
+        .collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    run_in_shell(&home, &lines);
+    let given = std::fs::read_to_string(&seen).unwrap();
+    let expected = [
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--env",
+        "X_TOKEN=${X_TOKEN}",
+        "--transport",
+        "stdio",
+        "x",
+        "--",
+        "a b",
+    ];
+    assert_eq!(given.lines().collect::<Vec<_>>(), expected);
+
+    let refused = cliws(&["sync", "--profile", "work", "--tool", "claude"]);
+    assert_ne!(refused.code, Some(0));
+    let refused = cliws(&["sync", "--profile", "home"]);
+    assert_ne!(refused.code, Some(0));
+    assert!(refused.err.contains("profile \"home\""), "{}", refused.err);
 }
 
 #[test]

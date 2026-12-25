@@ -16,7 +16,7 @@ Guidance for Claude Code when working in this repository.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, a CLI with a profile, or a saved command), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (in progress: `cliws history` lists Claude Code's, Gemini CLI's and Copilot CLI's; `cliws resume`, or **Resume…** in the desktop window, goes on with one, not with Copilot's yet): list the **saved sessions** of every CLI, search them, and resume one from a single place.
-5. **Config sync** (in progress: `cliws sync` writes the instructions, and the MCP servers; for Claude Code's it shows commands): the user's shared files, one for instructions and one for MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
+5. **Config sync** (in progress: `cliws sync` writes the instructions and the MCP servers, and shows commands for Claude Code's; the window has no dialog for it yet): the user's shared files, one for instructions and one for MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
 CLI Workspaces **manages** the real CLIs. It does **not** re-implement or replace any of them.
@@ -117,9 +117,7 @@ cliws tui                             # the terminal manager inside this termina
 cliws                                 # (no command) opens the desktop window, cliws-app
 cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; all but Codex CLI's so far
 cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
-cliws sync [--init] [--tool T] [--apply]   # config sync: the shared instructions and MCP servers into each CLI's own files. Shows the changes, writes only with --apply
-# planned
-cliws sync [--profile P]              # M4: a profile's config directory
+cliws sync [--init] [--tool T | --profile P] [--apply]   # config sync: the shared instructions and MCP servers into each CLI's own files. Shows the changes, writes only with --apply
 ```
 
 ## Architecture

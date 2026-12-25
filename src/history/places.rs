@@ -40,13 +40,9 @@ pub(super) fn places(paths: &Paths, config: &Config, adapter: &dyn Adapter) -> V
         if profile.tool != adapter.id() {
             continue;
         }
-        let Some(dir) = profile.own_tool_dir() else {
+        let Some(dir) = paths.profile_config_dir(profile) else {
             continue; // it uses the usual one, as without a profile
         };
-        // A relative one is another directory each time: take the one that
-        // `cliws run` would give it from here.
-        let started_in = profile.cwd.as_deref().unwrap_or(Path::new(""));
-        let dir = paths.cwd.join(started_in).join(dir);
         let start = Start {
             profile: Some((name.clone(), profile.clone())),
             config_dir: Some(dir.clone()),

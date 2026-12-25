@@ -8,7 +8,8 @@ Write your instructions and your MCP servers once, and let CLI Workspaces put th
 cliws sync --init     :: makes the two files you write them in
 cliws sync            :: shows what would change, and writes nothing
 cliws sync --apply    :: writes it, after a backup
-cliws sync --tool codex --apply   :: only this CLI
+cliws sync --tool codex --apply     :: only this CLI
+cliws sync --profile work --apply   :: only this profile's own config folder
 ```
 
 1. `cliws sync --init` makes the **shared files** in `%APPDATA%\cli-workspaces\shared\` and prints where they are. One that is there already stays as it is.
@@ -56,6 +57,14 @@ Use spaces.
 - **A shared file with a key in it, or with one of the two lines, stops everything**, and the message says where.
 - **A file that can't be changed safely stays as it is**: when one of the two lines is missing or there twice, when it isn't written in UTF-8, or when it changed since it was compared. `cliws sync` says why, goes on with the other files, and ends with exit code 1.
 - **Lines outside the shared part are never shown** by `cliws sync`, because one of them might hold a key. A line inside it that looks like it has a key isn't shown either when it goes away.
+
+## Profiles
+
+A [profile](running-clis.md#profiles) can give its CLI a config folder of its own, such as `D:\claude-work`. `cliws sync` **doesn't touch those**, because instructions for work and for home are often not the same. It says which profiles it left out.
+
+`cliws sync --profile work` does just that one: that CLI, in that folder. The commands for Claude Code's MCP servers then start with `cliws run claude --profile work`, so that they reach the right folder too.
+
+A profile without a config folder of its own reads the same files as the CLI without a profile, so there is nothing to do for it. A folder that doesn't exist yet is refused: start the CLI once with that profile first.
 
 ## MCP servers
 

@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::adapters::{self, Adapter, ToolId};
+use crate::config::{Config, Profile};
 use crate::detect;
-use crate::paths::Paths;
+use crate::paths::{Paths, comparable};
 
 pub use commands::Shell;
 use memory::{Memory, Servers};
@@ -42,6 +43,10 @@ pub enum SyncError {
     Io { path: PathBuf, source: io::Error },
     #[error("{}: {reason}", path.display())]
     Unusable { path: PathBuf, reason: String },
+    #[error("{0}")]
+    Config(String),
+    #[error("profile {name:?}: {reason}")]
+    Profile { name: String, reason: String },
     #[error(
         "{}, line {line}: config sync puts this line around your instructions itself. Take it out",
         path.display()
@@ -68,6 +73,19 @@ pub type Result<T> = std::result::Result<T, SyncError>;
 pub struct Options {
     /// Only this CLI.
     pub tool: Option<ToolId>,
+    /// Only this profile's CLI, in its own config dir.
+    pub profile: Option<String>,
+}
+
+impl Options {
+    /// The command that does the same.
+    fn command(&self) -> String {
+        match (&self.profile, self.tool) {
+            (Some(name), _) => format!("cliws sync --profile {name}"),
+            (None, Some(tool)) => format!("cliws sync --tool {tool}"),
+            (None, None) => "cliws sync".to_owned(),
+        }
+    }
 }
 
 /// What config sync would do. Nothing is written until [`apply`].
@@ -75,7 +93,10 @@ pub struct Options {
 /// Not `Debug`, so that it never ends up in a log: it holds all of the user's files.
 #[derive(Default)]
 pub struct Plan {
+    options: Options,
     pub tools: Vec<ToolPlan>,
+    /// Profiles with a config dir of their own, which isn't in here.
+    pub other_profiles: Vec<String>,
 }
 
 /// What it would do for one CLI.
@@ -173,6 +194,12 @@ pub struct Applied {
 /// Compare the shared files with every CLI's own. `None` when the user has no
 /// shared file yet.
 pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
+    let config = Config::load(&paths.config_file());
+    let config = config.map_err(|err| SyncError::Config(format!("{err:#}")))?;
+    let profile = match &options.profile {
+        Some(name) => Some(Target::of_profile(paths, &config, name)?),
+        None => None,
+    };
     let shared = Shared {
         instructions: shared::instructions(paths)?,
         servers: shared::servers(paths)?,
@@ -181,19 +208,92 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
     if shared.instructions.is_none() && shared.servers.is_none() {
         return Ok(None);
     }
-    let tools = adapters::all()
-        .iter()
-        .filter(|adapter| options.tool.is_none_or(|only| only == adapter.id()))
-        .map(|adapter| {
-            let installed = || detect::find_binary(adapter.binary_name(), paths).is_some();
-            if options.tool.is_some() || installed() {
-                plan_tool(paths, adapter.as_ref(), &shared, options)
-            } else {
-                ToolPlan::new(adapter.id(), true)
+    let mut plan = Plan {
+        options: options.clone(),
+        ..Plan::default()
+    };
+    if let Some(target) = profile {
+        plan.tools.push(plan_tool(paths, &target, &shared));
+        return Ok(Some(plan));
+    }
+    for adapter in adapters::all() {
+        if options.tool.is_some_and(|only| only != adapter.id()) {
+            continue;
+        }
+        let of_tool = |(_, profile): &(&String, &Profile)| profile.tool == adapter.id();
+        for (name, profile) in config.profiles.iter().filter(of_tool) {
+            if own_dir(paths, profile).is_some() {
+                plan.other_profiles.push(name.clone());
             }
+        }
+        let installed = || detect::find_binary(adapter.binary_name(), paths).is_some();
+        plan.tools.push(if options.tool.is_some() || installed() {
+            let target = Target {
+                dir: paths.tool_config_dir(adapter.as_ref()),
+                start: vec![adapter.binary_name().to_owned()],
+                is_named: options.tool.is_some(),
+                adapter,
+            };
+            plan_tool(paths, &target, &shared)
+        } else {
+            ToolPlan::new(adapter.id(), true)
+        });
+    }
+    Ok(Some(plan))
+}
+
+/// One CLI with the config dir it uses.
+struct Target {
+    adapter: Box<dyn Adapter>,
+    dir: PathBuf,
+    /// The words that start it with that dir.
+    start: Vec<String>,
+    /// The user asked for this one: then every command is shown.
+    is_named: bool,
+}
+
+impl Target {
+    fn of_profile(paths: &Paths, config: &Config, name: &str) -> Result<Self> {
+        let refuse = |reason: String| SyncError::Profile {
+            name: name.to_owned(),
+            reason,
+        };
+        let profile = config.profiles.get(name);
+        let profile =
+            profile.ok_or_else(|| refuse("there is none. See `cliws profile list`".to_owned()))?;
+        let adapter = adapters::get(profile.tool);
+        let dir = own_dir(paths, profile).ok_or_else(|| {
+            refuse(format!(
+                "it has no config folder of its own, so {} reads the same files as without it. \
+                 Run `cliws sync --tool {}`",
+                adapter.display_name(),
+                profile.tool
+            ))
+        })?;
+        if !dir.is_dir() {
+            return Err(refuse(format!(
+                "its config folder {} isn't there yet. Start it once with `cliws run {} --profile \
+                 {name}`",
+                dir.display(),
+                profile.tool
+            )));
+        }
+        let tool = profile.tool.as_str();
+        let start = ["cliws", "run", tool, "--profile", name, "--"];
+        Ok(Self {
+            adapter,
+            dir,
+            start: start.map(str::to_owned).to_vec(),
+            is_named: true,
         })
-        .collect();
-    Ok(Some(Plan { tools }))
+    }
+}
+
+/// The config dir that only this profile uses, if it has one.
+fn own_dir(paths: &Paths, profile: &Profile) -> Option<PathBuf> {
+    let usual = paths.tool_config_dir(adapters::get(profile.tool).as_ref());
+    let dir = paths.profile_config_dir(profile)?;
+    (comparable(&dir) != comparable(&usual)).then_some(dir)
 }
 
 /// What the user wrote, each `None` when that file isn't there, and which
@@ -204,9 +304,9 @@ struct Shared {
     memory: Memory,
 }
 
-fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared, options: &Options) -> ToolPlan {
+fn plan_tool(paths: &Paths, target: &Target, shared: &Shared) -> ToolPlan {
+    let Target { adapter, dir, .. } = target;
     let mut plan = ToolPlan::new(adapter.id(), false);
-    let dir = paths.tool_config_dir(adapter);
     if let Some(instructions) = &shared.instructions
         && let Some(name) = adapter.instructions_file()
     {
@@ -249,12 +349,10 @@ fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared, options: &Op
         && let Some(kind) = adapter.server_commands()
     {
         let none = Servers::new();
-        let shown = shared.memory.servers.get(&memory::place(&dir));
+        let shown = shared.memory.servers.get(&memory::place(dir));
         let shown = shown.unwrap_or(&none);
-        let start = [adapter.binary_name().to_owned()];
-        // Whoever names the CLI wants to see all of them.
-        let all = options.tool.is_some();
-        let commands = commands::compare(&kind, &start, servers, shown, all, Shell::here());
+        let (start, all) = (&target.start, target.is_named);
+        let commands = commands::compare(&kind, start, servers, shown, all, Shell::here());
         plan.commands = commands.lines;
         plan.notes.extend(commands.notes);
         if commands.shown != *shown {
@@ -800,6 +898,7 @@ mod tests {
 
         let named = Options {
             tool: Some(ToolId::Codex),
+            ..Options::default()
         };
         let plan = super::plan(&home.paths, &named).unwrap().unwrap();
         assert_eq!(plan.tools.len(), 1);
@@ -957,7 +1056,15 @@ mod tests {
         let home = Home::new();
         home.share_servers("[mcp_servers.x]\ncommand = 'a'\n");
         let commands = |tool: Option<ToolId>| {
-            let plan = plan(&home.paths, &Options { tool }).unwrap().unwrap();
+            let plan = plan(
+                &home.paths,
+                &Options {
+                    tool,
+                    ..Options::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
             plan.tools[0].commands.len()
         };
         assert_eq!(commands(None), 1);
@@ -965,6 +1072,108 @@ mod tests {
         home.apply();
         assert_eq!(commands(None), 0);
         assert_eq!(commands(Some(ToolId::Claude)), 1);
+    }
+
+    /// Two profiles with a config dir of their own and one without, all known
+    /// to `cliws run`.
+    fn home_with_profiles() -> Home {
+        let home = Home::new();
+        let dir = |name: &str| home.paths.home.join(name);
+        for name in ["claude-work", "gemini-work/.gemini"] {
+            fs::create_dir_all(dir(name)).unwrap();
+        }
+        let config = format!(
+            "[profiles.work]\ntool = 'claude'\nconfig_dir = '{}'\n\
+             [profiles.gemini-work]\ntool = 'gemini'\nenv = {{ GEMINI_CLI_HOME = '{}' }}\n\
+             [profiles.new]\ntool = 'codex'\nconfig_dir = '{}'\n\
+             [profiles.fast]\ntool = 'claude'\nargs = ['--model', 'x']\n",
+            dir("claude-work").display(),
+            dir("gemini-work").display(),
+            dir("not-there").display(),
+        );
+        put(&home.paths.config_file(), &config);
+        home.share("Be brief.");
+        home.share_servers("[mcp_servers.x]\ncommand = 'a'\n");
+        home
+    }
+
+    fn plan_of(home: &Home, profile: &str) -> Result<Option<Plan>> {
+        let options = Options {
+            profile: Some(profile.to_owned()),
+            ..Options::default()
+        };
+        plan(&home.paths, &options)
+    }
+
+    #[test]
+    fn a_profile_gets_it_in_its_own_config_dir_and_no_other_one_does() {
+        let home = home_with_profiles();
+        let own = |file: &str| home.paths.in_home(file);
+        for (profile, files) in [
+            ("work", vec![own("claude-work/CLAUDE.md")]),
+            (
+                "gemini-work",
+                vec![
+                    own("gemini-work/.gemini/GEMINI.md"),
+                    own("gemini-work/.gemini/settings.json"),
+                ],
+            ),
+        ] {
+            let plan = plan_of(&home, profile).unwrap().unwrap();
+            assert_eq!(plan.tools.len(), 1);
+            assert_eq!(plan.other_profiles, [""; 0]);
+            assert_eq!(apply(&home.paths, &plan).written, files);
+        }
+        assert!(!own(".claude").exists() && !own(".gemini").exists());
+
+        // Claude Code is started with the profile, also to add a server.
+        let commands = plan_of(&home, "work")
+            .unwrap()
+            .unwrap()
+            .tools
+            .remove(0)
+            .commands;
+        let add = "cliws run claude --profile work '--' mcp add --scope user --transport stdio x \
+                   '--' a";
+        assert_eq!(commands, [add]);
+    }
+
+    #[test]
+    fn without_a_profile_none_of_their_dirs_is_touched_and_they_are_named() {
+        let home = home_with_profiles();
+        let plan = home.plan();
+        assert_eq!(plan.other_profiles, ["work", "gemini-work", "new"]);
+        assert_eq!(apply(&home.paths, &plan).written, [home.claude_md()]);
+        assert!(!home.paths.in_home("claude-work/CLAUDE.md").exists());
+        // Only those of the CLI that was asked for.
+        let options = Options {
+            tool: Some(ToolId::Gemini),
+            ..Options::default()
+        };
+        let plan = super::plan(&home.paths, &options).unwrap().unwrap();
+        assert_eq!(plan.other_profiles, ["gemini-work"]);
+    }
+
+    #[test]
+    fn a_profile_without_a_config_dir_of_its_own_is_refused() {
+        let mut home = home_with_profiles();
+        let refused = |home: &Home, profile: &str| match plan_of(home, profile) {
+            Err(err) => err.to_string(),
+            Ok(_) => panic!("{profile} isn't refused"),
+        };
+        for (profile, reason) in [
+            ("fast", "no config folder of its own"),
+            ("new", "isn't there yet. Start it once"),
+            ("nobody", "there is none"),
+        ] {
+            let message = refused(&home, profile);
+            assert!(message.contains(reason), "{message}");
+            assert!(message.contains(&format!("{profile:?}")), "{message}");
+        }
+        // The same one as without a profile isn't its own either.
+        home.paths.tool_dirs = vec![(ToolId::Claude, home.paths.home.join("claude-work"))];
+        assert!(refused(&home, "work").contains("no config folder of its own"));
+        assert_eq!(home.plan().other_profiles, ["gemini-work", "new"]);
     }
 
     #[test]

@@ -43,12 +43,13 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
     const GREEN: Rgb = Rgb(0x22, 0xc5, 0x5e);
     const RED: Rgb = Rgb(0xef, 0x44, 0x44);
     let mut out = String::new();
+    let command = plan.options.command();
     let left_alone = |left: &Left| {
         let file = left.file.display();
         let why = &left.why;
         match why {
             Why::Untouched(_) => format!("Left as it is: {file}: {why}\n"),
-            Why::Changed => format!("Left as it is: {file}: {why}. Run `cliws sync` again\n"),
+            Why::Changed => format!("Left as it is: {file}: {why}. Run `{command}` again\n"),
             Why::Incomplete { .. } => format!("May be incomplete now: {file}: {why}\n"),
         }
     };
@@ -91,6 +92,13 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
             out += &format!("{name}: {note}\n");
         }
     }
+    if let [first, ..] = &plan.other_profiles[..] {
+        out += &format!(
+            "Profiles with a config folder of their own aren't included: {}. `cliws sync --profile \
+             {first}` does one.\n",
+            plan.other_profiles.join(", ")
+        );
+    }
     let left: String = plan
         .tools
         .iter()
@@ -116,18 +124,24 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
                 out += &format!("Backup: {}\n", backup.display());
             }
             if let Some(tool) = new_commands {
-                out += &format!(
-                    "The commands are for you to run. `cliws sync --tool {}` shows them again.\n",
-                    tool.tool
-                );
+                let again = match plan.options.profile {
+                    Some(_) => command,
+                    None => format!("cliws sync --tool {}", tool.tool),
+                };
+                out += &format!("The commands are for you to run. `{again}` shows them again.\n");
             }
         }
         None => {
             if changes {
-                out += "Nothing is written yet. `cliws sync --apply` writes it, after a backup.\n";
+                out += &format!(
+                    "Nothing is written yet. `{command} --apply` writes it, after a backup.\n"
+                );
             }
             if new_commands.is_some() {
-                out += "After `cliws sync --apply` only new commands are shown.\n";
+                out += &format!(
+                    "`{command} --apply` remembers that you saw the commands. After that `cliws \
+                     sync` shows only new ones.\n"
+                );
             }
         }
     }
@@ -187,6 +201,7 @@ mod tests {
                     ),
                 ],
             )],
+            ..Plan::default()
         };
         insta::assert_snapshot!(render(&plan, None, false), @r"
         Claude Code: home/.claude/CLAUDE.md (new)
@@ -219,6 +234,7 @@ mod tests {
         copilot.skipped = true;
         let plan = Plan {
             tools: vec![copilot, gemini, codex],
+            ..Plan::default()
         };
         insta::assert_snapshot!(render(&plan, None, false), @r"
         Codex CLI: home/.codex/AGENTS.md (new)
@@ -269,6 +285,7 @@ mod tests {
         claude.ours = Some(("home/.claude".into(), Servers::new()));
         let mut plan = Plan {
             tools: vec![claude],
+            ..Plan::default()
         };
         let shell = Shell::here().name();
         let heading = format!(
@@ -277,7 +294,10 @@ mod tests {
         );
         assert_eq!(
             render(&plan, None, false),
-            format!("{heading}After `cliws sync --apply` only new commands are shown.\n")
+            format!(
+                "{heading}`cliws sync --apply` remembers that you saw the commands. After that \
+                 `cliws sync` shows only new ones.\n"
+            )
         );
         assert_eq!(
             render(&plan, Some(&Applied::default()), false),
@@ -295,12 +315,36 @@ mod tests {
     }
 
     #[test]
+    fn what_to_run_next_has_the_same_options() {
+        let mut plan = Plan {
+            options: Options {
+                profile: Some("work".to_owned()),
+                ..Options::default()
+            },
+            tools: vec![tool(ToolId::Claude, vec![change("a", None, &[added("b")])])],
+            ..Plan::default()
+        };
+        assert!(render(&plan, None, false).contains("`cliws sync --profile work --apply`"));
+        plan.options = Options {
+            tool: Some(ToolId::Claude),
+            ..Options::default()
+        };
+        assert!(render(&plan, None, false).contains("`cliws sync --tool claude --apply`"));
+        plan.other_profiles = vec!["work".to_owned(), "home".to_owned()];
+        assert!(render(&plan, None, false).contains(
+            "\nProfiles with a config folder of their own aren't included: work, home. `cliws sync \
+             --profile work` does one.\n"
+        ));
+    }
+
+    #[test]
     fn with_nothing_to_do_it_says_so() {
         let mut plan = Plan {
             tools: vec![
                 tool(ToolId::Claude, Vec::new()),
                 tool(ToolId::Codex, Vec::new()),
             ],
+            ..Plan::default()
         };
         assert_eq!(render(&plan, None, false), "Everything is up to date.\n");
         plan.tools[0].notes = vec!["A server of yours stays.".to_owned()];

@@ -92,6 +92,9 @@ pub struct SyncArgs {
     /// Only this CLI, also when it isn't installed
     #[arg(long, value_enum, conflicts_with = "init")]
     pub tool: Option<ToolId>,
+    /// Only this profile's CLI, in the config folder that the profile gives it
+    #[arg(short, long, conflicts_with_all = ["init", "tool"])]
+    pub profile: Option<String>,
     /// Write the changes, after a backup of each file
     #[arg(long)]
     pub apply: bool,
