@@ -2,7 +2,7 @@
 
 # Saved sessions
 
-The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. The [desktop window](#in-the-window) has the same list under **Resume…**. For now they know **Claude Code's**, **Gemini CLI's** and **GitHub Copilot CLI's**. Those of Copilot are listed, but [can't be resumed](#github-copilot-clis) from here yet. Codex CLI's come next.
+The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. The [desktop window](#in-the-window) and [`cliws tui`](#in-cliws-tui) have the same list under **Resume…**. For now they know **Claude Code's**, **Gemini CLI's** and **GitHub Copilot CLI's**. Those of Copilot are listed, but [can't be resumed](#github-copilot-clis) from here yet. Codex CLI's come next.
 
 ```cmd
 cliws history                        :: the newest 20
@@ -51,12 +51,12 @@ A [profile](running-clis.md#profiles) with its own config folder keeps its conve
 
 - **The version**: resuming needs one that takes a saved session's whole id after `--resume`. Version 0.73.0 does, according to its source code; it wasn't tried with others. An older one may only know `latest` and numbers, and then can't find the saved session.
 - **Its folders on disk** are shown in lower case on Windows, as Gemini CLI saves them.
-- **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and resuming says so and starts nothing. In the window it's only under **Every folder on disk**.
+- **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and resuming says so and starts nothing. In the window and in `cliws tui` it's only under every folder on disk.
 - **Not listed**: what its own list (`gemini --list-sessions`) leaves out, such as a conversation you took back completely, and long ones (over 128 KB) that an older version saved in one piece, as `.json`.
 
 ## GitHub Copilot CLI's
 
-- **Resuming isn't there yet.** We had no Copilot CLI to check that `copilot --resume <id>` goes on with the right one, so `cliws resume` and **Resume…** in the window say so and start nothing, whether `copilot` is installed or not. Go on with it where you had it: in Copilot CLI or in VS Code.
+- **Resuming isn't there yet.** We had no Copilot CLI to check that `copilot --resume <id>` goes on with the right one, so `cliws resume` and **Resume…** say so and start nothing, whether `copilot` is installed or not. Go on with it where you had it: in Copilot CLI or in VS Code.
 - **Conversations from VS Code are in the list too**, marked `copilot` like the others. VS Code runs some of its Copilot sessions with the same engine as Copilot CLI, and these are saved in the same folder in the same form. They're your conversations with Copilot, and this list is for finding those again, so it doesn't hide them. Chats that VS Code keeps in a place of its own aren't looked for.
 - **Not listed**: those where nothing was said yet, and those Copilot runs by itself after another one has ended.
 - **Copilot's database** (`session-store.db`) is never opened. The files of each saved session say enough.
@@ -72,6 +72,10 @@ A [profile](running-clis.md#profiles) with its own config folder keeps its conve
 - **When it ends, press Enter** to go on with the same conversation, with the same profile. It doesn't start a new one.
 - **It asks first** when the saved session changed less than a minute ago, and says what's missing when it can't be resumed, as `cliws resume` does.
 - **Saving a tab's layout** saves the CLI and profile of such a pane, not the conversation: opening the layout starts a new one.
+
+## In cliws tui
+
+**Resume…** is at the end of a workspace's menu in [`cliws tui`](tui.md#going-on-with-a-saved-session). It's the same list as in the window, and picking one opens a new tab: in the folder on disk it belongs to, under its workspace, with its profile. **Tab** shows those of every folder on disk. When its program has ended, `r` goes on with the same conversation.
 
 ## What it does with the CLIs' files
 

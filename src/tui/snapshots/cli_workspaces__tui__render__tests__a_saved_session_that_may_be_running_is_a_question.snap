@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+ New workspace           │
+                           │
+ Save a folder you work    │  CLI Workspaces
+ i┌ Resume ────────────────────────────────────────────────────────────────────────────┐
+  │ "Fix the login [2Jtest again and again and again and again a…" changed less than a │
+  │ minute ago, so it may still be running somewhere.                                  │
+  │ Two at once would write to the same file. Resume it anyway?                        │
+  │                                                                                    │
+  │ y yes   n no                                                                       │
+  └────────────────────────────────────────────────────────────────────────────────────┘
+                           │
+                           │
+                           │
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

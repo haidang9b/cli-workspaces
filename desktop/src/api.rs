@@ -180,14 +180,6 @@ struct Named {
     value: String,
 }
 
-pub(crate) fn short_ago(then: Option<u64>) -> String {
-    match state::ago(then, state::now()).as_str() {
-        "never" => String::new(),
-        "just now" => "now".to_owned(),
-        other => other.trim_end_matches(" ago").to_owned(),
-    }
-}
-
 #[derive(Serialize)]
 pub struct About {
     /// `0.2.0`: the same for cliws and cliws-app.
@@ -244,7 +236,7 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 || dir.to_owned(),
                 |name| name.to_string_lossy().into_owned(),
             ),
-            used: short_ago(Some(at)),
+            used: state::short_ago(Some(at)),
             exists: Path::new(dir).is_dir(),
         })
         .collect();
@@ -272,7 +264,7 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 symbol: ws.symbol().map(str::to_owned),
                 color: ws.color.clone(),
                 hex: ws.rgb().map(|rgb| rgb.hex()),
-                used: short_ago(recent.last_used(name)),
+                used: state::short_ago(recent.last_used(name)),
                 exists: ws.dir.is_dir(),
                 layout: ws.layout(),
                 panes: ws.pane_launches(),

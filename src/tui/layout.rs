@@ -183,6 +183,53 @@ pub fn menu_hit(menu: &MenuBox, count: usize, x: u16, y: u16) -> Option<usize> {
     (inside && index < count).then_some(index)
 }
 
+/// The Resume… list: the field to type in, the switch, the rows, what else
+/// there is to say, and the keys.
+pub struct ResumeBox {
+    pub outer: Rect,
+    pub field: Rect,
+    pub switch: Rect,
+    pub rows: Rect,
+    pub note: Rect,
+    pub hint: Rect,
+    /// Index of the first saved session shown.
+    pub first: usize,
+}
+
+/// As big as there is room for, and the same size whatever is found, so that
+/// nothing moves while the user types.
+pub fn resume_box(area: Rect, selected: usize) -> ResumeBox {
+    let outer = centered(
+        area,
+        area.width.saturating_sub(4).min(110),
+        area.height.saturating_sub(2).min(24),
+    );
+    let inner = Rect::new(
+        outer.x + 1,
+        outer.y + 1,
+        outer.width.saturating_sub(2),
+        outer.height.saturating_sub(2),
+    );
+    let line = |y: u16| Rect::new(inner.x, y, inner.width, 1).intersection(inner);
+    let top = inner.y + 3;
+    let rows = Rect::new(
+        inner.x,
+        top,
+        inner.width,
+        inner.bottom().saturating_sub(top + 2),
+    )
+    .intersection(inner);
+    ResumeBox {
+        outer,
+        field: line(inner.y),
+        switch: line(inner.y + 1),
+        rows,
+        note: line(inner.bottom().saturating_sub(2)),
+        hint: line(inner.bottom().saturating_sub(1)),
+        first: selected.saturating_sub(usize::from(rows.height).saturating_sub(1)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +253,7 @@ mod tests {
             let a = areas(Rect::new(0, 0, w, h), true);
             let _ = sidebar_rows(Rect::new(0, 0, 3, h), 10, 5);
             let _ = menu_box(a.term, 40, 1, 6, 3);
+            let _ = resume_box(Rect::new(0, 0, w, h), 5);
             let _ = tab_slots(&[10, 10], a.tabs, 1);
         }
     }

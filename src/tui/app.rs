@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -23,8 +23,9 @@ use crate::config::{Config, folder_and_ancestors, folder_parent};
 use crate::detect;
 use crate::folders::{self, TreeRow};
 use crate::git;
+use crate::history::{Resumable, SavedSession};
 use crate::launcher::{self, Launch};
-use crate::paths::Paths;
+use crate::paths::{Paths, comparable_as_is};
 use crate::pty::{self, Session, Size};
 use crate::state::State;
 use crate::workspaces::{self, WorkspaceOptions};
@@ -33,6 +34,7 @@ use super::activity::{Activity, Tracker};
 use super::form::{FormAction, Menu, MenuAction, MenuItem, TextInput, WorkspaceForm};
 use super::keys::{self, Prefix};
 use super::layout::{self, Areas};
+use super::resume::{Answer, ResumeList};
 
 /// How often the git status in the corner is refreshed.
 const GIT_REFRESH: Duration = Duration::from_secs(3);
@@ -49,6 +51,8 @@ pub enum Msg {
     Output(u64, Vec<u8>),
     Closed(u64),
     Git(PathBuf, Option<GitLine>),
+    /// What the thread of the Resume… list with this id says.
+    Resume(u64, Answer),
 }
 
 /// The git summary in the bottom-right corner.
@@ -81,6 +85,8 @@ pub struct Tab {
     pub id: u64,
     pub target: Target,
     pub launch: Launch,
+    /// The saved session it goes on with; `None` when it began a new one.
+    pub saved: Option<SavedSession>,
     pub session: Session,
     pub exit: Option<u32>,
     pub tracker: Tracker,
@@ -126,12 +132,24 @@ pub enum Focus {
     Sidebar,
 }
 
+/// What the Open menu offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenItem {
+    Start(Launch),
+    /// Resume…: which saved session is asked next.
+    Resume,
+}
+
 pub enum Popup {
-    /// What to start in a folder: a shell, a CLI, or a profile.
+    /// What to start in a folder: a shell, a CLI, a profile, or a saved session.
     Open {
         target: Target,
-        menu: Menu<Launch>,
+        menu: Menu<OpenItem>,
     },
+    /// Resume…: pick a saved session.
+    Resume(ResumeList),
+    /// What is missing, when it doesn't fit in the status bar.
+    Message(String),
     /// Where to start a new session: the current folder or a workspace.
     Where(Menu<Option<String>>),
     NewWorkspace(WorkspaceForm),
@@ -146,10 +164,15 @@ pub enum Popup {
     Help,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Confirm {
     CloseTab(u64),
     Quit,
+    /// Go on with a saved session that may still be running somewhere.
+    Resume {
+        target: Target,
+        found: Box<Resumable>,
+    },
 }
 
 pub struct Note {
@@ -349,6 +372,7 @@ impl App {
                 self.git_line = Some((dir, line));
                 self.dirty = true;
             }
+            Msg::Resume(id, answer) => self.on_resume(id, answer, now),
         }
     }
 
@@ -393,7 +417,8 @@ impl App {
             tab.exit = Some(code);
             // Keep the final screen; release the pseudo-terminal.
             tab.session.close();
-            tracing::info!(tab = %tab.title(), code, "session ended");
+            // Not its title: that is the program's, and may say what a conversation is about.
+            tracing::info!(tab = %tab.started(), code, "session ended");
             self.dirty = true;
         }
     }
@@ -828,24 +853,25 @@ impl App {
         };
         match popup {
             Popup::Help => self.popup = None,
+            Popup::Message(_) => {
+                if matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
+                    self.popup = None;
+                }
+            }
             Popup::Confirm(confirm) => {
-                let confirm = *confirm;
+                // The Enter that picked it from the list isn't an answer to this one.
+                let enter_is_yes = !matches!(confirm, Confirm::Resume { .. });
                 match key.code {
-                    KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
-                        self.popup = None;
-                        match confirm {
-                            Confirm::Quit => self.quit = true,
-                            Confirm::CloseTab(id) => {
-                                if let Some(index) = self.tab_index(id) {
-                                    self.close_tab(index);
-                                }
-                            }
-                        }
-                    }
+                    KeyCode::Char('y' | 'Y') => self.confirmed(now),
+                    KeyCode::Enter if enter_is_yes => self.confirmed(now),
                     KeyCode::Char('n' | 'N') | KeyCode::Esc => self.popup = None,
                     _ => {}
                 }
             }
+            Popup::Resume(list) => match key.code {
+                KeyCode::Esc => self.popup = None,
+                _ => list.key(key),
+            },
             Popup::NewWorkspace(form) => match form.handle(key) {
                 FormAction::None => {}
                 FormAction::Cancel => self.popup = None,
@@ -878,11 +904,29 @@ impl App {
         }
     }
 
+    /// The user said yes.
+    fn confirmed(&mut self, now: Instant) {
+        let Some(Popup::Confirm(confirm)) = self.popup.take() else {
+            return;
+        };
+        match confirm {
+            Confirm::Quit => self.quit = true,
+            Confirm::CloseTab(id) => {
+                if let Some(index) = self.tab_index(id) {
+                    self.close_tab(index);
+                }
+            }
+            Confirm::Resume { target, found } => self.resume(target, *found, now),
+        }
+    }
+
     /// Start what's selected in the Open menu.
     fn pick_open(&mut self, now: Instant) {
         if let Some(Popup::Open { target, menu }) = self.popup.take() {
-            let launch = menu.items[menu.selected].value.clone();
-            self.launch(target, launch, now);
+            match menu.items[menu.selected].value.clone() {
+                OpenItem::Start(launch) => self.launch(target, launch, now),
+                OpenItem::Resume => self.open_resume(target),
+            }
         }
     }
 
@@ -1029,6 +1073,18 @@ impl App {
 
     fn popup_mouse(&mut self, x: u16, y: u16, click: bool, wheel: isize, now: Instant) {
         let area = Rect::new(0, 0, self.size.0, self.size.1);
+        if let Some(Popup::Resume(list)) = &mut self.popup {
+            let (at, shown) = (Position::new(x, y), layout::resume_box(area, list.selected));
+            if wheel != 0 {
+                list.step(wheel);
+            } else if click && shown.switch.contains(at) {
+                list.toggle();
+            } else if click && shown.rows.contains(at) {
+                list.pick(shown.first + usize::from(y - shown.rows.y));
+            }
+            self.dirty = true;
+            return;
+        }
         let (menu_box, count) = match &self.popup {
             Some(Popup::Open { menu, .. }) => {
                 (super::render::open_menu_box(area, menu), menu.items.len())
@@ -1067,6 +1123,10 @@ impl App {
         }
         if let Some(Popup::NewWorkspace(form)) = &mut self.popup {
             form.paste(text);
+            return;
+        }
+        if let Some(Popup::Resume(list)) = &mut self.popup {
+            list.paste(text);
             return;
         }
         if self.popup.is_some() || self.focus != Focus::Terminal {
@@ -1195,8 +1255,10 @@ impl App {
             return;
         };
         let (target, launch) = (tab.target.clone(), tab.launch.clone());
+        // One that was resumed goes on again, and doesn't begin a new conversation.
+        let saved = tab.saved.clone();
         let id = self.next_id;
-        match self.spawn(id, &target, &launch) {
+        match self.spawn(id, &target, &launch, saved.as_ref()) {
             Ok(session) => {
                 self.next_id += 1;
                 let tab = &mut self.tabs[index];
@@ -1209,14 +1271,36 @@ impl App {
                 tab.tracker.seen(now, 0);
                 self.dirty = true;
             }
-            Err(err) => self.note(format!("{err:#}"), Tone::Bad),
+            Err(err) => self.not_started(&err, saved.is_some()),
+        }
+    }
+
+    /// Say why nothing was started. What is missing to resume a saved session
+    /// has a path in it, or a command for each of several profiles.
+    fn not_started(&mut self, err: &anyhow::Error, resuming: bool) {
+        let text = format!("{err:#}");
+        if resuming {
+            self.popup = Some(Popup::Message(text));
+        } else {
+            self.note(text, Tone::Bad);
         }
     }
 
     /// Open a new tab running `launch` in `target`.
     pub fn launch(&mut self, target: Target, launch: Launch, now: Instant) {
+        self.open_tab(target, launch, None, now);
+    }
+
+    /// The same, going on with `saved` if there is one.
+    fn open_tab(
+        &mut self,
+        target: Target,
+        launch: Launch,
+        saved: Option<SavedSession>,
+        now: Instant,
+    ) {
         let id = self.next_id;
-        match self.spawn(id, &target, &launch) {
+        match self.spawn(id, &target, &launch, saved.as_ref()) {
             Ok(session) => {
                 self.next_id += 1;
                 if let Some(name) = &target.workspace {
@@ -1224,9 +1308,55 @@ impl App {
                     self.reload();
                 }
                 self.add_tab(id, target, launch, session, now);
+                if let Some(tab) = self.tabs.last_mut() {
+                    tab.saved = saved;
+                }
             }
-            Err(err) => self.note(format!("{err:#}"), Tone::Bad),
+            Err(err) => self.not_started(&err, saved.is_some()),
         }
+    }
+
+    /// Resume…: list the saved sessions, those of `target`'s directory first.
+    fn open_resume(&mut self, target: Target) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let tx = self.tx.clone();
+        let tell = move |answer| {
+            let _ = tx.send(Msg::Resume(id, answer));
+        };
+        match ResumeList::open(id, self.paths.clone(), target, tell) {
+            Ok(list) => self.popup = Some(Popup::Resume(list)),
+            Err(err) => self.note(
+                format!("couldn't list the saved sessions: {err}"),
+                Tone::Bad,
+            ),
+        }
+    }
+
+    fn on_resume(&mut self, id: u64, answer: Answer, now: Instant) {
+        let list = match &mut self.popup {
+            Some(Popup::Resume(list)) if list.id == id => list,
+            _ => return, // it was closed meanwhile
+        };
+        self.dirty = true;
+        match answer {
+            Answer::Found { number, page } => list.found(number, page),
+            Answer::Refused(why) => self.popup = Some(Popup::Message(why)),
+            Answer::Ready(found) => {
+                let from = list.target.clone();
+                self.popup = None;
+                let target = self.target_in(&found.dir, from);
+                if found.may_be_running {
+                    self.popup = Some(Popup::Confirm(Confirm::Resume { target, found }));
+                } else {
+                    self.resume(target, *found, now);
+                }
+            }
+        }
+    }
+
+    fn resume(&mut self, target: Target, found: Resumable, now: Instant) {
+        self.open_tab(target, found.launch, Some(found.session), now);
     }
 
     /// Add a tab around an existing session and focus it.
@@ -1244,6 +1374,7 @@ impl App {
             id,
             target,
             launch,
+            saved: None,
             session,
             exit: None,
             tracker,
@@ -1256,14 +1387,20 @@ impl App {
         self.switch_to(index, now);
     }
 
-    fn spawn(&self, id: u64, target: &Target, launch: &Launch) -> Result<Session> {
-        let spec = launcher::session_spec(
-            &self.paths,
-            &self.config,
-            &target.dir,
-            target.workspace.as_deref(),
-            launch,
-        )?;
+    fn spawn(
+        &self,
+        id: u64,
+        target: &Target,
+        launch: &Launch,
+        saved: Option<&SavedSession>,
+    ) -> Result<Session> {
+        let workspace = target.workspace.as_deref();
+        let spec = match saved {
+            Some(saved) => launcher::resume_session_spec(&self.paths, workspace, saved)?,
+            None => {
+                launcher::session_spec(&self.paths, &self.config, &target.dir, workspace, launch)?
+            }
+        };
         let tx = self.tx.clone();
         let session = Session::spawn(
             &spec,
@@ -1292,8 +1429,28 @@ impl App {
         })
     }
 
+    /// What a session in `dir` belongs to: `from` if that is its directory, as
+    /// several workspaces can have the same one. Else the workspace saved for
+    /// it, or just the directory.
+    fn target_in(&self, dir: &Path, from: Target) -> Target {
+        let same = |other: &Path| comparable_as_is(other) == comparable_as_is(dir);
+        if same(&from.dir) {
+            return from;
+        }
+        let workspace = self.recent.iter().find(|name| {
+            let workspace = self.config.workspaces.get(*name);
+            workspace.is_some_and(|ws| same(&ws.dir))
+        });
+        workspace
+            .and_then(|name| self.workspace_target(name))
+            .unwrap_or_else(|| Self::folder_target(dir.to_path_buf()))
+    }
+
     pub fn current_folder_target(&self) -> Target {
-        let dir = self.paths.cwd.clone();
+        Self::folder_target(self.paths.cwd.clone())
+    }
+
+    fn folder_target(dir: PathBuf) -> Target {
         let name = dir.file_name().map_or_else(
             || dir.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -1307,23 +1464,24 @@ impl App {
         }
     }
 
-    /// The Open menu: a shell, each CLI, then each profile.
+    /// The Open menu: a shell, each CLI, each profile, then Resume….
     pub fn open_menu(&self, target: Target) -> Popup {
         let shell = workspaces::shell_program(&self.config, &self.paths)
             .ok()
             .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        let mut items = vec![MenuItem::new(Launch::Shell, "Shell").detail(shell)];
+        let start = |launch, text: String| MenuItem::new(OpenItem::Start(launch), text);
+        let mut items = vec![start(Launch::Shell, "Shell".to_owned()).detail(shell)];
         let installed = |tool: ToolId| self.tools.iter().any(|(id, found)| *id == tool && *found);
         for (tool, found) in &self.tools {
             let adapter = adapters::get(*tool);
             items.push(
-                MenuItem::new(
+                start(
                     Launch::Tool {
                         tool: *tool,
                         profile: None,
                     },
-                    adapter.display_name(),
+                    adapter.display_name().to_owned(),
                 )
                 .detail(if *found { "" } else { "not installed" })
                 .enabled(*found),
@@ -1332,7 +1490,7 @@ impl App {
         for (name, profile) in &self.config.profiles {
             let found = installed(profile.tool);
             items.push(
-                MenuItem::new(
+                start(
                     Launch::Tool {
                         tool: profile.tool,
                         profile: Some(name.clone()),
@@ -1346,6 +1504,7 @@ impl App {
                 .enabled(found),
             );
         }
+        items.push(MenuItem::new(OpenItem::Resume, "Resume…").detail("a saved session"));
         Popup::Open {
             target,
             menu: Menu::new(items),
@@ -1618,9 +1777,12 @@ mod tests {
             panic!("expected the open menu");
         };
         assert_eq!(target.workspace.as_deref(), Some("api"));
-        assert_eq!(menu.items[0].value, Launch::Shell);
+        assert_eq!(menu.items[0].value, OpenItem::Start(Launch::Shell));
         // Paths::under has an empty PATH: every CLI shows as not installed.
-        assert!(menu.items[1..].iter().all(|item| !item.enabled));
+        let (resume, clis) = menu.items[1..].split_last().unwrap();
+        assert!(!clis.is_empty() && clis.iter().all(|item| !item.enabled));
+        assert_eq!(resume.value, OpenItem::Resume);
+        assert!(resume.enabled);
         press(&mut app, KeyCode::Esc);
         assert!(app.popup.is_none());
     }
@@ -1689,6 +1851,281 @@ mod tests {
         prefix(&mut app);
         press(&mut app, KeyCode::Char('q'));
         assert!(app.quit, "nothing running, so quit without asking");
+    }
+
+    /// Save a conversation as Claude Code does, in `cwd`, `minutes` ago.
+    fn saved_by_claude(app: &App, id: &str, cwd: &Path, title: &str, minutes: u64) {
+        saved_in(&app.paths.in_home(".claude"), id, cwd, title, minutes);
+    }
+
+    fn saved_in(config_dir: &Path, id: &str, cwd: &Path, title: &str, minutes: u64) {
+        let project = config_dir.join("projects/-somewhere");
+        fs::create_dir_all(&project).unwrap();
+        let lines = [
+            serde_json::json!({"type": "user", "cwd": cwd, "message": {"content": "hi"}}),
+            serde_json::json!({"type": "ai-title", "aiTitle": title}),
+        ];
+        let file = project.join(format!("{id}.jsonl"));
+        fs::write(&file, lines.map(|line| format!("{line}\n")).concat()).unwrap();
+        let at = SystemTime::now() - Duration::from_secs(60 * minutes);
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(at).unwrap();
+    }
+
+    /// Resume… in the menu of `workspace`, as a user gets there.
+    fn open_resume(app: &mut App, workspace: &str) {
+        select(app, SidebarItem::Workspace(workspace.into()));
+        app.focus = Focus::Sidebar;
+        press(app, KeyCode::Enter);
+        press(app, KeyCode::Up); // the last one
+        press(app, KeyCode::Enter);
+        assert!(matches!(app.popup, Some(Popup::Resume(_))), "no list");
+    }
+
+    /// Hand over what the list's thread says until `done`.
+    fn settle(app: &mut App, rx: &mpsc::Receiver<Msg>, done: impl Fn(&App) -> bool) {
+        while !done(app) {
+            let answer = rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
+            app.handle(answer, Instant::now());
+        }
+    }
+
+    /// Wait for the list, and return its titles.
+    fn listed(app: &mut App, rx: &mpsc::Receiver<Msg>) -> Vec<String> {
+        if let Some(Popup::Resume(list)) = &mut app.popup {
+            list.page = None;
+        }
+        let page = |app: &App| match &app.popup {
+            Some(Popup::Resume(list)) => list.page.clone(),
+            _ => panic!("the list was closed"),
+        };
+        settle(app, rx, |app| page(app).is_some());
+        let items = page(app).unwrap().items;
+        items.into_iter().map(|item| item.title).collect()
+    }
+
+    /// Pick the selected one, and return what it says instead of starting it.
+    fn refusal(app: &mut App, rx: &mpsc::Receiver<Msg>) -> String {
+        press(app, KeyCode::Enter);
+        settle(app, rx, |app| !matches!(app.popup, Some(Popup::Resume(_))));
+        assert!(app.tabs.is_empty(), "nothing is started");
+        match &app.popup {
+            Some(Popup::Message(text)) => text.clone(),
+            _ => panic!("expected a message"),
+        }
+    }
+
+    #[test]
+    fn resume_lists_the_saved_sessions_of_the_workspace_then_of_every_directory() {
+        let (tmp, mut app, rx) = app_with_workspaces(&["shop", "docs"]);
+        let (shop, docs) = (tmp.path().join("shop"), tmp.path().join("docs"));
+        saved_by_claude(&app, "1", &shop, "Fix the login test", 180);
+        saved_by_claude(&app, "2", &shop.join("api"), "Sửa trang Đà Nẵng", 20);
+        saved_by_claude(&app, "3", &docs, "Write the guide", 10);
+
+        open_resume(&mut app, "shop");
+        let shops = ["Sửa trang Đà Nẵng", "Fix the login test"];
+        assert_eq!(
+            listed(&mut app, &rx),
+            shops,
+            "the latest first, none of docs"
+        );
+        press(&mut app, KeyCode::Tab);
+        let all = ["Write the guide", shops[0], shops[1]];
+        assert_eq!(listed(&mut app, &rx), all);
+        for c in "da nang".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        settle(&mut app, &rx, |app| match &app.popup {
+            Some(Popup::Resume(list)) => list.page.as_ref().is_some_and(|p| p.items.len() == 1),
+            _ => false,
+        });
+        press(&mut app, KeyCode::Esc);
+        assert!(app.popup.is_none());
+
+        // What its thread still says is for nobody, not for the next list either.
+        let late = Msg::Resume(app.next_id - 1, Answer::Refused("too late".into()));
+        open_resume(&mut app, "docs");
+        app.handle(late, Instant::now());
+        assert_eq!(listed(&mut app, &rx), ["Write the guide"]);
+    }
+
+    #[test]
+    fn the_mouse_picks_switches_and_scrolls_in_the_list() {
+        let (tmp, mut app, rx) = app_with_workspaces(&["shop"]);
+        let shop = tmp.path().join("shop");
+        saved_by_claude(&app, "1", &shop, "One", 1);
+        saved_by_claude(&app, "2", &shop, "Two", 2);
+        open_resume(&mut app, "shop");
+        listed(&mut app, &rx);
+        let shown = layout::resume_box(Rect::new(0, 0, app.size.0, app.size.1), 0);
+        let mouse = |app: &mut App, kind, row| {
+            let event = MouseEvent {
+                kind,
+                column: shown.rows.x + 5,
+                row,
+                modifiers: KeyModifiers::NONE,
+            };
+            app.on_mouse(event, Instant::now());
+        };
+        let list = |app: &App| match &app.popup {
+            Some(Popup::Resume(list)) => (list.selected, list.everywhere, list.checking),
+            _ => panic!("no list"),
+        };
+        mouse(&mut app, MouseEventKind::ScrollDown, shown.rows.y);
+        assert_eq!(list(&app), (1, false, false));
+        let click = MouseEventKind::Down(MouseButton::Left);
+        mouse(&mut app, click, shown.switch.y);
+        assert_eq!(list(&app), (1, true, false));
+        listed(&mut app, &rx);
+        mouse(&mut app, click, shown.rows.y + 2);
+        assert_eq!(list(&app), (0, true, false), "there is nothing in that row");
+        mouse(&mut app, click, shown.rows.y + 1);
+        assert_eq!(list(&app), (1, true, true));
+    }
+
+    #[test]
+    fn resuming_says_what_is_missing_and_starts_nothing() {
+        let (tmp, mut app, rx) = app_with_workspaces(&["shop"]);
+        let shop = tmp.path().join("shop");
+        saved_by_claude(
+            &app,
+            "1",
+            &shop.join("gone"),
+            "Of a directory that is gone",
+            5,
+        );
+        saved_by_claude(&app, "2", &shop, "Fix the login test", 180);
+
+        open_resume(&mut app, "shop");
+        listed(&mut app, &rx);
+        let text = refusal(&mut app, &rx);
+        assert!(
+            text.contains("isn't there anymore") && text.contains("gone"),
+            "{text}"
+        );
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.popup.is_some(), "only Enter and Esc close it");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.popup.is_none());
+
+        open_resume(&mut app, "shop");
+        listed(&mut app, &rx);
+        press(&mut app, KeyCode::Down);
+        let text = refusal(&mut app, &rx);
+        assert!(text.contains("claude isn't installed"), "{text}");
+
+        // Without the config, one of a profile would look like nobody's.
+        fs::write(app.paths.config_file(), "[profiles.work\n").unwrap();
+        press(&mut app, KeyCode::Enter);
+        open_resume(&mut app, "shop");
+        settle(&mut app, &rx, |app| {
+            matches!(app.popup, Some(Popup::Message(_)))
+        });
+    }
+
+    #[test]
+    fn one_that_several_profiles_share_shows_the_command_for_each() {
+        let (tmp, mut app, rx) = app_with_workspaces(&["shop"]);
+        let config_dir = tmp.path().join("claude-work");
+        saved_in(
+            &config_dir,
+            "7d1f",
+            &tmp.path().join("shop"),
+            "Fix the login test",
+            5,
+        );
+        for name in ["home", "work"] {
+            let mut config = Config::load(&app.paths.config_file()).unwrap();
+            let mut profile = crate::config::Profile::new(ToolId::Claude);
+            profile.config_dir = Some(config_dir.clone());
+            config.profiles.insert(name.into(), profile);
+            fs::write(app.paths.config_file(), toml::to_string(&config).unwrap()).unwrap();
+        }
+        app.reload();
+        open_resume(&mut app, "shop");
+        assert_eq!(listed(&mut app, &rx), ["Fix the login test"]);
+        let text = refusal(&mut app, &rx);
+        for name in ["home", "work"] {
+            let command = format!("cliws run claude -p {name} -- --resume 7d1f");
+            assert!(text.contains(&command), "{text}");
+        }
+    }
+
+    /// What the list's thread says of one in `dir` that something just wrote to.
+    fn may_be_running(dir: &Path) -> Answer {
+        let session = SavedSession {
+            tool: ToolId::Claude,
+            id: "7d1f".into(),
+            name: Some("Fix the login test".into()),
+            prompt: None,
+            dir: Some(dir.to_path_buf()),
+            used: 0,
+            changed: 0,
+            starts: Vec::new(),
+        };
+        let found = Resumable {
+            session,
+            launch: Launch::Tool {
+                tool: ToolId::Claude,
+                profile: None,
+            },
+            dir: dir.to_path_buf(),
+            may_be_running: true,
+        };
+        Answer::Ready(Box::new(found))
+    }
+
+    #[test]
+    fn one_that_may_still_be_running_is_only_resumed_after_a_clear_yes() {
+        let (tmp, mut app, _rx) = app_with_workspaces(&["shop"]);
+        let ask = |app: &mut App| {
+            open_resume(app, "shop");
+            let answer = may_be_running(&tmp.path().join("shop"));
+            app.handle(Msg::Resume(app.next_id - 1, answer), Instant::now());
+        };
+        let asks = |app: &App| matches!(app.popup, Some(Popup::Confirm(Confirm::Resume { .. })));
+        ask(&mut app);
+        assert!(asks(&app));
+        press(&mut app, KeyCode::Enter);
+        assert!(asks(&app), "the Enter that picked it can come twice");
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.popup.is_none());
+
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        let Some(Popup::Message(text)) = &app.popup else {
+            panic!("it is started now, and there is no claude here");
+        };
+        assert!(text.contains("claude isn't installed"), "{text}");
+    }
+
+    #[test]
+    fn a_resumed_session_belongs_to_the_workspace_of_its_directory() {
+        let (tmp, app, _rx) = app_with_workspaces(&["shop", "docs"]);
+        let in_shop = app.workspace_target("shop").unwrap();
+        let twin = Target {
+            name: "twin".into(),
+            workspace: Some("twin".into()),
+            ..in_shop.clone()
+        };
+        let name = |dir: &str, from: &Target| {
+            let target = app.target_in(&tmp.path().join(dir), from.clone());
+            (target.workspace, target.name)
+        };
+        let workspace = |name: &str| (Some(name.to_owned()), name.to_owned());
+        assert_eq!(name("shop", &in_shop), workspace("shop"));
+        assert_eq!(
+            name("shop", &twin),
+            workspace("twin"),
+            "it was picked there"
+        );
+        assert_eq!(name("docs", &in_shop), workspace("docs"));
+        assert_eq!(name("shop/api", &in_shop), (None, "api".to_owned()));
+        if cfg!(windows) {
+            // As Gemini CLI saves it.
+            assert_eq!(name("DOCS", &in_shop), workspace("docs"));
+        }
     }
 
     fn detached_tab(app: &mut App, name: &str) {

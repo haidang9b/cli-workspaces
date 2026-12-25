@@ -101,6 +101,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   order of the tabs, and in a split tab to the right pane. Press it again for
   the one after that. The sidebar shows the ● as well, on the workspace the
   session is in, or on the closed folder around it.
+- **Resume… in `cliws tui` too**, at the end of a workspace's menu. It has the
+  same list as the window: type to find a conversation, press Tab for those of
+  every folder on disk, and Enter goes on with it in a new tab, with its
+  profile. After it ended, `r` goes on with the same one. The log no longer has
+  a tab's name when its program ends: that is the program's own title, and it
+  could quote a conversation.
 
 ## 0.2.4 (2026-12-25)
 

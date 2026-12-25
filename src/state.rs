@@ -158,6 +158,15 @@ pub fn ago(then: Option<u64>, now: u64) -> String {
     }
 }
 
+/// The same from now, for a narrow column: "now", "5m", "3h", "2d", or nothing for never.
+pub fn short_ago(then: Option<u64>) -> String {
+    match ago(then, now()).as_str() {
+        "never" => String::new(),
+        "just now" => "now".to_owned(),
+        other => other.trim_end_matches(" ago").to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

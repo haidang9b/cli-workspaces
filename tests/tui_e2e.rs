@@ -4,14 +4,119 @@
 //! Run with `cargo test --test tui_e2e -- --nocapture` to see the screens.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use cli_workspaces::adapters;
 use cli_workspaces::pty::{Event, Session, Size, SpawnSpec};
 
 const PREFIX: u8 = 0x1d; // Ctrl+]
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What every `cliws` here is started with: everything it keeps and finds is
+/// inside `home`. Also what the CLIs saved, in a directory with the name of each:
+/// the conversations of the person running the tests are none of ours. Programs
+/// in `home/bin` are found before any other.
+fn env(home: &Path) -> Vec<(String, OsString)> {
+    let mut env = vec![
+        ("CLIWS_HOME".to_owned(), home.as_os_str().to_owned()),
+        ("CLIWS_LOG".to_owned(), "debug".into()),
+        ("RAN".to_owned(), home.join("ran.txt").into()),
+    ];
+    for adapter in adapters::all() {
+        let var = adapter.config_dir_var().or_else(|| adapter.home_dir_var());
+        let var = var.expect("without one, its real directory would be listed");
+        env.push((var.to_owned(), home.join(adapter.id().as_str()).into()));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let search = [home.join("bin")]
+        .into_iter()
+        .chain(std::env::split_paths(&path));
+    env.push(("PATH".to_owned(), std::env::join_paths(search).unwrap()));
+    env
+}
+
+/// Run a `cliws` command that has to work.
+fn cliws(home: &Path, args: &[&str]) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cliws"));
+    let output = command.args(args).envs(env(home)).output().unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+}
+
+/// For every CLI a program with its name, so that no test can start a real one.
+/// It sets the terminal's title and says how it was started: its arguments on
+/// the screen, and the rest in `ran.txt` too.
+fn stub_clis(home: &Path) {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let (extension, script) = if cfg!(windows) {
+        (
+            ".cmd",
+            "@echo off\r\ntitle * About the login test\r\necho started with %*\r\n\
+             >>\"%RAN%\" echo %CLIWS_WORKSPACE%;%*;%CD%;%CLAUDE_CONFIG_DIR%\r\n",
+        )
+    } else {
+        (
+            "",
+            "#!/bin/sh\nprintf '\\033]0;* About the login test\\007'\necho \"started with $*\"\n\
+             echo \"$CLIWS_WORKSPACE;$*;$PWD;$CLAUDE_CONFIG_DIR\" >>\"$RAN\"\n",
+        )
+    };
+    for adapter in adapters::all() {
+        let file = bin.join(format!("{}{extension}", adapter.binary_name()));
+        std::fs::write(&file, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+}
+
+/// How the stub was started each time: its workspace, arguments, directory and
+/// config directory.
+fn ran(home: &Path) -> Vec<[String; 4]> {
+    let text = std::fs::read_to_string(home.join("ran.txt")).unwrap_or_default();
+    let run = |line: &str| {
+        let parts: Vec<String> = line.split(';').map(str::to_owned).collect();
+        parts.try_into().expect("four parts")
+    };
+    text.lines().map(run).collect()
+}
+
+/// A conversation as Claude Code saves it in `config_dir`, used `minutes` ago in `cwd`.
+fn saved_session(config_dir: &Path, id: &str, cwd: &Path, title: &str, minutes: u64) {
+    let project = config_dir.join("projects").join("-somewhere");
+    std::fs::create_dir_all(&project).unwrap();
+    let lines = [
+        serde_json::json!({
+            "type": "user", "entrypoint": "cli", "cwd": cwd, "sessionId": id,
+            "message": { "role": "user", "content": "the sign-in test fails on Mondays" },
+        }),
+        serde_json::json!({ "type": "ai-title", "aiTitle": title, "sessionId": id }),
+    ];
+    let file = project.join(format!("{id}.jsonl"));
+    std::fs::write(&file, lines.map(|line| format!("{line}\n")).concat()).unwrap();
+    let file = std::fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(60 * minutes))
+        .unwrap();
+}
+
+/// Everything in the files under `dir`.
+fn everything_in(dir: &Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        all += &if path.is_dir() {
+            everything_in(&path)
+        } else {
+            String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned()
+        };
+    }
+    all
+}
 
 struct Driver {
     session: Session,
@@ -19,16 +124,12 @@ struct Driver {
 }
 
 impl Driver {
-    fn start(home: &std::path::Path, cwd: &std::path::Path) -> Self {
+    fn start(home: &Path, cwd: &Path) -> Self {
         let spec = SpawnSpec {
             program: PathBuf::from(env!("CARGO_BIN_EXE_cliws")),
             args: vec![OsString::from("tui")],
             cwd: cwd.to_path_buf(),
-            env: vec![
-                ("CLIWS_HOME".into(), home.as_os_str().to_owned()),
-                // The conversations of the person running the tests are none of ours.
-                ("COPILOT_HOME".into(), home.join("copilot").into()),
-            ],
+            env: env(home),
         };
         let (tx, rx) = mpsc::channel();
         let session = Session::spawn(&spec, Size::new(30, 110), None, move |event| {
@@ -77,6 +178,56 @@ impl Driver {
     fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             self.send(c.to_string().as_bytes());
+        }
+    }
+
+    /// Go to `workspace` in the list on the left, and choose Resume… in its menu.
+    fn resume_in(&mut self, workspace: &str) {
+        self.send(b"\x1b[A\x1b[A\x1b[A");
+        let selected = |screen: &str| {
+            let mut rows = screen.lines();
+            rows.any(|row| row.starts_with('›') && row.contains(workspace))
+        };
+        for _ in 0..3 {
+            if !selected(&self.screen()) {
+                self.send(b"\x1b[B");
+            }
+        }
+        self.wait_for(workspace, selected);
+        self.send(b"\r");
+        self.wait_text("Resume…");
+        self.send(b"\x1b[A"); // it's the last one
+        self.send(b"\r");
+        self.wait_text("every folder on disk, not only");
+    }
+
+    /// Wait until the list shows exactly these, in this order.
+    fn wait_listed(&mut self, titles: &[&str]) {
+        self.wait_for(&format!("the list {titles:?}"), |screen| {
+            let rows: Vec<&str> = screen
+                .lines()
+                .filter(|row| row.contains("claude"))
+                .collect();
+            rows.len() == titles.len()
+                && rows
+                    .iter()
+                    .zip(titles)
+                    .all(|(row, title)| row.contains(title))
+        });
+    }
+
+    fn wait_exit(&mut self) -> u32 {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            self.pump(Duration::from_millis(100));
+            if let Some(code) = self.session.try_wait() {
+                return code;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "cliws didn't exit; screen:\n{}",
+                self.screen()
+            );
         }
     }
 
@@ -139,19 +290,7 @@ fn create_a_workspace_open_a_shell_and_quit() {
     td.show("quit?");
     td.send(b"y");
 
-    let deadline = Instant::now() + TIMEOUT;
-    let code = loop {
-        td.pump(Duration::from_millis(100));
-        if let Some(code) = td.session.try_wait() {
-            break code;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "cliws didn't exit; screen:\n{}",
-            td.screen()
-        );
-    };
-    assert_eq!(code, 0);
+    assert_eq!(td.wait_exit(), 0);
 
     let config = std::fs::read_to_string(home.join("config").join("config.toml")).unwrap();
     assert!(
@@ -163,4 +302,97 @@ fn create_a_workspace_open_a_shell_and_quit() {
         config.contains("color = \"orange\""),
         "config was:\n{config}"
     );
+}
+
+#[test]
+fn a_saved_session_comes_back_in_a_tab_and_goes_on_again_after_it_ended() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cliws-home");
+    let [shop, docs, account] = ["shop", "docs", "claude-work"].map(|name| tmp.path().join(name));
+    for dir in [&shop, &docs] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    stub_clis(&home);
+    cliws(&home, &["ws", "add", "shop", shop.to_str().unwrap()]);
+    cliws(&home, &["ws", "add", "docs", docs.to_str().unwrap()]);
+    let config_dir = ["--config-dir", account.to_str().unwrap()];
+    cliws(
+        &home,
+        &[
+            &["profile", "add", "work", "--tool", "claude"],
+            &config_dir[..],
+        ]
+        .concat(),
+    );
+    let own = home.join("claude");
+    saved_session(&own, "1111-login", &shop, "Fix the login test", 180);
+    saved_session(&own, "2222-trang", &shop, "Sửa trang Đà Nẵng", 20);
+    saved_session(&own, "3333-guide", &docs, "Write the guide", 10);
+    saved_session(&account, "4444-work", &shop, "About the summer sale", 0);
+
+    let mut td = Driver::start(&home, tmp.path());
+    td.wait_text("+ New workspace");
+    td.resume_in("shop");
+    let shops = [
+        "About the summer sale",
+        "Sửa trang Đà Nẵng",
+        "Fix the login test",
+    ];
+    td.wait_listed(&shops);
+    td.show("resume");
+    td.send(b"\t");
+    td.wait_listed(&[shops[0], "Write the guide", shops[1], shops[2]]);
+    td.type_text("da nang");
+    td.wait_listed(&[shops[1]]);
+    td.send(b"\x15"); // Ctrl+U: empty the field
+    assert!(ran(&home).is_empty(), "nothing starts before one is picked");
+
+    // One of another workspace opens there, and `r` goes on with the same one.
+    td.type_text("guide");
+    td.send(b"\r");
+    td.wait_text("started with --resume 3333-guide");
+    td.wait_text("ended (exit code 0)");
+    td.show("resumed");
+    td.send(b"r");
+    td.wait_for("the second run", |_| ran(&home).len() == 2);
+    td.wait_text("ended (exit code 0)");
+    for [workspace, args, cwd, config_dir] in ran(&home) {
+        assert_eq!([&*workspace, &*args], ["docs", "--resume 3333-guide"]);
+        assert_eq!(
+            Path::new(&cwd).canonicalize().unwrap(),
+            docs.canonicalize().unwrap()
+        );
+        assert_eq!(Path::new(&config_dir), own);
+    }
+
+    // One of a profile goes on with its account. Something wrote to it just now.
+    td.send(&[PREFIX]);
+    td.send(b"w");
+    td.resume_in("shop");
+    td.wait_listed(&shops);
+    td.send(b"\r");
+    td.wait_text("may still be running");
+    td.show("still running?");
+    assert_eq!(ran(&home).len(), 2);
+    td.send(b"y");
+    td.wait_text("started with --resume 4444-work");
+    td.wait_text("ended (exit code 0)");
+    let [workspace, _, _, config_dir] = ran(&home).pop().unwrap();
+    assert_eq!(workspace, "shop");
+    assert_eq!(Path::new(&config_dir), account);
+
+    td.send(&[PREFIX]);
+    td.send(b"q");
+    assert_eq!(td.wait_exit(), 0);
+    let written = everything_in(&home.join("config")) + &everything_in(&home.join("data"));
+    assert!(
+        written.contains("session ended"),
+        "the log is there: {written}"
+    );
+    for text in ["login test", "Nẵng", "the guide", "summer sale", "Mondays"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} was saved or logged: {written}"
+        );
+    }
 }

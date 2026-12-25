@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+ New workspace           │
+                   ┌ Open in ★ shop ──────────────────────────────────┐
+ Save a folder you │ /code/shop                                       │
+ in, then open it h│ 1 Shell  a-shell                                 │
+                   │ 2 Claude Code  not installed                     │a folder you work
+                   │ 3 GitHub Copilot CLI  not installed              │
+                   │ 4 Gemini CLI  not installed                      │ in any folder.
+                   │ 5 Codex CLI  not installed                       │
+                   │ 6 Resume…  a saved session                       │ns are the real
+                   │                                                  │
+                   │ ↑↓ choose · Enter open · 1-9 pick · Esc cancel   │
+                   └──────────────────────────────────────────────────┘
+                           │
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

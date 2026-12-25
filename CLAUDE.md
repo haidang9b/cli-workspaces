@@ -173,12 +173,13 @@ src/
                  # app.rs: all state + key/mouse/output handling   render.rs: drawing (pure)
                  # layout.rs: geometry shared by drawing and mouse hit-tests
                  # keys.rs: key/mouse -> xterm bytes, prefix key   form.rs: text input, menus, workspace form
-                 # activity.rs: the waiting-for-input heuristic
+                 # activity.rs: the waiting-for-input heuristic   resume.rs: the Resume… list and its thread
   history/       # saved sessions. mod.rs: SavedSession (its title), list (order, read_all: several files at once), Filter,
                  #   `cliws history`. ends.rs: only the start and end of a file. How a CLI saves them is in its adapter.
                  #   places.rs: which config dirs to look in, and how the tool is started to use each (`Start`: a profile
                  #   or none; several that share one are never chosen between)
                  #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
+                 #   page.rs: what a Resume… list shows, in the window and the TUI
                  #   (`resume_session_spec` for a tab)
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.

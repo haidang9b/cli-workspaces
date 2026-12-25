@@ -4,15 +4,17 @@
 //! surface. Here is which one is meant, and the command.
 
 use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
 
 use super::{SavedSession, list_with, table};
 use crate::adapters::ToolId;
 use crate::config::Config;
+use crate::detect;
+use crate::launcher::{self, Launch};
 use crate::paths::Paths;
 use crate::state::now;
-use crate::{detect, launcher};
 
 /// The saved sessions whose id is `id` or, without one, starts with it. Two
 /// can have the same id: a tool may keep a copy in another directory.
@@ -54,6 +56,33 @@ pub fn find(paths: &Paths, tool: ToolId, label: &str, id: &str) -> Result<SavedS
     }
 }
 
+/// A saved session that can be resumed, as things were when it was looked at.
+#[derive(Debug, Clone)]
+pub struct Resumable {
+    pub session: SavedSession,
+    /// What goes on with it: its tool, with the profile it belongs to.
+    pub launch: Launch,
+    /// Where it goes on.
+    pub dir: PathBuf,
+    /// Something wrote to it just now: ask before two programs do.
+    pub may_be_running: bool,
+}
+
+/// Whether the one that was picked from a list ([`find`]) can be resumed, as
+/// things are now. The error says what is missing. Starts nothing.
+pub fn check(paths: &Paths, tool: ToolId, label: &str, id: &str) -> Result<Resumable> {
+    let session = find(paths, tool, label, id)?;
+    // Refuses when several profiles share it, so there is one at most.
+    let spec = launcher::resume_session_spec(paths, None, &session)?;
+    let profile = session.profiles().next().map(str::to_owned);
+    Ok(Resumable {
+        launch: Launch::Tool { tool, profile },
+        dir: spec.cwd,
+        may_be_running: session.may_be_running(now()),
+        session,
+    })
+}
+
 /// `cliws resume <id>`
 pub fn cmd(paths: &Paths, id: &str) -> Result<i32> {
     let config = Config::load(&paths.config_file())?;
@@ -75,6 +104,14 @@ pub fn cmd(paths: &Paths, id: &str) -> Result<i32> {
     launcher::run(&spec)
 }
 
+/// What to ask before resuming the one called `title`, when it may still be running.
+pub fn may_be_running_question(title: &str) -> String {
+    format!(
+        "\"{title}\" changed less than a minute ago, so it may still be running somewhere.\n\
+         Two at once would write to the same file. Resume it anyway?"
+    )
+}
+
 /// Ask whether to resume the one called `title` although it may still be
 /// running. Only a person can say yes, so without a terminal it's an error.
 fn ask(title: &str) -> Result<bool> {
@@ -85,11 +122,7 @@ fn ask(title: &str) -> Result<bool> {
          somewhere, and there is no terminal here to ask you in; close it there and try again \
          in a minute"
     );
-    write!(
-        output,
-        "\"{title}\" changed less than a minute ago, so it may still be running somewhere.\n\
-         Two at once would write to the same file. Resume it anyway? [y/N] "
-    )?;
+    write!(output, "{} [y/N] ", may_be_running_question(title))?;
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -275,6 +308,74 @@ mod tests {
         let err = err.to_string();
         assert!(err.contains("2 saved sessions have this id"), "{err}");
         assert!(!err.contains('\n'), "one line, for the status bar: {err}");
+    }
+
+    #[test]
+    fn checking_a_picked_one_says_what_goes_on_with_it_or_what_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        let work = tmp.path().join("claude-work");
+        let dir = tmp.path().join("shop");
+        let save = |id: &str, cwd: &std::path::Path| {
+            let project = work.join("projects/-shop");
+            std::fs::create_dir_all(&project).unwrap();
+            let line = serde_json::json!({
+                "type": "user", "message": { "content": "hi" }, "cwd": cwd,
+                "timestamp": "2026-03-01T10:00:00Z",
+            });
+            let file = project.join(format!("{id}.jsonl"));
+            std::fs::write(&file, line.to_string()).unwrap();
+            file
+        };
+        let profile = |name: &str| {
+            let text = format!(
+                "[profiles.{name}]\ntool = \"claude\"\nconfig_dir = '{}'\n",
+                work.display()
+            );
+            let mut all = std::fs::read_to_string(paths.config_file()).unwrap_or_default();
+            all += &text;
+            std::fs::create_dir_all(&paths.config_dir).unwrap();
+            std::fs::write(paths.config_file(), all).unwrap();
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(tmp.path().join("bin")).unwrap();
+        let file = save("5e1f", &dir);
+        save("90ne", &tmp.path().join("gone"));
+        profile("work");
+        let check = |id: &str| check(&paths, ToolId::Claude, "claude:work", id);
+
+        let err = check("5e1f").unwrap_err().to_string();
+        assert!(err.contains("claude isn't installed"), "{err}");
+        let stub = tmp.path().join("bin").join(if cfg!(windows) {
+            "claude.cmd"
+        } else {
+            "claude"
+        });
+        std::fs::write(&stub, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let found = check("5e1f").unwrap();
+        assert_eq!(found.launch, "claude:work".parse().unwrap());
+        assert_eq!(found.dir, dir);
+        assert_eq!(found.session.id, "5e1f");
+        assert!(found.may_be_running, "it was written just now");
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(hour_ago).unwrap();
+        assert!(!check("5e1f").unwrap().may_be_running);
+
+        let err = check("90ne").unwrap_err().to_string();
+        assert!(err.contains("isn't there anymore"), "{err}");
+
+        // Two accounts could be behind it now: neither is chosen.
+        profile("home");
+        let err = check("5e1f").unwrap_err().to_string();
+        assert!(err.contains("-p home -- --resume 5e1f"), "{err}");
+        assert!(err.contains("-p work -- --resume 5e1f"), "{err}");
     }
 
     #[test]

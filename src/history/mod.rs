@@ -6,6 +6,7 @@
 //! here: what a saved session is called, order, filters, and the command.
 
 mod ends;
+mod page;
 mod places;
 mod resume;
 
@@ -30,8 +31,9 @@ use crate::term::{pad, truncate};
 use places::places;
 
 pub use ends::Ends;
+pub use page::{Item, Page, page};
 pub use places::Start;
-pub use resume::{cmd as resume_cmd, find, matching};
+pub use resume::{Resumable, check, cmd as resume_cmd, find, matching, may_be_running_question};
 
 /// How many files are read at once.
 const READERS: usize = 16;

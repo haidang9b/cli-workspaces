@@ -11,6 +11,7 @@ pub mod form;
 pub mod keys;
 pub mod layout;
 pub mod render;
+pub mod resume;
 
 use std::io::{self, IsTerminal, Stdout};
 use std::sync::mpsc::{self, RecvTimeoutError};

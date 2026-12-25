@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+┌ Resume in ★ shop ──────────────────────────────────────────────────────────────────────────────────────┐
+  │ the                                                                                                    │
+ S│ [ ] Tab: every folder on disk, not only shop                                                           │
+ i│                                                                                                        │
+  │ claude        5m  Fix the login test                                 /code/shop                        │
+  │ claude:work   3h  Sửa trang Đà Nẵng 🚀 for the summer sale, with t…  /code/shop/api                    │
+  │ gemini       12d  why is the start page so slow?                     …s/far/too/deep/to/show/all/of/it │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │ 12 more. Type to find them.                                                                            │
+  │ ↑↓ choose · Enter resume · Tab every folder on disk · Esc cancel                                       │
+  └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help
