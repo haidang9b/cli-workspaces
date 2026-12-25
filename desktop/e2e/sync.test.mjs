@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { treeNames, waitForRow, withProject } from './project.mjs';
 import { WINDOWS } from './window.mjs';
@@ -272,6 +273,7 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       await window.waitFor('Settings alone', () => document.querySelectorAll('.dialog').length === 1);
       await window.click('.dialog-settings .dialog-cancel', 'Cancel');
       await window.waitFor('no dialog', () => !document.querySelector('.dialog'));
+      await sleep(1000); // long enough for a tab to open
       assert.deepEqual(await window.tabs(), []);
       assert.deepEqual(window.problems, []);
     });
