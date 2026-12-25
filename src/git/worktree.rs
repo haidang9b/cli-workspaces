@@ -78,13 +78,22 @@ impl Git {
     }
 
     /// Whether git takes `name` for a branch.
-    fn check_branch_name(&self, name: &str) -> Result<()> {
-        let bad = name.is_empty() || name.starts_with('-') || name.contains("@{");
-        match self.read(&["check-ref-format", &format!("refs/heads/{name}")]) {
-            Ok(_) if !bad => Ok(()),
-            Ok(_) | Err(GitError::Failed(_)) => refuse(format!(
-                "{name:?} can't be a branch name; use letters, digits, - and /, such as feature/login"
-            )),
+    pub(super) fn check_branch_name(&self, name: &str) -> Result<()> {
+        if self.is_ref_name("refs/heads", name)? {
+            return Ok(());
+        }
+        refuse(format!(
+            "{name:?} can't be a branch name; use letters, digits, - and /, such as feature/login"
+        ))
+    }
+
+    pub(super) fn is_ref_name(&self, prefix: &str, name: &str) -> Result<bool> {
+        if name.is_empty() || name.starts_with('-') || name.contains("@{") {
+            return Ok(false);
+        }
+        match self.read(&["check-ref-format", &format!("{prefix}/{name}")]) {
+            Ok(_) => Ok(true),
+            Err(GitError::Failed(_)) => Ok(false),
             Err(err) => Err(err),
         }
     }
@@ -161,20 +170,23 @@ impl Git {
     }
 }
 
+/// A path the way this system writes it: git says D:/code/x on Windows.
+pub(super) fn native(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// Parse `git worktree list --porcelain`: blocks of `key value` lines. The first is the main one.
 fn parse_list(text: &str) -> Vec<Worktree> {
     let mut all: Vec<Worktree> = Vec::new();
     for line in text.lines() {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
         if key == "worktree" {
-            // git writes D:/code/x on Windows.
-            let path = if cfg!(windows) {
-                value.replace('/', "\\")
-            } else {
-                value.to_owned()
-            };
             all.push(Worktree {
-                path,
+                path: native(value),
                 branch: None,
                 commit: String::new(),
                 main: all.is_empty(),

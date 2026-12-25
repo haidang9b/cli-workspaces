@@ -1,0 +1,322 @@
+// Questions with more than a yes or no: pick from a list, fill in a line or two,
+// choose between a few buttons. Names come from git and are untrusted text, so
+// everything goes in through textContent.
+
+import {
+  attrs,
+  closeOverlay,
+  errorText,
+  field,
+  hint,
+  make,
+  openOverlay,
+  showHint,
+  textInput,
+  trapTab,
+} from './dialogs.js';
+import { icon } from './icons.js';
+
+const SHOWN = 200; // rows drawn at once; typing finds the others
+let nextId = 0;
+
+/** Close `entry` on a press that starts and ends outside the dialog. */
+function closeOutside(backdrop, close) {
+  let down = false;
+  backdrop.addEventListener('mousedown', (event) => {
+    down = event.target === backdrop;
+    if (down) event.preventDefault();
+  });
+  backdrop.addEventListener('click', (event) => {
+    if (down && event.target === backdrop) close();
+    down = false;
+  });
+}
+
+/**
+ * Pick one from a list that gets shorter as you type. Resolves to { value, text }: the item's
+ * `value` and what was typed, or null when dismissed.
+ * `items`: [{ label, detail, icon, value, heading, always }], or a promise of them.
+ *   heading: the title of the group it starts; always: stays whatever is typed.
+ */
+export function pickDialog({ title = '', placeholder = '', items = [] } = {}) {
+  return new Promise((resolve, reject) => {
+    const base = `pick-${++nextId}`;
+    let all = null; // null: not here yet
+    let rows = []; // [{ node, item }] on show
+    let active = -1;
+    let closed = false;
+
+    const backdrop = make('div', 'backdrop picker-backdrop');
+    const dialog = attrs(make('div', 'dialog picker'), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' });
+    const input = attrs(textInput(`${base}-input`, { className: 'picker-input', placeholder }), {
+      role: 'combobox',
+      'aria-expanded': 'true',
+      'aria-controls': `${base}-list`,
+      'aria-label': title,
+    });
+    const list = attrs(make('div', 'picker-list'), { id: `${base}-list`, role: 'listbox', 'aria-label': title });
+    dialog.append(make('div', 'picker-title', title), input, list);
+    backdrop.append(dialog);
+
+    const activate = (index) => {
+      rows[active]?.node.setAttribute('aria-selected', 'false');
+      active = index;
+      const row = rows[index]?.node;
+      if (!row) {
+        input.removeAttribute('aria-activedescendant');
+        return;
+      }
+      row.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', row.id);
+      row.scrollIntoView({ block: 'nearest' });
+    };
+
+    const render = () => {
+      if (closed) return;
+      if (all === null) {
+        list.replaceChildren(make('p', 'picker-note', 'Loading…'));
+        return;
+      }
+      const text = input.value.trim().toLowerCase();
+      const words = text.split(/\s+/).filter(Boolean);
+      let heading = '';
+      const matching = [];
+      for (const item of all) {
+        heading = item.heading ?? heading;
+        const label = item.label.toLowerCase();
+        if (item.always || words.every((word) => label.includes(word))) matching.push({ item, heading });
+      }
+      const nodes = [];
+      rows = [];
+      let group = '';
+      for (const { item, heading: own } of matching.slice(0, SHOWN)) {
+        if (own !== group) nodes.push(make('div', 'picker-heading', own));
+        group = own;
+        const node = attrs(make('div', 'picker-item'), { role: 'option', id: `${base}-${rows.length}`, 'aria-selected': 'false' });
+        const svg = item.icon ? icon(item.icon, 'git-icon picker-icon') : null;
+        if (svg) node.append(svg);
+        node.append(make('span', 'picker-label', item.label));
+        if (item.detail) node.append(make('span', 'picker-detail', item.detail));
+        node.title = item.detail ? `${item.label}\n${item.detail}` : item.label;
+        rows.push({ node, item });
+        nodes.push(node);
+      }
+      const more = matching.length - rows.length;
+      if (more > 0) nodes.push(make('p', 'picker-note', `${more} more: type a part of the name`));
+      if (!rows.length) nodes.push(make('p', 'picker-note', all.length ? 'Nothing has that name.' : 'There is nothing to pick.'));
+      list.replaceChildren(...nodes);
+      // What was typed in full, else the first match, else what is always there.
+      const exact = rows.findIndex(({ item }) => text && item.label.toLowerCase() === text);
+      const match = rows.findIndex(({ item }) => !item.always);
+      active = -1;
+      activate(exact >= 0 ? exact : text && match >= 0 ? match : rows.length ? 0 : -1);
+    };
+
+    const pick = (index) => {
+      const item = rows[index]?.item;
+      if (item) entry.close({ value: item.value, text: input.value.trim() });
+    };
+    const indexOf = (target) => rows.findIndex(({ node }) => node.contains(target));
+
+    input.addEventListener('input', render);
+    list.addEventListener('pointermove', (event) => {
+      const index = indexOf(event.target);
+      if (index >= 0 && index !== active) activate(index);
+    });
+    list.addEventListener('mousedown', (event) => event.preventDefault()); // the field keeps the focus
+    list.addEventListener('click', (event) => pick(indexOf(event.target)));
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: dialog,
+      done(value) {
+        closed = true;
+        resolve(value);
+      },
+      close: (value) => closeOverlay(entry, value),
+      onKey(event) {
+        if (event.isComposing) return;
+        const count = rows.length;
+        const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[event.key];
+        if (event.key === 'Escape') entry.close(null);
+        else if (event.key === 'Enter') pick(active);
+        else if (Math.abs(step) === 1 && count) activate((active + step + count) % count);
+        else if (step && count) activate(Math.max(0, Math.min(count - 1, active + step)));
+        else if (event.key !== 'Tab') return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+    closeOutside(backdrop, () => entry.close(null));
+    openOverlay(entry);
+    input.focus();
+    Promise.resolve(items).then(
+      (list) => {
+        all = list;
+        render();
+      },
+      (err) => {
+        reject(err); // first, so that closing doesn't resolve it
+        entry.close(null);
+      },
+    );
+    render();
+  });
+}
+
+/**
+ * Ask for a line or two of text. Resolves true once `save(values)` succeeded, false when cancelled;
+ * when `save` rejects, its message is shown and the dialog stays.
+ * `fields`: [{ name, label, value, placeholder, mono, optional, clean(text), hint(text) }].
+ *   clean: turns what was typed into what is meant; hint: a remark about it, or null.
+ */
+export function promptDialog({ title = '', message = '', fields = [], confirmLabel = 'OK', busyLabel = confirmLabel, save }) {
+  return new Promise((resolve) => {
+    const base = `prompt-${++nextId}`;
+    let saving = false;
+    const backdrop = make('div', 'backdrop');
+    const form = attrs(make('form', 'dialog dialog-prompt'), {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': `${base}-title`,
+      tabindex: '-1',
+      novalidate: true,
+      autocomplete: 'off',
+    });
+    const header = make('div', 'dialog-header');
+    header.append(attrs(make('h2', 'dialog-title', title), { id: `${base}-title` }));
+    const body = make('div', 'dialog-body');
+    if (message) body.append(make('p', 'dialog-message', message));
+    const inputs = fields.map((one, index) => {
+      const input = textInput(`${base}-${index}`, { mono: one.mono, maxLength: 1000, placeholder: one.placeholder });
+      input.name = one.name;
+      input.value = one.value ?? '';
+      const note = hint(`${base}-${index}-hint`, input);
+      body.append(field(one.label, input.id, input, note));
+      return { ...one, input, note };
+    });
+    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    errorBox.hidden = true;
+    body.append(errorBox);
+    const cancel = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const confirm = attrs(make('button', 'primary', confirmLabel), { type: 'submit' });
+    const actions = make('div', 'dialog-actions');
+    actions.append(cancel, confirm);
+    form.append(header, body, actions);
+    backdrop.append(form);
+
+    const valueOf = ({ input, clean }) => (clean ? clean(input.value) : input.value).trim();
+    const update = () => {
+      for (const one of inputs) showHint(one.note, one.input, null, one.hint?.(valueOf(one), one.input.value) ?? null);
+      confirm.disabled = saving || inputs.some((one) => !one.optional && !valueOf(one));
+      confirm.textContent = saving ? busyLabel : confirmLabel;
+      cancel.disabled = saving;
+    };
+    const trySave = async () => {
+      if (saving || confirm.disabled) return;
+      saving = true;
+      update();
+      let failure = null;
+      try {
+        await save(Object.fromEntries(inputs.map((one) => [one.name, valueOf(one)])));
+      } catch (err) {
+        failure = errorText(err);
+      }
+      saving = false;
+      if (failure === null) {
+        entry.close(true);
+        return;
+      }
+      errorBox.textContent = failure;
+      errorBox.hidden = false;
+      update();
+      inputs[0]?.input.focus({ preventScroll: true });
+    };
+
+    form.addEventListener('input', () => {
+      errorBox.hidden = true;
+      update();
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      trySave();
+    });
+    cancel.addEventListener('click', () => entry.close(false));
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: form,
+      done: resolve,
+      close: (value) => closeOverlay(entry, value),
+      onKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Escape') {
+          if (!saving) entry.close(false);
+        } else if (event.key === 'Tab') trapTab(event, form);
+        else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) trySave();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+    update();
+    openOverlay(entry);
+    inputs[0]?.input.select();
+    inputs[0]?.input.focus();
+  });
+}
+
+/**
+ * A question with more than one way to go on. Resolves to the `value` of the button, or null.
+ * `choices`: [{ label, title, value }]; the first is the one Enter picks.
+ */
+export function choiceDialog({ title = '', message = '', choices = [] }) {
+  return new Promise((resolve) => {
+    const base = `choice-${++nextId}`;
+    const backdrop = make('div', 'backdrop');
+    const dialog = attrs(make('div', 'dialog dialog-choice'), {
+      role: 'alertdialog',
+      'aria-modal': 'true',
+      'aria-labelledby': `${base}-title`,
+      'aria-describedby': `${base}-message`,
+      tabindex: '-1',
+    });
+    const header = make('div', 'dialog-header');
+    header.append(attrs(make('h2', 'dialog-title', title), { id: `${base}-title` }));
+    const body = make('div', 'dialog-body');
+    body.append(attrs(make('p', 'dialog-message', message), { id: `${base}-message` }));
+    const actions = make('div', 'dialog-actions');
+    const add = (className, label, tooltip, value) => {
+      const node = attrs(make('button', className, label), { type: 'button', title: tooltip });
+      node.addEventListener('click', () => entry.close(value));
+      actions.append(node);
+      return node;
+    };
+    add('dialog-cancel', 'Cancel', null, null);
+    // The first one stands at the end, where the main button always is.
+    for (const { label, title: tooltip, value } of choices.slice(1).reverse()) add('', label, tooltip, value);
+    const main = add('primary', choices[0].label, choices[0].title, choices[0].value);
+    dialog.append(header, body, actions);
+    backdrop.append(dialog);
+
+    const entry = {
+      kind: 'dialog',
+      el: backdrop,
+      panel: dialog,
+      done: resolve,
+      close: (value) => closeOverlay(entry, value),
+      onKey(event) {
+        if (event.key === 'Escape') entry.close(null);
+        else if (event.key === 'Tab') trapTab(event, dialog);
+        else return; // Enter and Space press the button that has the focus
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    };
+    closeOutside(backdrop, () => entry.close(null));
+    openOverlay(entry);
+    main.focus();
+  });
+}

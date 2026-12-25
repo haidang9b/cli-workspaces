@@ -1976,3 +1976,6 @@ function errorText(error) {
   if (error && typeof error.message === 'string' && error.message) return error.message;
   return FALLBACK_ERROR;
 }
+
+// For prompts.js, whose dialogs share this stack, its focus rules and its look.
+export { attrs, errorText, field, finish as closeOverlay, hint, make, open as openOverlay, showHint, textInput, trapTab };

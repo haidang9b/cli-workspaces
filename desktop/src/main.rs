@@ -12,6 +12,7 @@
 
 mod api;
 mod files;
+mod gitops;
 mod review;
 mod sessions;
 
@@ -92,6 +93,34 @@ fn main() {
             review::git_worktrees,
             review::add_worktree,
             review::remove_worktree,
+            gitops::git_branches,
+            gitops::git_switch,
+            gitops::git_rename_branch,
+            gitops::git_delete_branch,
+            gitops::git_delete_remote_branch,
+            gitops::git_sync,
+            gitops::git_undo_commit,
+            gitops::git_apply_part,
+            gitops::git_stashes,
+            gitops::git_stash_files,
+            gitops::git_stash,
+            gitops::git_unstash,
+            gitops::git_drop_stashes,
+            gitops::git_merge,
+            gitops::git_rebase_rewrites,
+            gitops::git_rebase,
+            gitops::git_cherry_pick,
+            gitops::git_revert,
+            gitops::git_step,
+            gitops::git_settle_conflict,
+            gitops::git_settle_file,
+            gitops::git_add_tag,
+            gitops::git_delete_tag,
+            gitops::git_push_tag,
+            gitops::git_delete_remote_tag,
+            gitops::git_add_remote,
+            gitops::git_remove_remote,
+            gitops::git_init,
             files::file_list,
             files::file_marks,
             files::file_read,

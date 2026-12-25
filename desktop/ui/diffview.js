@@ -56,7 +56,7 @@ function markPairs(rows) {
 export class DiffView {
   #store;
   #onComments;
-  #shown = null; // { root, scope, path, diff }
+  #shown = null; // { root, scope, path, diff, parts, onPart, onConflict }
   #waiting = null; // what to show once the comment being written is done
   #rows = []; // every line of the diff, plus its hunk
   #nodes = []; // its element
@@ -93,7 +93,13 @@ export class DiffView {
     this.element.replaceChildren(el('p', 'review-empty', text));
   }
 
-  /** `keepScroll`: the same file, changed; stay where the user is reading. */
+  /**
+   * `shown`: { root, scope, path, diff }, and what can be done with it:
+   *   parts: [{ action, label, title }], for a block or the chosen lines
+   *   onPart(action, part): part is what api.gitApplyPart wants
+   *   onConflict(line, keep): settle the conflict whose <<<<<<< is on `line`
+   * `keepScroll`: the same file, changed; stay where the user is reading.
+   */
   show(shown, { keepScroll = false } = {}) {
     if (this.#editor) {
       if (this.#shown && shown.path === this.#shown.path && shown.scope === this.#shown.scope) {
@@ -154,10 +160,13 @@ export class DiffView {
       const start = first?.new ?? first?.old;
       const heading = el('div', 'hunk-head');
       heading.append(el('span', 'hunk-line', start ? `Line ${start}` : ''), el('span', 'hunk-heading', hunk.heading));
+      const index = diff.hunks.indexOf(hunk);
+      heading.append(...this.#partButtons('these changes', () => ({ key: diff.key, hunk: index, lines: null })));
       box.append(heading);
       for (const line of hunk.lines) {
         const node = this.#lineNode(line, at, marks.get(at), showCr);
         this.#nodes.push(node);
+        if (line.new && this.#shown.onConflict && /^<{7}( |$)/.test(line.text)) box.append(this.#conflictBar(line.new));
         box.append(node);
         at++;
       }
@@ -171,6 +180,29 @@ export class DiffView {
     }
     this.element.replaceChildren(...parts);
     this.#renderComments();
+  }
+
+  /** Buttons for what can be done with a part of the changes. `part()`: which, when one is clicked. */
+  #partButtons(what, part) {
+    const { parts = [], onPart } = this.#shown;
+    return parts.map(({ action, label, title }) =>
+      button('link-button hunk-action', label, `${title} ${what}`, () => {
+        const chosen = part();
+        // A comment being written on these lines isn't lost.
+        if (this.#editor) this.#closeEditor(Boolean(this.#editor.area.value.trim()));
+        onPart(action, chosen);
+      }),
+    );
+  }
+
+  #conflictBar(line) {
+    const bar = el('div', 'conflict-bar');
+    const add = (keep, label, title) =>
+      bar.append(button('link-button', label, title, () => this.#shown.onConflict(line, keep)));
+    add('current', 'Accept current', 'Keep the lines that were here: between <<<<<<< and =======');
+    add('incoming', 'Accept incoming', 'Keep the lines that are being brought in: between ======= and >>>>>>>');
+    add('both', 'Accept both', 'Keep both, the current lines first');
+    return bar;
   }
 
   #lineNode(line, index, mark, showCr) {
@@ -289,6 +321,16 @@ export class DiffView {
     const actions = el('div', 'comment-actions');
     const cancel = button('', 'Cancel', 'Esc', () => this.#closeEditor(false));
     const save = button('primary', comment ? 'Save' : 'Add comment', 'Ctrl+Enter', () => this.#closeEditor(true));
+    if (start >= 0) {
+      const { hunk } = this.#rows[start];
+      const first = this.#rows.findIndex((row) => row.hunk === hunk);
+      const chosen = this.#rows.slice(start, end + 1);
+      // Only where something changed is there anything to stage.
+      if (chosen.some((row) => row.kind === 'added' || row.kind === 'removed')) {
+        const part = { key: this.#shown.diff.key, hunk, lines: [start - first, end - first] };
+        actions.append(...this.#partButtons(start === end ? 'this line' : 'these lines', () => part), el('span', 'spacer'));
+      }
+    }
     actions.append(cancel, save);
     box.append(area, note, actions);
     this.#editor = { box, area, note, lines, id: comment?.id ?? null };

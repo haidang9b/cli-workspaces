@@ -170,6 +170,7 @@ const review = createReview({
     sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
     workspacesChanged: () => refreshOverview(),
     gitChanged: () => refreshGit(),
+    branchAt: () => dom.statusRight.querySelector('.git-branch') ?? dom.statusRight,
     opened(view) {
       dom.toggleFiles.setAttribute('aria-expanded', String(view === 'files'));
       dom.toggleReview.setAttribute('aria-expanded', String(view !== null && view !== 'files'));
@@ -3002,9 +3003,9 @@ function gitParts(git) {
   const parts = [gitItem('git-repo', 'repo', git.repo ?? '', `Repository ${git.repo ?? ''}`)];
 
   if (git.branch) {
-    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}\nClick for its history`));
+    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}\nClick to switch to another one, or make one`));
   } else if (git.commit) {
-    parts.push(gitItem('git-branch', 'commit', git.commit, `Detached HEAD at ${git.commit}`));
+    parts.push(gitItem('git-branch', 'commit', git.commit, `No branch is checked out: this is commit ${git.commit}\nClick to switch to a branch`));
   } else {
     parts.push(gitItem('git-branch', 'branch', 'no commits', 'No commits yet'));
   }
@@ -3031,10 +3032,11 @@ function gitParts(git) {
   return parts;
 }
 
-/** The status bar's git items open the review panel: the branch its history, the rest the changes. */
+/** The status bar's git items: the branch opens the list of branches, the rest the changes. */
 function onGitClick(event) {
   const item = event.target instanceof Element ? event.target.closest('.git-item') : null;
-  if (item) review.show(item.matches('.git-branch') ? 'history' : 'changes');
+  if (item?.matches('.git-branch')) review.checkout();
+  else if (item) review.show('changes');
 }
 
 /** Asks for the git status of gitDir(). One request at a time; stale answers are dropped. */

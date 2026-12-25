@@ -8,6 +8,8 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use super::GitStatus;
+use super::conflicts::has_markers;
+use super::operation::Operation;
 use super::run::{Git, GitError, Result};
 
 /// Most files listed. Past that (say `node_modules` without a `.gitignore`)
@@ -78,6 +80,10 @@ pub struct Changes {
     pub unstaged: Vec<FileChange>,
     /// There are more than listed here.
     pub truncated: bool,
+    /// Those of the conflicted files that still have conflict markers.
+    pub unsettled: Vec<String>,
+    /// A merge, rebase or the like that isn't finished.
+    pub operation: Option<Operation>,
 }
 
 /// Branches to compare with.
@@ -107,6 +113,13 @@ impl Git {
         for file in changes.unstaged.iter_mut().chain(&mut changes.conflicted) {
             file.stamp = disk_stamp(&self.root().join(&file.path));
         }
+        changes.unsettled = changes
+            .conflicted
+            .iter()
+            .filter(|file| has_markers(&self.root().join(&file.path)))
+            .map(|file| file.path.clone())
+            .collect();
+        changes.operation = self.operation();
         Ok(changes)
     }
 
@@ -246,7 +259,7 @@ fn pick_bases(text: &str) -> Bases {
 }
 
 /// The size and time of a file, as a string to compare. Empty if it's gone.
-fn disk_stamp(path: &Path) -> String {
+pub(super) fn disk_stamp(path: &Path) -> String {
     let Ok(meta) = path.symlink_metadata() else {
         return String::new();
     };

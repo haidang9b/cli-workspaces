@@ -5,12 +5,12 @@
 CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it looks exactly like you running their official CLI by hand. Nothing in it could get an account flagged:
 
 - **It wraps, never rewrites.** It starts the real, installed CLIs and passes your keystrokes through untouched. It has no chat of its own.
-- **No AI or API traffic.** CLI Workspaces makes no network calls of its own. The one thing that goes online is **your own git**, with its own login, when you click **Push**, **Pull** or **Fetch** in the [review panel](review.md). Nothing is fetched in the background.
+- **No AI or API traffic.** CLI Workspaces makes no network calls of its own. The one thing that goes online is **your own git**, with its own login, when you click something in the [review panel](review.md) that says so: push, pull, sync, fetch, adding a remote, or a branch or tag on a remote. Nothing is fetched in the background.
 - **No credentials.** It never reads, copies or reuses a CLI's login files or tokens. Each CLI logs in by itself.
 - **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles refuse them.
 - **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you. The only bytes it sends a program on its own are the standard answers every terminal gives when a program asks (cursor position, terminal type). Windows' console needs them to start.
 - **Your review stays yours.** **Copy review** puts your comments on the clipboard; you paste them into a CLI yourself. Comments quote your code, so they're kept only while the window is open and never written to config, state or logs.
-- **git changes only on your click.** Status, diffs and history are read-only and take no locks. Staging, discarding, committing, pushing, pulling and worktrees happen when you click their button, and nothing is ever forced: no force push, no amend, no automatic merge or rebase.
+- **git changes only on your click.** Status, diffs and history are read-only and take no locks. Everything else, from staging to switching branches, happens when you click it, and nothing is ever forced: no force push, no amend, no deleting a branch that isn't merged. A merge or rebase starts only when you pick it. What throws work away asks first.
 - **Read-only for the CLIs' files.** On its own it only checks that their config and session files exist. In [Files](files.md) and the [review panel](review.md) you can open them yourself, to read and not to change. Their login files are never opened, found by a search, previewed, or shown in a diff.
 - **Your files change only when you edit them.** Files saves what you type, never over a change something else made meanwhile, and deleting goes to the Recycle Bin. Nothing you open is run: HTML shows without its scripts, notebooks aren't executed, and nothing is loaded from the internet.
 - **Local only.** Everything stays on your machine.

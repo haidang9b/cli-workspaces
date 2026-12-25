@@ -59,14 +59,18 @@ export const api = {
   // The review panel. `dir` is any folder in the repository; paths are from its top folder.
   // Those that change something are called only when the user clicks their button.
 
-  /** What isn't committed: { root, branch, commit, ahead, behind, conflicted, staged, unstaged, … }. */
+  /**
+   * What isn't committed: { root, branch, commit, ahead, behind, conflicted, staged, unstaged, … }.
+   * `unsettled`: paths that still have conflict markers. `operation`: an unfinished merge or the
+   * like, { kind: 'merge' | 'rebase' | 'cherryPick' | 'revert' | 'applyMail', what, branch, step, total }, or null.
+   */
   gitChanges: (dir) => invoke('git_changes', { dir }),
   /** Files changed since this branch left `base`, uncommitted ones included. */
   gitChangesSince: (dir, base) => invoke('git_changes_since', { dir, base }),
   /** Branches to compare with: { default, all }. */
   gitBases: (dir) => invoke('git_bases', { dir }),
   /**
-   * One file's lines: { hunks: [{ heading, lines: [{ kind, old, new, text, cr }] }], binary, truncated, notes }.
+   * One file's lines: { hunks: [{ heading, lines: [{ kind, old, new, text, cr }] }], binary, truncated, notes, key }.
    * `source`: { kind: 'unstaged' | 'staged' | 'untracked' | 'conflicted' }, { kind: 'branch', base }
    * or { kind: 'commit', id }.
    */
@@ -78,11 +82,65 @@ export const api = {
   gitUnstage: (dir, paths) => invoke('git_unstage', { dir, paths }),
   /** Throws unstaged changes away. Ask first. */
   gitDiscard: (dir, paths) => invoke('git_discard', { dir, paths }),
-  /** Resolves to { id, subject }. */
-  gitCommit: (dir, message) => invoke('git_commit', { dir, message }),
-  gitPush: (dir) => invoke('git_push', { dir }),
+  /** Stage, unstage or discard part of a file: { key, hunk, lines: [first, last] | null }. Ask before 'discard'. */
+  gitApplyPart: (dir, path, part, action) => invoke('git_apply_part', { dir, path, part, action }),
+  /** Resolves to { id, subject }. `all`: stage everything first. */
+  gitCommit: (dir, message, { all = false, signoff = false } = {}) =>
+    invoke('git_commit', { dir, message, options: { all, signoff } }),
+  /** Take back the last commit, `id`. Resolves to its message. */
+  gitUndoCommit: (dir, id) => invoke('git_undo_commit', { dir, id }),
+  /** { kind: 'done' }, or { kind: 'whichRemote', remotes } when a first push needs `remote`. */
+  gitPush: (dir, remote = null) => invoke('git_push', { dir, remote }),
+  /** { kind: 'done' }, or { kind: 'diverged', upstream: target, ahead, behind }: nothing happened. */
   gitPull: (dir) => invoke('git_pull', { dir }),
-  gitFetch: (dir) => invoke('git_fetch', { dir }),
+  /** Pull, then push. The same answers as gitPull. */
+  gitSync: (dir) => invoke('git_sync', { dir }),
+  gitFetch: (dir, { all = false, prune = false } = {}) => invoke('git_fetch', { dir, all, prune }),
+
+  // Branches, stash, merging (desktop/src/gitops.rs). A target is { kind: 'head' }, or
+  // { kind: 'branch' | 'remote' | 'tag' | 'commit', name }. What may stop at conflicts
+  // resolves to { conflicts, moved }.
+
+  /** { current, loose, local, remote, tags, remotes: [{ name, url }] }; branches: { name, id, time, subject, upstream, worktree }. */
+  gitBranches: (dir) => invoke('git_branches', { dir }),
+  /**
+   * Check out `target`, or a new branch `create` that starts there. `carry`: 'ask' | 'stash' | 'along'.
+   * { kind: 'done', branch, conflicts }, { kind: 'blocked', files } or { kind: 'elsewhere', branch, path }.
+   */
+  gitSwitch: (dir, target, { create = null, carry = 'ask' } = {}) => invoke('git_switch', { dir, target, create, carry }),
+  gitRenameBranch: (dir, from, to) => invoke('git_rename_branch', { dir, from, to }),
+  gitDeleteBranch: (dir, name) => invoke('git_delete_branch', { dir, name }),
+  /** `name`: 'origin/feat'. Ask first. */
+  gitDeleteRemoteBranch: (dir, name) => invoke('git_delete_remote_branch', { dir, name }),
+  /** [{ id, message, on, branch, time }], newest first. */
+  gitStashes: (dir) => invoke('git_stashes', { dir }),
+  /** { files, untracked, untrackedId }. */
+  gitStashFiles: (dir, id) => invoke('git_stash_files', { dir, id }),
+  /** `what`: 'tracked' | 'all' | 'staged'. */
+  gitStash: (dir, message, what) => invoke('git_stash', { dir, message, what }),
+  gitUnstash: (dir, id, drop) => invoke('git_unstash', { dir, id, drop }),
+  /** Ask first. */
+  gitDropStashes: (dir, ids) => invoke('git_drop_stashes', { dir, ids }),
+  gitMerge: (dir, target) => invoke('git_merge', { dir, target }),
+  /** How many pushed commits a rebase would make anew. */
+  gitRebaseRewrites: (dir, target) => invoke('git_rebase_rewrites', { dir, target }),
+  gitRebase: (dir, target) => invoke('git_rebase', { dir, target }),
+  gitCherryPick: (dir, id) => invoke('git_cherry_pick', { dir, id }),
+  gitRevert: (dir, id) => invoke('git_revert', { dir, id }),
+  /** `kind`: an operation's. `step`: 'continue' | 'skip' | 'abort'. */
+  gitStep: (dir, kind, step) => invoke('git_step', { dir, kind, step }),
+  /** `keep`: 'current' | 'incoming' | 'both'. `line`: where its <<<<<<< is. `stamp`: the file's. */
+  gitSettleConflict: (dir, path, line, keep, stamp) => invoke('git_settle_conflict', { dir, path, line, keep, stamp }),
+  /** Ask first. */
+  gitSettleFile: (dir, path, keep) => invoke('git_settle_file', { dir, path, keep }),
+  gitAddTag: (dir, name, message, at = null) => invoke('git_add_tag', { dir, name, message, at }),
+  gitDeleteTag: (dir, name) => invoke('git_delete_tag', { dir, name }),
+  gitPushTag: (dir, remote, name) => invoke('git_push_tag', { dir, remote, name }),
+  gitDeleteRemoteTag: (dir, remote, name) => invoke('git_delete_remote_tag', { dir, remote, name }),
+  gitAddRemote: (dir, name, url) => invoke('git_add_remote', { dir, name, url }),
+  gitRemoveRemote: (dir, name) => invoke('git_remove_remote', { dir, name }),
+  gitInit: (dir) => invoke('git_init', { dir }),
+
   /** { all: [{ path, branch, commit, main, current, missing, changed, ahead, behind }], folder }. */
   gitWorktrees: (dir) => invoke('git_worktrees', { dir }),
   /** Make a worktree, saved as `workspace` if given (looking `like` another one). → { dir, workspace } */

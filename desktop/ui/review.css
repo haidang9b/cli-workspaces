@@ -148,6 +148,84 @@ body.review-wide #main {
   display: none;
 }
 
+.review-none p {
+  margin: 0 0 14px;
+}
+
+/* ------------------------------------- the branch, and what isn't finished */
+
+.repo-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px 6px 10px;
+}
+
+.branch-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  font-size: 12.5px;
+}
+
+.branch-button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.branch-button .branch-chevron,
+.commit-more-button svg {
+  transform: rotate(90deg);
+}
+
+.branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operation {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 7px 8px 7px 10px;
+  font-size: 12.5px;
+  background: rgba(234, 179, 8, 0.09);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  border-radius: var(--radius);
+}
+
+.operation-text {
+  flex: 1 1 220px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.operation-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.operation button {
+  height: 25px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .review-hint {
   flex: none;
   margin: 0;
@@ -272,6 +350,29 @@ body.review-wide #main {
   height: 26px;
   padding: 0 10px;
   font-size: 12.5px;
+}
+
+/* Commit, and more ways to do it, as one button. */
+.commit-split {
+  display: flex;
+  gap: 1px;
+}
+
+.commit-split[hidden] {
+  display: none;
+}
+
+.commit-split > .primary {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.commit-actions .commit-more-button {
+  width: 24px;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel-3);
+  border-radius: 0 var(--radius) var(--radius) 0;
 }
 
 /* Lists and the diff take the keyboard as a whole: a thin line is enough. */
@@ -441,6 +542,63 @@ body.review-wide #main {
   display: none;
 }
 
+/* Stashes, under the changes. */
+.stash-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  margin: 0 6px;
+  padding: 0 6px;
+  white-space: nowrap;
+  color: #b4b9c2;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.stash-row:hover {
+  background: var(--row-hover);
+}
+
+.stash-chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-dim);
+}
+
+.stash-row.open .stash-chevron {
+  transform: rotate(90deg);
+}
+
+.stash-age {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.stash-row .file-actions {
+  display: none;
+  margin-left: 0;
+}
+
+.stash-row:hover .file-actions {
+  display: flex;
+}
+
+.stash-row:hover .stash-age {
+  display: none;
+}
+
+.stash-row:hover .file-actions {
+  margin-left: auto;
+}
+
+.file-row.in-stash {
+  margin-left: 24px;
+}
+
 /* -------------------------------------------------------------------- diff */
 
 .diff-head {
@@ -494,8 +652,34 @@ body.review-wide #main {
 }
 
 .hunk-heading {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.hunk-head:has(.hunk-action) {
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 12px;
+}
+
+.hunk-head:has(.hunk-action) .hunk-line {
+  margin-right: 8px;
+}
+
+.hunk-action {
+  height: 19px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+.conflict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 8px 3px 92px;
+  background: rgba(234, 179, 8, 0.09);
 }
 
 .diff-line {
@@ -713,6 +897,10 @@ body.review-wide #main {
   justify-content: flex-end;
   gap: 6px;
   margin-top: 8px;
+}
+
+.comment-actions .hunk-action {
+  padding: 0 8px;
 }
 
 .comment-actions button {

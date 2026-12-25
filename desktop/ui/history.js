@@ -69,7 +69,7 @@ export class HistoryView {
   #file = null; // path
   #seq = 0;
 
-  /** `host`: { showPending(), showError(err), copy(text, what), onComments() } */
+  /** `host`: { showPending(), showError(err), copy(text, what), onComments(), commitMenu(commit, anchor) } */
   constructor({ api, store, host }) {
     this.#api = api;
     this.#store = store;
@@ -92,6 +92,11 @@ export class HistoryView {
     this.list.addEventListener('click', (event) => {
       const row = event.target instanceof Element ? event.target.closest('.commit-row') : null;
       if (row) this.#select(row.dataset.id);
+    });
+    this.list.addEventListener('contextmenu', (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.commit-row') : null;
+      event.preventDefault();
+      if (row?.dataset.id) this.#menu(row.dataset.id, { x: event.clientX, y: event.clientY });
     });
     listKeys(this.list, '.commit-row', (row) => this.#select(row.dataset.id));
     this.#paintList = steady(this.list, () => this.#render());
@@ -205,6 +210,12 @@ export class HistoryView {
     return row;
   }
 
+  /** What can be done with a commit: check it out, branch, tag, cherry-pick, revert. */
+  #menu(id, anchor) {
+    const refs = this.#history?.commits.find((commit) => commit.id === id)?.refs ?? [];
+    this.#host.commitMenu({ id, refs }, anchor).catch((err) => this.#host.showError(err));
+  }
+
   async #select(id) {
     if (!id) {
       this.#host.showPending();
@@ -254,6 +265,10 @@ export class HistoryView {
       el('span', null, `${by}, ${fullTime(time)}`),
       button('link-button mono', id.slice(0, 10), `Copy the commit id\n${id}`, () => this.#host.copy(id, 'the commit id')),
     );
+    const actions = button('link-button commit-more', 'Actions…', 'Check out, branch, tag, cherry-pick or revert this commit', () =>
+      this.#menu(id, actions),
+    );
+    meta.append(actions);
     head.append(meta);
     if (parents.length > 1) {
       head.append(el('div', 'detail-meta', `A merge: what it brought into ${parents[0].slice(0, 7)}`));

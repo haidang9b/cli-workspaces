@@ -88,6 +88,22 @@ _Avoid_: preview, WYSIWYG, rich editor
 One top-level part of a **page**: a heading, paragraph, list, table, code block. It stands for whole lines of the file.
 _Avoid_: node, section
 
+## Git
+
+git's own words (branch, commit, stage, stash) mean what git means by them. These need saying:
+
+**Unfinished operation**:
+A merge, rebase, cherry-pick or revert that git stopped in the middle of, mostly because of conflicts. It ends by continuing or by aborting, here or in a terminal.
+_Avoid_: merge state, merging (it may be a rebase)
+
+**Current**, **incoming**:
+The two sides of a conflict: what was checked out, and what is being brought in.
+_Avoid_: ours, theirs (git swaps them in a rebase)
+
+**In the way**:
+Said of uncommitted changes that checking out a branch would overwrite. Other uncommitted changes simply come along.
+_Avoid_: dirty, blocking
+
 ## Not settled yet
 
 **Session** has a second meaning in CLAUDE.md's plan for M3 ("session history", "past sessions"): a conversation that a **tool** saved to disk and can resume. That isn't a running program, and one can exist without the other. Until M3's `/grill` picks a name, say **saved session** for it, and never plain "session".
