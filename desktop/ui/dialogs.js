@@ -1187,12 +1187,13 @@ const BACKDROPS = [
 ];
 
 /**
- * Appearance settings: the window's backdrop and opacity, and the default folder color.
+ * Settings: the window's backdrop and opacity, the default folder color, and whether the
+ * taskbar button flashes (`flash`: as it is now).
  * `preview({ backdrop, opacity })` is called on every change so the window can show it;
- * resolves true once `save({ folderColor, backdrop, opacity })` succeeded, false when
+ * resolves true once `save({ folderColor, backdrop, opacity, flash })` succeeded, false when
  * cancelled (the caller then puts the saved look back).
  */
-export function settingsDialog({ overview = null, preview = null, save } = {}) {
+export function settingsDialog({ overview = null, flash = true, preview = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-settings-${++nextId}`;
     const appearance = overview?.appearance ?? {};
@@ -1262,6 +1263,19 @@ export function settingsDialog({ overview = null, preview = null, save } = {}) {
     });
     body.append(color.field);
     body.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
+
+    const flashInput = attrs(make('input'), { id: `${base}-flash`, type: 'checkbox' });
+    flashInput.checked = flash;
+    const flashLabel = make('label', 'check-row');
+    flashLabel.append(flashInput, make('span', '', 'Flash when a session starts waiting for you'));
+    body.append(
+      group(
+        'Taskbar button',
+        `${base}-flash-label`,
+        flashLabel,
+        make('div', 'field-hint', 'Only while you are in another program. How many tabs are waiting shows either way.'),
+      ),
+    );
 
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
@@ -1345,7 +1359,7 @@ export function settingsDialog({ overview = null, preview = null, save } = {}) {
       let failure = null;
       try {
         if (typeof save !== 'function') throw new Error('Saving is not available.');
-        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity() });
+        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity(), flash: flashInput.checked });
       } catch (error) {
         failure = errorText(error);
       }

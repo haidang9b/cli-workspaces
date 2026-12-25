@@ -24,7 +24,7 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 
 - 🗂️ **Workspaces**: the folders you work in, saved by name with an icon and a color, grouped in folders (`work/`, `learning/`), most recently used first.
 - 🪟 **Every session is a tab**: real terminals in one window. Split a tab into 2-4 panes, and save that layout to a workspace so it opens the same way next time.
-- 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing.
+- 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing. While you're in another program, the taskbar button flashes and shows how many are waiting.
 - 🚀 **Launcher and profiles**: `cliws run claude -p work -w api` starts a CLI with the right config folder, start folder, args and env vars.
 - 📝 **Files next to the terminal**: browse the folder, edit code that saves itself without writing over the AI's changes, and see Markdown, tables, images, PDFs and notebooks as what they are.
 - 🔎 **Review what the AI changed**: diffs next to the terminal that refresh as the CLI works, dots on files you haven't looked at, and comments on any line. **Copy review** turns them into one text to paste into your CLI.

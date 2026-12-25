@@ -49,6 +49,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   folder it doesn't choose for you: it shows the command for each. Without a
   profile, resuming also works when your own `CLAUDE_CONFIG_DIR` is a relative
   path.
+- **See from another program that a session is waiting.** The window's taskbar
+  button shows how many tabs are waiting for you, and flashes when a session
+  starts to while you're elsewhere: once, until you've looked at it. The flash
+  can be turned off in Settings. Only the number shows there, never what a
+  session says.
 
 ## 0.2.4 (2026-12-25)
 

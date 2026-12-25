@@ -18,7 +18,10 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 - **Right: [Files](files.md)** (the button with the tree in the title bar, or Ctrl+Shift+E): the active tab's folder, to browse, read and edit next to the terminal.
 - **In the same place: the [review panel](review.md)** (the button with the number of changed files in the title bar, or Ctrl+Shift+G): what changed in the active tab's repository, its history as a graph, and its worktrees.
 - **Title bar:** the version, the active tab and its folder in the middle, the files, review and settings buttons, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
-- **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](configuration.md).
+- **Taskbar:** the window's taskbar button shows **how many tabs are waiting** (the ones with a ●, `9+` above nine), also while the window is minimized or covered. When a session starts waiting while you're in another program, the button flashes: once per session, until you've looked at it. Nothing a session says is shown there. Windows can hide both for every program: Settings > Personalization > Taskbar > Taskbar behaviors, "Show badges on taskbar apps" and "Show flashing on taskbar apps".
+
+  ![The window's taskbar button three times: as usual, flashing with a 1 on it, and with a 2](images/taskbar-button.png)
+- **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](configuration.md). **Taskbar button** turns its flashing off (see above); the window remembers that by itself, not in `config.toml`.
 
 ## Keys
 
@@ -28,7 +31,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+Shift+T | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
 | Ctrl+Shift+N | New workspace |
 | Ctrl+Shift+O | Open a folder without saving it as a workspace |
-| Ctrl+, | Settings: backdrop, opacity, default folder color |
+| Ctrl+, | Settings: backdrop, opacity, default folder color, taskbar flash |
 | Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
 | Ctrl+Shift+B | Show / hide the workspaces |
 | Ctrl+Shift+E | Show / hide [Files](files.md) |

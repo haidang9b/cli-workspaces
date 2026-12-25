@@ -10,6 +10,7 @@
 // - No network, no secrets, no inline handlers (CSP).
 
 import { api } from './api.js';
+import { createAttention } from './attention.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
 import { askFocus } from './focus.js';
 import { TerminalSession, setSeeThrough } from './terminals.js';
@@ -30,6 +31,7 @@ const STORAGE = {
   sidebarHidden: 'cliws.sidebarHidden',
   collapsed: 'cliws.collapsedFolders',
   recentHidden: 'cliws.recentHidden',
+  flashTaskbar: 'cliws.flashTaskbar',
 };
 const RECENT_SHOWN = 5; // recently opened folders listed in the sidebar
 
@@ -41,6 +43,7 @@ const FIT_DELAY_MS = 60; // debounce for re-fitting after the terminal area resi
 const DOUBLE_CLICK_MS = 250; // a click on a workspace waits this long for a second click
 const PENDING_EXIT_MS = 10000; // keep an exit for a not-yet-known session id this long
 const SHOWN_SEEN_MS = 4000; // after a tab is shown (or opened), all its panes count as seen this long
+const LEFT_SEEN_MS = 500; // after the user leaves the window: a program may draw its screen anew when it loses the focus
 
 const TONES = new Set(['good', 'warn', 'bad', 'info']);
 
@@ -146,6 +149,8 @@ const state = {
   /** True while the settings dialog previews a look; overview refreshes then leave it alone. */
   previewing: false,
   fontSize: loadFontSize(),
+  /** Whether the taskbar button flashes when a session starts waiting. */
+  flashTaskbar: readStorage(STORAGE.flashTaskbar) !== 'false',
   sidebarHidden: readStorage(STORAGE.sidebarHidden) === 'true',
 
   message: null, // { text, tone }
@@ -226,6 +231,12 @@ const jump = createJump({
       if (document.activeElement === document.body) focusTerminal();
     },
   },
+});
+
+/** The taskbar button: how many tabs are waiting, also while the user is in another program. */
+const attention = createAttention({
+  show: (tabs, flash) => api.showWaiting(tabs, flash).catch((err) => console.error('taskbar', err)),
+  flashes: () => state.flashTaskbar,
 });
 
 // ---------------------------------------------------------------------------
@@ -1039,7 +1050,7 @@ function onRecentContextMenu(event) {
 }
 
 // ---------------------------------------------------------------------------
-// Settings (window backdrop and opacity, default folder color)
+// Settings (window backdrop and opacity, default folder color, the taskbar button)
 
 /** Show a look: the backdrop's see-through background at `opacity` percent. */
 function applyAppearance(appearance) {
@@ -1063,6 +1074,7 @@ async function openSettings() {
   try {
     ok = await settingsDialog({
       overview,
+      flash: state.flashTaskbar,
       preview: ({ backdrop, opacity }) => {
         applyAppearance({ backdrop, opacity });
         if (backdrop !== previewed) {
@@ -1070,7 +1082,12 @@ async function openSettings() {
           api.previewBackdrop(backdrop).catch((err) => showMessage(`Couldn't show ${backdrop}: ${errorText(err)}`, 'bad'));
         }
       },
-      save: (values) => api.saveAppearance(values),
+      save: async ({ flash, ...appearance }) => {
+        await api.saveAppearance(appearance);
+        // Only this window needs to know, so it isn't in config.toml.
+        state.flashTaskbar = flash;
+        writeStorage(STORAGE.flashTaskbar, String(flash));
+      },
     });
   } finally {
     state.previewing = false;
@@ -2549,6 +2566,14 @@ function paintPaneBadge(pane, time) {
   pane.box.classList.toggle('waiting', kind === 'waiting');
 }
 
+/** What `tab`, the one in front, shows at `time` counts as seen, and what comes `until` then. */
+function markLookedAt(tab, time, until) {
+  const justShown = time - tab.shownAt < SHOWN_SEEN_MS;
+  tab.panes.forEach((pane, i) => {
+    if (pane.session && (i === tab.focus || justShown)) quietly(() => pane.session.markSeen(until));
+  });
+}
+
 /**
  * Updates badges in place (never rebuilds the tab bar, so clicks aren't lost).
  * The focused pane of the active tab counts as seen, and right after the tab
@@ -2558,12 +2583,7 @@ function paintPaneBadge(pane, time) {
 function updateBadges() {
   const time = clock();
   const active = activeTab();
-  if (active && document.hasFocus()) {
-    const justShown = time - active.shownAt < SHOWN_SEEN_MS;
-    active.panes.forEach((pane, i) => {
-      if (pane.session && (i === active.focus || justShown)) quietly(() => pane.session.markSeen(time));
-    });
-  }
+  if (active && document.hasFocus()) markLookedAt(active, time, time);
   // What reopened tabs print first is no news, also behind the tab in front.
   for (const tab of state.tabs) {
     if (time - tab.reopenedAt >= SHOWN_SEEN_MS) continue;
@@ -2576,6 +2596,12 @@ function updateBadges() {
   if (active && active.panes.length > 1) {
     for (const pane of active.panes) paintPaneBadge(pane, time);
   }
+  const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);
+  attention.update({
+    tabs: state.tabs.filter((tab) => tabActivity(tab, time) === 'waiting').length,
+    sessions: new Map(panes.map((pane) => [pane.session, paneActivity(pane, time)])),
+    away: !document.hasFocus(),
+  });
 }
 
 function renderWelcome() {
@@ -3395,6 +3421,15 @@ function onWindowFocus() {
   updateBadges();
 }
 
+/** The user goes to another program (or into a frame of ours, which is no leaving). */
+function onWindowBlur() {
+  const tab = activeTab();
+  if (!tab || document.hasFocus()) return;
+  const time = clock();
+  markLookedAt(tab, time, time + LEFT_SEEN_MS);
+  updateBadges();
+}
+
 async function onConfirmQuit(running) {
   if (state.quitAsking) return;
   state.quitAsking = true;
@@ -3442,6 +3477,7 @@ function wireEvents() {
   window.addEventListener('keydown', onShortcut, true);
   document.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('focus', onWindowFocus);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
   dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));

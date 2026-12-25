@@ -205,6 +205,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/gitops.rs  # #[tauri::command]s of its branch list and ⋯ menu: branches, stash, merge, conflicts, tags, remotes
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
+  src/taskbar.rs # the taskbar button: how many tabs are waiting (drawn over the icon), and the flash
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
   tauri.conf.json (decorations off: the UI draws its own title bar), icons/
   capabilities/default.json  # core:default + the window calls the title bar needs (minimize,
@@ -215,7 +216,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
-                 # min/max/close, window title), icons.js (line SVGs built with DOM calls),
+                 # min/max/close, window title), attention.js (when the taskbar button counts and flashes),
+                 # icons.js (line SVGs built with DOM calls),
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
                  # offers them on the start screen), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,

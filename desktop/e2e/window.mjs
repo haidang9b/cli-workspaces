@@ -84,8 +84,11 @@ class Window {
   #nextId = 1;
   #pending = new Map();
   #waiters = new Map(); // event name -> resolve
+  #watched = null; // the command `watchCalls` keeps
   /** What went wrong in the page: exceptions, console errors, things the CSP refused. */
   problems = [];
+  /** The arguments of each call that `watchCalls` saw. */
+  calls = [];
 
   constructor(child) {
     this.#child = child;
@@ -142,6 +145,12 @@ class Window {
       this.problems.push(params.args.map((arg) => arg.description ?? arg.value).join(' '));
     } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
       this.problems.push(`${params.entry.text} ${params.entry.url ?? ''}`.trim());
+    } else if (method === 'Network.requestWillBeSent' && this.#watched) {
+      // A command is a request to Tauri's own ipc protocol (ipc://localhost/name, http://ipc.localhost/name).
+      const { url, method: verb, postData } = params.request;
+      if (verb === 'POST' && /^(http:\/\/ipc\.|ipc:\/\/)localhost\//.test(url) && url.endsWith(`/${this.#watched}`)) {
+        this.calls.push(JSON.parse(postData));
+      }
     }
     this.#waiters.get(method)?.(params);
     this.#waiters.delete(method);
@@ -326,6 +335,40 @@ class Window {
     await this.press('a', { ctrl: true });
     await this.press('Backspace');
     await this.type(text);
+  }
+
+  /** From now on keep what the page asks of the backend with `command`: `calls` gets its arguments, one by one. */
+  async watchCalls(command) {
+    this.calls = [];
+    this.#watched = command;
+    await this.#send('Network.enable');
+  }
+
+  /** Go to another program. The window is minimized, so it isn't in front, whatever else is on the screen. */
+  async leave() {
+    await this.click('#win-min');
+    await this.#send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await this.look(async () => {
+      for (let i = 0; i < 20 && document.hasFocus(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!document.hasFocus()) return;
+      // Clicked while another window was in front (another test's), it can miss that the focus is gone: tell it.
+      document.hasFocus = () => false;
+      window.dispatchEvent(new Event('blur'));
+    });
+  }
+
+  /** Come back to the window: the maximize button also brings a minimized window back on the screen. */
+  async comeBack() {
+    await this.#send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await this.look(() => {
+      if (!Object.hasOwn(document, 'hasFocus')) return;
+      delete document.hasFocus;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await this.waitFor('the window to be in front', () => document.hasFocus());
+    await this.click('#win-max');
+    // Everything moves while it grows, and a click would miss.
+    await this.waitFor('the window at its full size', () => window.innerWidth >= window.screen.availWidth);
   }
 
   /** From now on the page copies into `copied()` instead of the clipboard, which is the user's. */

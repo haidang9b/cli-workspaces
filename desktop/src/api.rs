@@ -24,6 +24,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sessions::Sessions;
+use crate::taskbar;
 
 /// Shared state of the desktop app.
 pub struct Desktop {
@@ -591,6 +592,16 @@ pub fn saved_backdrop(paths: &Paths) -> Backdrop {
     Config::load(&paths.config_file())
         .map(|config| config.appearance.backdrop())
         .unwrap_or_default()
+}
+
+/// Tell the taskbar how many tabs are waiting, and flash the window's button there if asked.
+/// A number and a yes or no: nothing a session says leaves the window.
+#[tauri::command]
+pub fn show_waiting(window: WebviewWindow, tabs: u32, flash: bool) -> Reply<()> {
+    if flash {
+        taskbar::flash(&window).map_err(fail)?;
+    }
+    taskbar::show_waiting(&window, tabs).map_err(fail)
 }
 
 /// Native folder picker. `None` if the user cancelled.

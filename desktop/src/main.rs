@@ -15,6 +15,7 @@ mod files;
 mod gitops;
 mod review;
 mod sessions;
+mod taskbar;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -78,6 +79,7 @@ fn main() {
             api::returning_tabs,
             api::preview_backdrop,
             api::save_appearance,
+            api::show_waiting,
             api::pick_folder,
             api::git_status,
             review::git_changes,

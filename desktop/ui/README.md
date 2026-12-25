@@ -48,6 +48,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
+| `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
 | `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
@@ -111,6 +112,8 @@ These come from the project's CLAUDE.md and are not optional.
   `src/tabs.rs`. `api.returningTabs(tabs)`: what can come back of them now; it opens and starts nothing.
 - `api.previewBackdrop(backdrop)` shows a backdrop without saving; `api.saveAppearance({ folderColor, backdrop,
   opacity })` saves `[appearance]` and shows the backdrop.
+- `api.showWaiting(tabs, flash)`: the taskbar button's number (0: none), and whether it flashes now. Only ever a
+  number and a yes or no.
 - Errors from `invoke` are plain strings, ready to show to the user.
 - Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`.
 
@@ -283,11 +286,11 @@ export function folderDialog({ overview, existing = null, parent = null, save })
 //   folders, minus the folder itself and its subfolders), Color ("Auto" = inherit + swatches + custom),
 //   Preview (folder icon + name in the color it will have).
 
-export function settingsDialog({ overview, preview, save })   // → Promise<boolean>
+export function settingsDialog({ overview, flash, preview, save })   // → Promise<boolean>
 //   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);
 //   Background opacity: input.opacity-range (minOpacity-100, disabled with no backdrop);
 //   Default folder color: swatches. preview({ backdrop, opacity }) on every change;
-//   save({ folderColor, backdrop, opacity }).
+//   Taskbar button: a checkbox, on when `flash` is. save({ folderColor, backdrop, opacity, flash }).
 
 export function isDialogOpen() // → boolean; app.js ignores its shortcuts while true.
 ```
@@ -488,6 +491,9 @@ one. What is listed, in which order and what matches is decided here; the list i
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
 - Title bar: the version next to "CLI Workspaces" and on the welcome screen, from `api.about()`.
 - Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
+  Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
+  window doesn't have the focus (`cliws.flashTaskbar` in localStorage turns the flash off). On `blur` the focused
+  pane counts as seen for another 500 ms, because a program may draw its screen anew when it loses the focus.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),

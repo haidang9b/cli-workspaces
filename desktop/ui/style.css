@@ -2805,6 +2805,18 @@ body.window-inactive .window-control:not(:hover) {
   color: var(--text-faint);
 }
 
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+}
+
+.check-row input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .opacity-row {
   display: flex;
   align-items: center;

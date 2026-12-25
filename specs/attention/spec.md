@@ -1,10 +1,10 @@
 # Attention: notice a waiting session from outside the window
 
-Status: draft
+Status: agreed
 Milestone: M3.2
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview.
 
 ## Problem
 
@@ -21,7 +21,7 @@ All in the **window**.
 - **B1.** When a session starts waiting while the window isn't the active one, its taskbar button flashes. A session does this once until the user has seen it, however often it prints and goes quiet.
 - **B2.** The taskbar icon shows how many tabs are waiting (`9+` above nine), and nothing when none is.
 - **B3.** It works while the window is minimized or covered.
-- **B4.** What the user is looking at never flashes: the focused pane of the front tab, in the active window.
+- **B4.** What the user is looking at never flashes: the focused pane of the front tab, in the active window. Nor does what it prints in the half second after they leave the window.
 - **B5.** A switch in Settings turns the flashing off. The number stays.
 - **B6.** Nothing a session says leaves the window: no title and no text, only the number.
 - **B7.** Ctrl+Shift+A goes to the next waiting tab, and to the pane in it. With none, the status bar says so.
@@ -41,18 +41,24 @@ All in the **window**.
 ## Decisions
 
 - **The taskbar, not Windows notifications.** Those would show a conversation's title on top of other programs, and Windows wants a program registered for them, which the portable zip isn't.
+- **Flash and number, no pop-up and no sound.**
+- **Shell tabs count too**, by the same rule as the dot, which also shows when a build finishes in a shell.
+- **Ctrl+Shift+A** is the key for the next waiting tab. It was free.
+- **Half a second after leaving still counts as seen** (B4, found while building ticket 01). A program can ask its terminal to say when it loses the focus, and then draws its screen anew. Without this, every Alt+Tab away from such a program would flash 2 seconds later. The price: a session that prints its last line in that half second, without ringing the bell, doesn't flash.
 
 ## Where it lives
 
 - `desktop/ui/app.js`: `updateBadges` already knows what waits. It marks a tab as seen only while the window has the focus, so B4 follows from it.
-- `desktop/src/api.rs`: one command that takes the number and whether to flash. Tauri 2.13 has `request_user_attention` and `set_overlay_icon`, so there is no new dependency.
+- `desktop/ui/attention.js`: when to flash (B1), given what every session does.
+- `desktop/src/api.rs`: one command that takes the number and whether to flash. `desktop/src/taskbar.rs` draws the number. Tauri 2.13 has `request_user_attention` and `set_overlay_icon`, so there is no new dependency. Linux and macOS get `set_badge_count`, with the number as it is.
 - The switch lives in the window's localStorage, like the text size, so `config.toml` gets no new key.
 
 ## Test seams
 
 | Seam | Covers |
 |---|---|
-| End to end, window: a background tab goes quiet; what the page asked the taskbar for | B1, B2, B4, B5, B6 |
+| End to end, window: a background tab goes quiet; what the page asked the taskbar for. The window is minimized meanwhile | B1, B2, B3, B4, B5, B6 |
+| Desktop unit tests: the drawn number, `9+` above nine | B2 |
 | End to end, window: the key, and the dot in the sidebar | B7, B8 |
 | By hand, once: the taskbar itself, and with the window minimized. It belongs to Windows, and a test can't read it | B1, B2, B3 |
 
@@ -64,6 +70,4 @@ All in the **window**.
 
 ## Open questions
 
-1. **Flash and number, no pop-up and no sound?** → Yes.
-2. **Shells too?** The dot also shows when a build finishes in a shell tab. → Yes, the same rule as the dot.
-3. **Ctrl+Shift+A** for the next waiting tab? → Yes, it's free.
+None.

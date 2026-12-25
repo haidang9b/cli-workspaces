@@ -61,6 +61,9 @@ export const api = {
   saveAppearance: ({ folderColor = null, backdrop, opacity }) =>
     invoke('save_appearance', { folderColor, backdrop, opacity }),
 
+  /** The window's taskbar button: how many tabs are waiting (0: no number), and whether to flash now. */
+  showWaiting: (tabs, flash) => invoke('show_waiting', { tabs, flash }),
+
   /** Native folder picker. Resolves to a path, or null if cancelled. */
   pickFolder: (start = null) => invoke('pick_folder', { start }),
 
