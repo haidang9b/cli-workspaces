@@ -42,6 +42,10 @@ _Avoid_: command, preset
 One real program running in a terminal inside CLI Workspaces, from its start until it exits or is closed. It always comes from a **launch** the user picked or saved.
 _Avoid_: process, terminal, conversation
 
+**Saved session**:
+A conversation that a **tool** saved to disk and can resume. It isn't a running program: resuming one starts a new **session**.
+_Avoid_: session on its own, past session, history entry
+
 **Waiting**:
 Said of a **session** whose program probably wants the user: it printed something they haven't seen and then went quiet, or rang the bell. It's a guess from the outside, never read from the conversation.
 _Avoid_: idle, finished, done
@@ -103,7 +107,3 @@ _Avoid_: ours, theirs (git swaps them in a rebase)
 **In the way**:
 Said of uncommitted changes that checking out a branch would overwrite. Other uncommitted changes simply come along.
 _Avoid_: dirty, blocking
-
-## Not settled yet
-
-**Session** has a second meaning in CLAUDE.md's plan for M3 ("session history", "past sessions"): a conversation that a **tool** saved to disk and can resume. That isn't a running program, and one can exist without the other. Until M3's `/grill` picks a name, say **saved session** for it, and never plain "session".

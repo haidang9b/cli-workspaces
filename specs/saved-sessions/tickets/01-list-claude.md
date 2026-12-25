@@ -14,7 +14,7 @@ Covers: B1, B2, B4, B5, B6, B7, B8
 - [ ] B2: the most recently used comes first
 - [ ] B4: a file with broken lines is still listed, and one that can't be read is left out without an error; the log has no text from either
 - [ ] B5: only the start and the end are read, checked on a file far larger than both
-- [ ] B6: a session without a prompt and a subagent's aren't listed
+- [ ] B6: a session without a prompt, a subagent's, and a run without a person aren't listed; one that can't be told apart is
 - [ ] B7: the files and their times are the same before and after
 - [ ] B8: `--tool`, `--project`, `--limit`, `--json`, and a query that ignores case and accents
 - [ ] End to end (command): a temp home with three saved sessions; list, filter, `--json`

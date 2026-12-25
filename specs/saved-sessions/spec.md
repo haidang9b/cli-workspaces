@@ -1,10 +1,10 @@
 # Saved sessions: find a past conversation and resume it
 
-Status: draft
+Status: agreed
 Milestone: M3
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer. The idea of a list that spans every CLI is also in [Orca](https://github.com/stablyai/orca) (MIT); nothing is copied from it.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview. The idea of a list that spans every CLI is also in [Orca](https://github.com/stablyai/orca) (MIT); nothing is copied from it.
 
 ## Problem
 
@@ -23,7 +23,7 @@ One list of the conversations your CLIs saved, newest first, with a title, the d
 - **B3.** Saved sessions are found in each CLI's usual place and in the config directory of every profile. One found through a profile shows that profile.
 - **B4.** A file that can't be read, or a line in it that isn't understood, is skipped; the rest are still listed. The log names the file, never what is in it.
 - **B5.** With 1,000 saved sessions of 5 MB each, the list is there within a second. Only the start and the end of a file are read.
-- **B6.** Sessions without a prompt from the user, and those of a CLI's own subagents, aren't listed.
+- **B6.** Sessions without a prompt from the user, those of a CLI's own subagents, and runs without a person (`claude -p`, SDK programs) aren't listed. Where a CLI's files don't tell such a run apart reliably, it is listed.
 - **B7.** Nothing is written, moved or locked in a CLI's directories, and a CLI's database is never opened.
 
 ### `cliws` command
@@ -57,7 +57,12 @@ One list of the conversations your CLIs saved, newest first, with a title, the d
 ## Decisions
 
 - **No index on disk.** On this machine, reading the first and last 64 KB of all 206 Claude Code files (1.1 GB, the largest 170 MB) took 0.05 s, with the files probably in the system's cache.
-- **The command is `cliws history`**, as planned in CLAUDE.md, although the things it lists are called saved sessions.
+- **"Saved session"** is the word for a conversation a CLI saved. The command is still `cliws history`, as planned in CLAUDE.md.
+- **In the window, a list that opens from Resume…, not a fifth view in the panel.** It is where you choose what to run, and much less to build.
+- **That directory's saved sessions first**, with a switch for all (B12).
+- **Runs without a person are hidden** (B6): they are rarely something to go on with.
+- **One that may still be running asks first** (B11), because two programs would write to one file.
+- **Codex waits** until there is a computer with it installed (ticket 08), so that no unverified fact ships.
 
 ## Where it lives
 
@@ -86,9 +91,4 @@ One list of the conversations your CLIs saved, newest first, with a title, the d
 
 ## Open questions
 
-1. **The word.** "Saved session" for a conversation a CLI saved, as GLOSSARY.md uses for now? → Yes: it is already in use and clearly not a running session.
-2. **Where in the window?** A list that opens from **Resume…**, or a fifth view in the panel? → The list: it is where you choose what to run, and it's much less to build. CLAUDE.md's plan says "panel", so that line changes.
-3. **What shows first?** That directory's, with a switch for all? → Yes.
-4. **Runs without a person** (`claude -p`, SDK programs): list them? → Hide them, if the files tell them apart reliably.
-5. **A session that may still be running** (B11): ask first? → Yes: two programs would write to one file.
-6. **Codex isn't installed here.** Build it from its documentation, or wait? → Wait (ticket 08), so that no unverified fact ships.
+None.
