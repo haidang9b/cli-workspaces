@@ -298,6 +298,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cli_that_was_not_on_screen_is_never_written() {
+        let home = Home::new();
+        home.share("Be brief.");
+        home.share_servers(ISSUES);
+        let own = home.paths.home.join("work");
+        std::fs::create_dir_all(&own).unwrap();
+        let profile = |tool: &str| {
+            let own = own.display();
+            let text = format!("[profiles.work]\ntool = '{tool}'\nconfig_dir = '{own}'\n");
+            put(&home.paths.config_file(), &text);
+        };
+        profile("claude");
+        let options = options(Some("work".to_owned()));
+        let before = plan(&home.paths, &options).unwrap().unwrap();
+        profile("codex");
+        let applied = apply_shown(&home.paths, &before).unwrap();
+        assert_eq!((applied.written.len(), applied.left.len()), (0, 1));
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 0);
+        assert!(!home.paths.sync_file().exists());
+    }
+
+    #[test]
     fn without_shared_files_anymore_nothing_is_written() {
         let home = Home::new();
         home.share("Be brief.");

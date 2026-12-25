@@ -169,7 +169,8 @@ describe('The commands of a workspace', { concurrency: WINDOWS }, () => {
       await window.click(SAVE);
       await dialog.says('go', 'This command starts claude', 'line');
       assert.match((await dialog.rows())[1], /cliws profile add/);
-      assert.ok(await window.look(() => document.activeElement.matches('.command-line[aria-invalid]')), 'the field to correct');
+      // It said so before Save as well, so only this shows that Save was refused.
+      await window.waitFor('the field to correct', () => document.activeElement.matches('.command-line[aria-invalid]'));
       await window.screenshot('commands-refused-cli');
       await dialog.change('go', 'deploy --token=hunter2');
       await window.press('Tab');
