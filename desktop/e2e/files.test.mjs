@@ -200,8 +200,7 @@ describe('Files', { concurrency: 5 }, () => {
       await window.press('Home', { ctrl: true });
       await window.type('last words, ');
       await window.click('#win-close');
-      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
       assert.equal(await project.read('docs/file2.txt'), 'last words, no newline\n');
       assert.deepEqual(window.problems, []);
     });
@@ -459,9 +458,11 @@ describe('Files', { concurrency: 5 }, () => {
         await window.click('.tree-row', row, { button: 'right' });
         await window.click('.menu-item', item);
       };
+      // Without its lock on the index, or the app's git, started by the click just now, may find it taken.
+      const now = () => git(project.dir, '--no-optional-locks', 'status', '--porcelain', 'src');
       const status = async (expected) => {
-        for (let i = 0; i < 50 && git(project.dir, 'status', '--porcelain', 'src') !== expected; i++) await sleep(100);
-        assert.equal(git(project.dir, 'status', '--porcelain', 'src'), expected);
+        for (let i = 0; i < 50 && now() !== expected; i++) await sleep(100);
+        assert.equal(now(), expected);
       };
       await window.click('#toggle-files');
       await waitForRow(window, 'notes.txt');

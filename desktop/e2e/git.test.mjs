@@ -115,6 +115,8 @@ describe('Git', { concurrency: 4 }, () => {
       await says(window, '#status-right .git-branch', '^feature');
       assert.equal(await window.look(() => document.querySelector('.branch-button')?.getClientRects().length ?? 0), 0);
 
+      // The status bar asks git by itself, so it can be ahead of the switch, which may have a hook to run still.
+      await window.waitFor('git to be done', () => !document.querySelector('.branch-button').disabled);
       // A name that is taken is refused where it was typed; spaces become dashes.
       await window.click('#status-right .git-branch');
       await window.click('.picker-item', 'New branch…');

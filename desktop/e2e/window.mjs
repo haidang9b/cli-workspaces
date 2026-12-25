@@ -36,8 +36,26 @@ export async function tempHome() {
         : `#!/bin/sh\nprintf '\\033]0;${title}\\007'\necho stub ${name}\nread key\n`;
       await writeFile(file, script, { mode: 0o755 });
     },
-    // WebView2 lets go of its files a moment after the window has closed.
-    remove: () => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    /**
+     * WebView2 lets go of its files a moment after the window has closed, on a busy computer much later. Not with
+     * `maxRetries`: rm tries that often again on every level, so one directory that stays in use would take hours.
+     * What can't be deleted says nothing about the app: it's left there, and named.
+     */
+    async remove() {
+      const deadline = Date.now() + 3 * TIMEOUT;
+      for (;;) {
+        try {
+          await rm(root, { recursive: true, force: true });
+          return;
+        } catch (err) {
+          if (Date.now() > deadline) {
+            console.warn(`Left behind, still in use: ${err.path ?? root}`);
+            return;
+          }
+        }
+        await sleep(250);
+      }
+    },
   };
 }
 
@@ -54,6 +72,10 @@ function withStubs(home) {
 export async function openWindow(home, { browser = 'webview' } = {}) {
   if (!existsSync(APP)) throw new Error(`${APP} isn't built; run: build.cmd e2e`);
   const webview = path.join(home.root, browser);
+  // The browser ends a moment after its window. While it does, WebView2 refuses to start another on the same files
+  // ("The requested resource is in use"), and the app can't open its window. The browser deletes this file at its end.
+  const lock = path.join(webview, 'EBWebView', 'lockfile');
+  await until('the browser of the last window to end', () => !existsSync(lock));
   await rm(path.join(webview, 'EBWebView', 'DevToolsActivePort'), { force: true });
   const child = spawn(APP, [], {
     cwd: home.projects,
@@ -123,7 +145,7 @@ class Window {
       else waiting.resolve(message.result);
     };
     this.#socket.onclose = () => {
-      for (const { reject } of this.#pending.values()) reject(new Error('the window closed'));
+      for (const { reject } of this.#pending.values()) reject(new Closed('the window closed'));
       this.#pending.clear();
     };
     // Focus works even when another window is in front.
@@ -162,6 +184,8 @@ class Window {
   }
 
   #send(method, params = {}) {
+    // It would never be answered: a closed socket takes a message and drops it.
+    if (this.#socket.readyState !== WebSocket.OPEN) return Promise.reject(new Closed('the window closed'));
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
@@ -285,6 +309,8 @@ class Window {
       await send('dragOver', at);
     });
     await holding?.();
+    // A browser goes on saying where the pointer is until it's let go: what is there may have been drawn anew.
+    await send('dragOver', at);
     await send('drop', at);
     return at;
   }
@@ -404,12 +430,35 @@ class Window {
     return file;
   }
 
-  /** End the process we started, if it's still there. Only ever ours. */
+  /**
+   * Do `act`, the last thing before the window closes, and return the program's exit code. The page is
+   * often gone before it has answered that last click, which says nothing about whether it worked.
+   */
+  async closes(act) {
+    try {
+      await act();
+    } catch (error) {
+      if (!(error instanceof Closed)) throw error;
+    }
+    return this.exited;
+  }
+
+  /**
+   * End the process we started, if it's still there, and what runs in its tabs. Only ever ours. On Windows a shell
+   * can outlive a window that is killed, and its directory then can't be deleted.
+   */
   async stop() {
-    if (this.#child.exitCode === null) this.#child.kill();
+    const { pid, exitCode, signalCode } = this.#child;
+    if (exitCode === null && signalCode === null) {
+      if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      else this.#child.kill();
+    }
     await this.exited;
   }
 }
+
+/** The window went away while it still owed an answer. */
+class Closed extends Error {}
 
 /** An error that waiting longer won't fix. */
 class Fatal extends Error {}

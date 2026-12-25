@@ -48,8 +48,7 @@ test('a workspace made in the window opens a shell, and is there next time', asy
     await window.click('.dialog-confirm .dialog-cancel');
     assert.equal((await window.tabs())[0].running, true);
     await window.click('#win-close');
-    await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-    assert.equal(await window.exited, 0);
+    assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
 
     window = await openWindow(home);
     await window.waitFor(

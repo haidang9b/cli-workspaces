@@ -166,8 +166,7 @@ describe('the taskbar button', { concurrency: true }, () => {
 
       await window.comeBack();
       await window.click('#win-close');
-      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
       const next = await openWindow(project.home);
       try {
         await next.click('#open-settings');

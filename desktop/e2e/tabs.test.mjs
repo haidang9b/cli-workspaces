@@ -279,8 +279,7 @@ describe('The tabs of last time', { concurrency: 3 }, () => {
       await remembers(['*docs [single] shell']);
       await second.stop();
       await first.click('#win-close');
-      await first.click(SAY_YES);
-      assert.equal(await first.exited, 0);
+      assert.equal(await first.closes(() => first.click(SAY_YES)), 0);
       await remembers(['*demo [single] shell']);
     });
   });
