@@ -17,10 +17,22 @@ export const api = {
    * send it, null moves the workspace out of its folder.
    * `layout`: a layout id ('single', 'columns', 'rows', 'main-side', 'grid'), or null to
    * leave the saved layout as it is (none for a new workspace). `panes`: one launch per
-   * pane ({kind:'shell'} or {kind:'tool', tool, profile}), or null for shells.
+   * pane ({kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}), or null for shells.
+   * `commands`: saved commands to add or change ([{ name, value }], `value` is the line). `removeCommands`: names to
+   * remove. Both in one go rename one, together with the panes that run it.
    */
-  saveWorkspace: ({ original = null, name, dir, folder, icon = null, color = null, layout = null, panes = null }) =>
-    invoke('save_workspace', { original, name, dir, folder: folder ?? null, icon, color, layout, panes }),
+  saveWorkspace: ({
+    original = null, name, dir, folder, icon = null, color = null, layout = null, panes = null, commands = [], removeCommands = [],
+  }) =>
+    invoke('save_workspace', {
+      original, name, dir, folder: folder ?? null, icon, color, layout, panes, commands, removeCommands,
+    }),
+
+  /**
+   * What is wrong with these commands of one workspace ([{ name, value }]), before they're saved: for each one
+   * { name, line }, a message or null. At most 4 characters of what looks like a secret are in it.
+   */
+  checkCommands: (commands) => invoke('check_commands', { commands }),
 
   /** Forget a workspace. The folder itself is never touched. */
   removeWorkspace: (name) => invoke('remove_workspace', { name }),

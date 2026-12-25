@@ -337,6 +337,8 @@ pub struct WorkspaceOptions {
     pub layout: Option<Layout>,
     /// What each pane of the layout runs, in pane order. Empty: all shells.
     pub panes: Vec<Launch>,
+    /// Commands to save in it, as (name, command line). A pane can run one of them.
+    pub commands: Vec<(String, String)>,
 }
 
 /// Save a folder (default: the current one) as a workspace.
@@ -379,6 +381,7 @@ pub fn create(paths: &Paths, name: &str, options: WorkspaceOptions) -> Result<Cr
         .transpose()?;
     workspace.icon = options.icon;
     workspace.color = options.color;
+    save_commands(&mut workspace, &options.commands);
     set_layout(
         &config,
         name,
@@ -478,11 +481,7 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
         config.command(name, command)?;
         workspace.commands.remove(command);
     }
-    for (command, line) in &options.commands {
-        workspace
-            .commands
-            .insert(command.trim().to_owned(), line.trim().to_owned());
-    }
+    save_commands(&mut workspace, &options.commands);
     if options.clear_layout {
         workspace.layout = None;
         workspace.panes.clear();
@@ -514,6 +513,14 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
     file.set_workspace(name, &workspace)?;
     file.save()?;
     Ok(workspace)
+}
+
+/// Add `commands` to `workspace`. A name in use gets the new line.
+fn save_commands(workspace: &mut Workspace, commands: &[(String, String)]) {
+    for (command, line) in commands {
+        let (command, line) = (command.trim().to_owned(), line.trim().to_owned());
+        workspace.commands.insert(command, line);
+    }
 }
 
 /// Give `workspace` the layout `layout` with `panes` (empty: all shells),
@@ -1166,6 +1173,32 @@ mod tests {
         .unwrap();
         let ws = saved(&paths, "api");
         assert_eq!(ws.panes, panes(&["run:test", "run:dev"]));
+    }
+
+    #[test]
+    fn a_new_workspace_can_have_commands_and_a_layout_that_runs_them() {
+        let (_tmp, paths) = setup();
+        let with_commands = |save: &[(&str, &str)]| WorkspaceOptions {
+            commands: pairs(save),
+            ..with_layout(Some(Layout::Columns), &["claude", "run:dev"])
+        };
+        let created = create(&paths, "api", with_commands(&[(" dev ", " npm run dev ")])).unwrap();
+        assert_eq!(saved_commands(&paths), pairs(&[("dev", "npm run dev")]));
+        assert_eq!(saved(&paths, "api"), created.workspace);
+        assert_eq!(created.workspace.panes, panes(&["claude", "run:dev"]));
+
+        // The same rules as for one that is there already, and nothing is saved.
+        let before = std::fs::read_to_string(paths.config_file()).unwrap();
+        for (save, why) in [
+            (("dev", "claude -c"), "starts claude"),
+            (("dev", "deploy --token=hunter2"), "\"--to...\" looks like"),
+            (("test", "npm test"), "pane 2: no command named \"dev\""),
+        ] {
+            let err = create(&paths, "web", with_commands(&[save])).err().unwrap();
+            assert!(err.to_string().contains(why), "{err}");
+        }
+        let after = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert_eq!(after, before);
     }
 
     #[test]

@@ -109,6 +109,7 @@ fn real_main() -> Result<i32> {
                     color,
                     layout,
                     panes,
+                    ..WorkspaceOptions::default()
                 },
             )?,
             WorkspaceCommand::Set {

@@ -123,6 +123,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   now says how many more there are. The log no longer quotes a line of a
   `config.toml` that can't be read, or the options of a program that couldn't
   be started.
+- **Edit a workspace's commands in the window.** The dialog for a new workspace
+  or **Edit…** has them under **Commands**: add `dev` for `npm run dev`, change,
+  rename or remove it, and pick it for a pane of the layout right below. One
+  that can't be saved, such as one with a token in it, says why below its field.
+  Renaming a command takes the panes and tabs that run it along.
 
 ## 0.2.4 (2026-12-25)
 

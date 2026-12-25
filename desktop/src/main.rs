@@ -71,6 +71,7 @@ fn main() {
             api::about,
             api::overview,
             api::save_workspace,
+            api::check_commands,
             api::remove_workspace,
             api::move_workspace,
             api::save_folder,

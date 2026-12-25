@@ -486,6 +486,21 @@ function renameTabTargets(oldName, newName) {
   }
 }
 
+/** After saved commands got other names ([{ from, to }]), tabs that run them follow, so that Enter finds them. */
+function renameTabCommands(workspace, renamed) {
+  const names = new Map(renamed.map(({ from, to }) => [from, to]));
+  const follow = (launch) =>
+    launch?.kind === 'command' && names.has(launch.name) ? { ...launch, name: names.get(launch.name) } : launch;
+  for (const tab of state.tabs) {
+    if (tab.target.workspace !== workspace) continue;
+    for (const pane of tab.panes) {
+      pane.launch = follow(pane.launch);
+      pane.before = follow(pane.before);
+      if (pane.launch) pane.session?.setLaunch(pane.launch);
+    }
+  }
+}
+
 /** A workspace whose folder is gone can't start anything: say so instead. */
 function folderMissing(target) {
   const ws = target.workspace ? findWorkspace(target.workspace) : null;
@@ -706,6 +721,7 @@ async function newWorkspace({ folder, dir, name } = {}) {
     defaultName: name ?? '',
     defaultFolder: folder !== undefined ? folder : state.selectedFolder,
     pickFolder: folderPicker(overview),
+    checkCommands: api.checkCommands,
     save: async (values) => {
       // Rejects with the backend's error string, which the dialog shows.
       await api.saveWorkspace({ ...values, original: null });
@@ -756,17 +772,21 @@ async function editWorkspace(name) {
   const existing = findWorkspace(name);
   if (!existing) return;
   let savedName = null;
+  let renamed = [];
   const saved = await workspaceDialog({
     overview,
     existing,
     defaultDir: existing.dir,
     pickFolder: folderPicker(overview),
+    checkCommands: api.checkCommands,
     save: async (values) => {
       await api.saveWorkspace({ ...values, original: existing.name });
       savedName = String(values.name).trim();
+      renamed = values.renamedCommands;
     },
   });
   if (!saved || !savedName) return;
+  renameTabCommands(name, renamed);
   if (savedName !== name) renameTabTargets(name, savedName);
   await refreshOverview();
   const moved = findWorkspace(savedName)?.folder;

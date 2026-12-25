@@ -33,6 +33,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `api.js` | done | every backend call (`import { api } from './api.js'`) |
 | `style.css` | agent A | all styles |
 | `dialogs.js` | agent A | menus, confirm, the workspace form |
+| `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see dialogs.js) |
 | `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
 | `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
 | `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
@@ -114,8 +115,11 @@ These come from the project's CLAUDE.md and are not optional.
   The same goes for branches, stash, merging, tags and remotes; those that only read are `gitBranches`,
   `gitStashes`, `gitStashFiles` and `gitRebaseRewrites`.
 - `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
-- `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes })`: `layout` null keeps the saved
-  layout; 'single' with one shell means "no layout". `folder` is always sent (null: top level).
+- `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes, commands = [], removeCommands = [] })`:
+  `layout` null keeps the saved layout; 'single' with one shell means "no layout". `folder` is always sent (null: top
+  level). `commands` ([{ name, value }]) are added or changed, `removeCommands` (names) go, the others stay.
+- `api.checkCommands(commands)` → for each of them `{ name, line }`: what is wrong with that field, or null. The rules
+  are in `src/config.rs`; a refused line is shown only in the field it was typed in, and never logged or kept.
 - `api.moveWorkspace(name, folder)`; `api.saveFolder({ original, path, color })` → the saved path (create, or
   rename / move + recolor); `api.removeFolder(path)` → `{ workspaces, folders, into }` (contents move up).
 - `api.forgetDir(dir)`: drop a folder from `recentDirs`. The backend records a folder there whenever a session
@@ -263,29 +267,34 @@ export function confirmDialog({ title, message, confirmLabel = 'OK', cancelLabel
 
 // prompts.js has the other questions: pickDialog, promptDialog, choiceDialog.
 
-export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, save })
+export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, checkCommands, save })
 // → Promise<boolean> (true when saved).
 //   pickFolder(start) → Promise<string | null>
-//   save({ original, name, dir, icon, color, layout, panes }) → Promise<void>; rejects with an error
-//   string, which the dialog shows (and stays open). original = existing?.name ?? null.
+//   save({ original, name, dir, icon, color, layout, panes, commands, removeCommands, renamedCommands }) →
+//   Promise<void>; rejects with an error string, which the dialog shows (and stays open).
+//   original = existing?.name ?? null. renamedCommands: [{ from, to }], for the tabs that run them.
 //   layout: a layout id ('single', …), always set; panes: one launch value per pane of that layout
 //   ({ kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
 //     Name (hint: letters, digits, - and _), In folder (select: None (top level) + every folder by its
 //     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), Icon, Color, live
-//     Preview, Layout. `defaultName` pre-fills the name of a new workspace.
+//     Preview, Commands, Layout. `defaultName` pre-fills the name of a new workspace.
 //     Icon: "None" + a grid of overview.icons (each drawn in the chosen color, tooltip = name) + a
 //           "Custom" text box (1-8 characters, e.g. AP or an emoji). Built-ins are saved by name ("star").
 //     Color: "None" + swatches of overview.colors (tooltip = name) + a custom "#RRGGBB" box with a native
 //           <input type="color">. Named colors are saved by name ("blue"), custom ones as "#rrggbb".
 //     Preview: the icon symbol and the name, in the color, like the sidebar shows it.
+//     Commands (commands.js): a row per saved command: name, line, remove; "Add a command" adds an empty one, which
+//           doesn't count until something is typed. checkCommands (api.checkCommands) says what is wrong, below the
+//           field once it was left, and for all of them before saving. A command that a shown pane runs isn't removed.
 //     Layout: overview.layouts ([{ id, name, panes }]; a built-in copy of the 5 presets when missing) as a
 //           radio group of small CSS diagrams (tooltip and label = name; arrows/Home/End move and select,
 //           one Tab stop). The chosen diagram numbers its boxes 1-4 left to right, top to bottom
 //           (main-side: 1 = big left, 2 = top right, 3 = bottom right) to match the rows below.
 //           Then one "Pane N" <select> per pane: Shell, each tool (disabled + " (not installed)" when
 //           missing), each profile "Claude Code · work" (disabled when its tool isn't installed), each of
-//           existing.commands. A saved choice stays selectable even when disabled, and a saved profile, tool or
+//           the commands above as they're named now (a pane keeps its command under another name).
+//           A saved choice stays selectable even when disabled, and a saved profile, tool or
 //           command that's gone shows as "(missing profile work)" / "(missing tool x)" / "(missing command dev)",
 //           so opening and saving never changes a pane.
 //           Switching layouts keeps the first N choices (rows past N are hidden, not cleared, while the

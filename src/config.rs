@@ -218,17 +218,18 @@ pub struct Profile {
     pub env: BTreeMap<String, String>,
 }
 
+const NAME_RULE: &str = "use 1-64 letters, digits, '-' and '_'";
+const LOOKS_SECRET: &str = "looks like a key, token or password. CLI Workspaces never stores \
+    secrets; log in through the tool itself, or set it in your own environment";
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ConfigError {
-    #[error("{kind} name {name:?} is invalid: use 1-64 letters, digits, '-' and '_'")]
+    #[error("{kind} name {name:?} is invalid: {}", NAME_RULE)]
     BadName { kind: &'static str, name: String },
     #[error("workspace {workspace:?}: {reason}")]
     BadWorkspace { workspace: String, reason: String },
     /// `place` says where it was found, such as `profile "work"`.
-    #[error(
-        "{place}: {what} looks like a key, token or password. CLI Workspaces never \
-         stores secrets; log in through the tool itself, or set it in your own environment"
-    )]
+    #[error("{place}: {what} {}", LOOKS_SECRET)]
     LooksSecret { place: String, what: String },
     #[error(
         "profile {profile:?}: a config folder of its own isn't known to give {tool} its own login, \
@@ -459,6 +460,10 @@ impl Workspace {
         if let Some(text) = &self.color {
             color::parse(text).map_err(bad)?;
         }
+        // Before the panes, since what is said about those shows the name of a command.
+        for (command, line) in &self.commands {
+            validate_command(command, line, name)?;
+        }
         let layout = self.layout();
         if !self.panes.is_empty() && self.panes.len() != layout.pane_count() {
             return Err(bad(pane_count_mismatch(layout, self.panes.len())));
@@ -475,53 +480,100 @@ impl Workspace {
                 _ => {}
             }
         }
-        for (command, line) in &self.commands {
-            validate_command(command, line, name)?;
-        }
         Ok(())
     }
 }
 
-/// Check one saved command of `workspace`, by the same rules as a profile:
-/// never a secret, in its name either (`API_KEY = "..."` would be one).
+/// Why a saved command's name or line is refused.
+enum Refused<'a> {
+    /// The part that looks like a secret. Never show more of it than `redact` does.
+    Secret(&'a str),
+    /// What else is wrong, to go on after "this command ".
+    Rule(String),
+}
+
+/// By the same rules as a profile: never a secret, here either (`API_KEY = "..."` would be one).
+fn refused_name(name: &str) -> Option<Refused<'_>> {
+    let secret = secret_in_line(name).or(looks_like_secret_name(name).then_some(name));
+    let invalid = || validate_command_name(name).is_err();
+    secret
+        .map(Refused::Secret)
+        .or_else(|| invalid().then(|| Refused::Rule(format!("is invalid: {NAME_RULE}"))))
+}
+
+fn refused_line(line: &str) -> Option<Refused<'_>> {
+    if let Some(found) = secret_in_line(line) {
+        return Some(Refused::Secret(found));
+    }
+    let reason = if line.trim().is_empty() {
+        "is empty".to_owned()
+    } else if line.chars().any(char::is_control) {
+        "must be one line, without control characters".to_owned()
+    } else {
+        let tool = tool_started_by(line)?;
+        format!(
+            "starts {tool}, which isn't a command to save: pick it in the menu, and keep its \
+             options in a profile (cliws profile add <name> --tool {tool} --arg ...)"
+        )
+    };
+    Some(Refused::Rule(reason))
+}
+
+/// Check one saved command of `workspace`.
 fn validate_command(name: &str, line: &str, workspace: &str) -> Result<(), ConfigError> {
     let secret = |place: String, found: &str| ConfigError::LooksSecret {
         place,
         what: format!("{:?}", redact(found)),
     };
-    // Before anything else, since every other message shows the name.
-    if let Some(found) = secret_in_line(name).or(looks_like_secret_name(name).then_some(name)) {
-        return Err(secret(
-            format!("workspace {workspace:?}, a command's name"),
-            found,
-        ));
+    // Before the line, since what is said about that shows the name.
+    match refused_name(name) {
+        Some(Refused::Secret(found)) => {
+            let place = format!("workspace {workspace:?}, a command's name");
+            return Err(secret(place, found));
+        }
+        Some(Refused::Rule(_)) => return validate_command_name(name),
+        None => {}
     }
-    if let Some(found) = secret_in_line(line) {
-        return Err(secret(
-            format!("workspace {workspace:?}, command {name:?}"),
-            found,
-        ));
-    }
-    validate_command_name(name)?;
-    let bad = |reason: String| {
-        Err(ConfigError::BadWorkspace {
+    match refused_line(line) {
+        Some(Refused::Secret(found)) => {
+            let place = format!("workspace {workspace:?}, command {name:?}");
+            Err(secret(place, found))
+        }
+        Some(Refused::Rule(reason)) => Err(ConfigError::BadWorkspace {
             workspace: workspace.to_owned(),
             reason: format!("command {name:?} {reason}"),
-        })
+        }),
+        None => Ok(()),
+    }
+}
+
+/// What is wrong with a command someone is typing, for a form that says it next to each field.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct CommandProblems {
+    pub name: Option<String>,
+    pub line: Option<String>,
+}
+
+/// Check the commands of one workspace, as (name, command line), before they are saved.
+/// One answer for each, in their order.
+pub fn check_commands(commands: &[(String, String)]) -> Vec<CommandProblems> {
+    let said = |part: &str, refused: Refused| match refused {
+        Refused::Secret(found) => format!("{:?} {LOOKS_SECRET}", redact(found)),
+        Refused::Rule(reason) => format!("This {part} {reason}"),
     };
-    if line.trim().is_empty() {
-        return bad("is empty".to_owned());
-    }
-    if line.chars().any(char::is_control) {
-        return bad("must be one line, without control characters".to_owned());
-    }
-    if let Some(tool) = tool_started_by(line) {
-        return bad(format!(
-            "starts {tool}, which isn't a command to save: pick it in the menu, and keep its \
-             options in a profile (cliws profile add <name> --tool {tool} --arg ...)"
-        ));
-    }
-    Ok(())
+    let mut names = BTreeSet::new();
+    let check = |(name, line): &(String, String)| {
+        let (name, line) = (name.trim(), line.trim());
+        // Saving both would keep only the line of the later one.
+        let twice = !names.insert(name.to_owned());
+        CommandProblems {
+            name: refused_name(name)
+                .map(|refused| said("name", refused))
+                .or_else(|| twice.then(|| "Another command has this name".to_owned())),
+            line: refused_line(line).map(|refused| said("command", refused)),
+        }
+    };
+    commands.iter().map(check).collect()
 }
 
 /// The CLI a command line starts, going by its first word. It points people to
@@ -1531,6 +1583,74 @@ mod tests {
             let err = save_command(name, line).unwrap_err().to_string();
             assert!(err.contains(why), "{err}");
         }
+    }
+
+    #[test]
+    fn a_form_hears_what_is_wrong_with_each_part_of_its_commands() {
+        let check = |commands: &[(&str, &str)]| {
+            let commands: Vec<_> = commands
+                .iter()
+                .map(|(name, line)| ((*name).to_owned(), (*line).to_owned()))
+                .collect();
+            check_commands(&commands)
+                .into_iter()
+                .map(|problems| [problems.name, problems.line].map(Option::unwrap_or_default))
+                .collect::<Vec<_>>()
+        };
+        let fine = [String::new(), String::new()];
+        assert_eq!(
+            check(&[("dev", "npm run dev"), (" test ", " npm test ")]),
+            [fine.clone(), fine.clone()]
+        );
+
+        // Each part has its own answer, also while the other one is still empty.
+        let [name, line] = &check(&[("", "claude -p \"go on\"")])[0];
+        assert_eq!(
+            name,
+            "This name is invalid: use 1-64 letters, digits, '-' and '_'"
+        );
+        assert!(
+            line.starts_with("This command starts claude, which isn't a command to save"),
+            "{line}"
+        );
+        assert!(line.contains("cliws profile add"), "{line}");
+        let [name, line] = &check(&[("dev", " ")])[0];
+        assert_eq!(
+            (name.as_str(), line.as_str()),
+            ("", "This command is empty")
+        );
+
+        // At most 4 characters of a secret, wherever it is.
+        let [name, line] = &check(&[("API_KEY=hunter2", "deploy --token=hunter2")])[0];
+        assert!(
+            name.starts_with("\"API_...\" looks like a key, token or password"),
+            "{name}"
+        );
+        assert!(
+            line.starts_with("\"--to...\" looks like a key, token or password"),
+            "{line}"
+        );
+        assert!(!format!("{name}{line}").contains("hunter2"));
+
+        // Two with the same name would save only one of them: the later one says so.
+        let taken = ["Another command has this name".to_owned(), String::new()];
+        assert_eq!(
+            check(&[("dev", "a"), ("Dev", "b"), ("dev ", "c"), ("", "d")])[..3],
+            [fine.clone(), fine, taken]
+        );
+        let empty = check(&[("", "a"), ("", "b")]);
+        assert_eq!(empty[0], empty[1], "no name yet isn't the same name");
+    }
+
+    #[test]
+    fn a_pane_does_not_repeat_the_name_of_a_command_that_looks_like_a_secret() {
+        let mut ws = Workspace::new(abs("work/api"));
+        let name = "deploy --token=hunter2";
+        ws.commands.insert(name.into(), "npm start".into());
+        ws.panes = vec![Launch::Command { name: name.into() }];
+        let err = ws.validate("api").unwrap_err().to_string();
+        assert!(err.contains("\"--to...\" looks like"), "{err}");
+        assert!(!err.contains("hunter2"), "{err}");
     }
 
     #[test]

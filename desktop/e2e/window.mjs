@@ -479,6 +479,13 @@ class Window {
     await this.waitFor('the window at its full size', () => window.innerWidth >= window.screen.availWidth);
   }
 
+  /** Give the page the size it has in a window of that size, up to `resize()`. */
+  async resize(width = 0, height = 0) {
+    if (width) await this.#send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    else await this.#send('Emulation.clearDeviceMetricsOverride');
+    await this.waitFor('the new size', (width) => !width || window.innerWidth === width, width);
+  }
+
   /** From now on the page copies into `copied()` instead of the clipboard, which is the user's. */
   async catchCopies() {
     await this.look(() => {

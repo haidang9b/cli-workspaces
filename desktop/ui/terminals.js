@@ -238,6 +238,11 @@ export class TerminalSession {
     this._workspace = name;
   }
 
+  /** What it runs has another name now (a saved command): that one starts at the next restart. */
+  setLaunch(launch) {
+    this._launch = launch;
+  }
+
   setFontSize(px) {
     const size = Number(px);
     if (!Number.isFinite(size) || size <= 0) return;

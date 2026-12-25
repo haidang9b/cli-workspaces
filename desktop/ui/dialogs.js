@@ -10,6 +10,7 @@
 // form) sits on top of it until it closes. Only the top overlay gets keys, and
 // focus can't leave it.
 
+import { createCommandList } from './commands.js';
 import { icon } from './icons.js';
 import { plural, sizeText } from './reviewparts.js';
 
@@ -21,6 +22,7 @@ const NAME_HINT = 'Letters, digits, - and _';
 const MAX_FOLDER_CHARS = 40; // same limit as the backend (config::MAX_FOLDER_CHARS)
 const TOP_LEVEL = 'None (top level)';
 const FALLBACK_ERROR = 'Something went wrong.';
+const COMMANDS_HINT = "Pick them in the workspace's menu, or in a pane of the layout below. Saving starts nothing.";
 const LAYOUT_HINT = 'Opening this workspace starts these panes. With 1 pane and Shell, it just opens a shell.';
 const MAX_PANES = 9; // sanity cap on a layout's pane count from the backend
 /** The backend's layout presets, used when overview.layouts is missing. */
@@ -305,7 +307,7 @@ export function confirmDialog({
 /**
  * Create or edit a workspace. Resolves true once `save` succeeded, false when
  * cancelled. `save` is the authority on what's valid: when it rejects, its
- * message is shown and the dialog stays open.
+ * message is shown and the dialog stays open. `checkCommands`: api.checkCommands.
  */
 export function workspaceDialog({
   overview = null,
@@ -314,13 +316,14 @@ export function workspaceDialog({
   defaultName = '',
   defaultFolder = null,
   pickFolder = null,
+  checkCommands,
   save,
 } = {}) {
   return new Promise((resolve) => {
     const icons = (Array.isArray(overview?.icons) ? overview.icons : []).filter((icon) => icon && icon.name);
     const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((color) => color && color.name);
     const layouts = layoutList(overview);
-    const launches = launchChoices(overview, existing?.commands);
+    const launches = launchChoices(overview);
     const base = `td-ws-${++nextId}`;
     const editing = Boolean(existing);
 
@@ -417,6 +420,25 @@ export function workspaceDialog({
     preview.append(previewIcon, previewName);
     body.append(group('Preview', `${base}-preview-label`, preview));
 
+    // The saved commands, before the layout, whose panes can run them.
+    const commandList = createCommandList({
+      saved: existing?.commands ?? [],
+      check: checkCommands,
+      panesRunning: (id) => paneRows.flatMap((pane, index) => (!pane.row.hidden && pane.launch().id === id ? [index + 1] : [])),
+      changed: () => {
+        offerCommands();
+        changed();
+      },
+    });
+    const commandsField = group(
+      'Commands',
+      `${base}-commands-label`,
+      ...commandList.nodes,
+      make('div', 'field-hint', COMMANDS_HINT),
+    );
+    commandsField.classList.add('commands-field');
+    body.append(commandsField);
+
     // Layout: a preset (radio group of small diagrams) and what each pane runs.
     const layoutGroup = attrs(make('div', 'layout-choices'), {
       role: 'radiogroup',
@@ -443,12 +465,17 @@ export function workspaceDialog({
     const paneRows = [];
     for (let index = 0; index < Math.max(...layouts.map((layout) => layout.panes)); index += 1) {
       const id = `${base}-pane-${index + 1}`;
-      const { select, values } = paneSelect(id, launches, savedPanes[index]);
+      const { select, launch, offer } = paneSelect(id, launches, savedPanes[index]);
       const row = make('div', 'layout-pane');
       row.append(attrs(make('label', 'layout-pane-label', `Pane ${index + 1}`), { for: id }), select);
       paneList.append(row);
-      paneRows.push({ row, select, values });
+      paneRows.push({ row, select, launch, offer });
     }
+    const offerCommands = () => {
+      const commands = commandList.commands();
+      for (const pane of paneRows) pane.offer(commands);
+    };
+    offerCommands();
     const layoutHint = make('div', 'field-hint', LAYOUT_HINT);
     const layoutField = group('Layout', `${base}-layout-label`, layoutGroup, paneList, layoutHint);
     layoutField.classList.add('layout-field');
@@ -501,7 +528,7 @@ export function workspaceDialog({
     const currentPanes = () =>
       paneRows
         .slice(0, currentLayout().panes)
-        .map((pane) => normalizeLaunch(pane.values.get(pane.select.value)));
+        .map((pane) => normalizeLaunch(pane.launch()));
 
     const nameError = () => {
       const name = nameInput.value.trim();
@@ -556,6 +583,7 @@ export function workspaceDialog({
       paneRows.forEach((pane, index) => {
         pane.row.hidden = index >= layout.panes;
       });
+      commandList.refresh();
 
       const hex = currentHex();
       if (hex) form.style.setProperty('--ws-color', hex);
@@ -643,21 +671,29 @@ export function workspaceDialog({
         color: colorName ?? normalizeHex(colorCustom.value),
         layout: currentLayout().id,
         panes: currentPanes(),
+        ...commandList.changes(),
       };
       const hadFocus = document.activeElement;
       saving = true;
       form.setAttribute('aria-busy', 'true');
       update();
       let failure = null;
+      let refused = null;
       try {
         if (typeof save !== 'function') throw new Error('Saving is not available.');
-        await save(payload);
+        refused = await commandList.refused();
+        if (!refused) await save(payload);
       } catch (error) {
         failure = errorText(error);
       }
       saving = false;
       if (closed) return;
       form.removeAttribute('aria-busy');
+      if (refused) {
+        update();
+        refused.focus(); // what is wrong is said below it
+        return;
+      }
       if (failure === null) {
         entry.close(true);
         return;
@@ -807,6 +843,7 @@ export function workspaceDialog({
 
     update();
     open(entry);
+    commandList.refresh(); // now that it's on the screen, it knows which lines don't fit
     nameInput.focus();
     if (editing) nameInput.select();
   });
@@ -1656,10 +1693,10 @@ function launchKey(launch) {
 }
 
 /**
- * What a pane can run: Shell, each tool, each profile ("Claude Code · work"), each of the workspace's
- * `commands` ([{ name }]). Ones whose tool isn't installed are disabled. [{ key, label, launch, disabled, group }]
+ * What a pane can run: Shell, each tool, each profile ("Claude Code · work"). Ones whose tool isn't
+ * installed are disabled. [{ key, label, launch, disabled, group }]. The commands come later: `paneSelect`.
  */
-function launchChoices(overview, commands) {
+function launchChoices(overview) {
   const tools = (Array.isArray(overview?.tools) ? overview.tools : []).filter((tool) => tool && tool.id);
   const profiles = (Array.isArray(overview?.profiles) ? overview.profiles : []).filter(
     (profile) => profile && profile.name && profile.tool,
@@ -1684,9 +1721,6 @@ function launchChoices(overview, commands) {
       group: 'Profiles',
     });
   }
-  for (const { name } of commands ?? []) {
-    choices.push({ launch: { kind: 'command', name }, label: name, disabled: false, group: 'Commands' });
-  }
   return choices.map((choice) => ({ ...choice, key: launchKey(choice.launch) }));
 }
 
@@ -1694,20 +1728,18 @@ function launchChoices(overview, commands) {
  * A pane's <select>, set to `saved` (Shell when there's none). The saved choice
  * stays selectable even when its tool isn't installed, and a profile, tool or
  * command that's gone gets its own "(missing …)" option, so opening and saving the
- * dialog never changes a pane by itself. `values` maps option values to launches.
+ * dialog never changes a pane by itself. Returns { select, launch, offer }:
+ * - `launch()`: what's chosen; a command has the `id` of its row in the dialog too.
+ * - `offer(commands)`: the workspace's commands as they are now, [{ id, name, settled }]. A pane goes on running
+ *   its command under another name. One whose command was missing takes a new one with its name once that is settled.
  */
 function paneSelect(id, choices, saved) {
   const select = attrs(make('select', 'layout-pane-select'), { id });
   const initial = normalizeLaunch(saved);
   const initialKey = launchKey(initial);
   const own = choices.map((choice) => (choice.key === initialKey ? { ...choice, disabled: false } : choice));
-  if (!own.some((choice) => choice.key === initialKey)) {
-    const [what, name, group] =
-      initial.kind === 'command'
-        ? ['command', initial.name, 'Commands']
-        : initial.profile
-          ? ['profile', initial.profile, 'Profiles']
-          : ['tool', initial.tool, 'Tools'];
+  if (initial.kind === 'tool' && !own.some((choice) => choice.key === initialKey)) {
+    const [what, name, group] = initial.profile ? ['profile', initial.profile, 'Profiles'] : ['tool', initial.tool, 'Tools'];
     own.push({ key: initialKey, launch: initial, label: `(missing ${what} ${name})`, disabled: false, group });
   }
   const groups = new Map();
@@ -1731,7 +1763,39 @@ function paneSelect(id, choices, saved) {
     optgroup.append(option);
   }
   select.value = initialKey;
-  return { select, values };
+
+  const launch = () => values.get(select.value) ?? initial; // a command isn't in the list before the first `offer`
+  const commandGroup = make('optgroup');
+  commandGroup.label = 'Commands';
+  let listed = '[]';
+  const offer = (commands) => {
+    const now = launch();
+    const same = (command) => (now.id ? command.id === now.id : command.settled && command.name === now.name);
+    const mine = now.kind === 'command' ? commands.find(same) : undefined;
+    const offered = commands
+      .filter((command) => command.name || command === mine)
+      .map(({ id: command, name }) => ({ key: `command ${command}`, label: name || '(no name)', launch: { kind: 'command', name, id: command } }));
+    if (now.kind === 'command' && !now.id && !mine) {
+      offered.push({ key: launchKey(now), label: `(missing command ${now.name})`, launch: now });
+    }
+    // Only a pane that isn't in the chosen layout can lose its command: then it's a shell again.
+    const commandKey = () => (mine ? `command ${mine.id}` : now.id ? 'shell' : launchKey(now));
+    const key = now.kind === 'command' ? commandKey() : select.value;
+    const names = JSON.stringify(offered.map((choice) => [choice.key, choice.label]));
+    if (names === listed && select.value === key) return; // the list may be open: leave it alone
+    listed = names;
+    for (const option of commandGroup.children) values.delete(option.value);
+    commandGroup.replaceChildren(
+      ...offered.map((choice) => {
+        values.set(choice.key, choice.launch);
+        return Object.assign(make('option', '', choice.label), { value: choice.key });
+      }),
+    );
+    if (offered.length) select.append(commandGroup);
+    else commandGroup.remove();
+    select.value = key;
+  };
+  return { select, launch, offer };
 }
 
 // ---------------------------------------------------------------------------

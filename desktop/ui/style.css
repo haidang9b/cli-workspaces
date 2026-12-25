@@ -2447,6 +2447,60 @@ body.window-inactive .window-control:not(:hover) {
   opacity: 0.55;
 }
 
+/* ---------------------------------------------- workspace form: commands */
+/* One row per saved command: its name, its line, and a button to remove it.
+   What's wrong with one goes below it. No scrolling of its own: the dialog
+   body scrolls, and one inside the other gets in the way of the wheel. */
+
+.commands-field {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.command-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-list:empty {
+  display: none;
+}
+
+.command-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.command-name {
+  flex: none;
+  width: 116px;
+}
+
+.command-line {
+  flex: 1 1 auto;
+}
+
+.command-name,
+.command-line {
+  text-overflow: ellipsis;
+}
+
+.command-remove {
+  flex: none;
+}
+
+.command-add {
+  align-self: flex-start;
+}
+
 /* ------------------------------------------------ workspace form: layout */
 /* The Layout section of the workspace dialog: a radio group of preset
    diagrams, then one "Pane N" <select> per pane. Diagram boxes are numbered

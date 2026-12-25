@@ -1,6 +1,6 @@
 # Saved commands: a pane that runs `npm run dev`
 
-Status: agreed
+Status: shipped
 Milestone: M3.6
 Written: 2026-12-25
 
@@ -59,6 +59,11 @@ Save `npm run dev` in a workspace as `dev`. It is then in the workspace's menu n
 Added while building ticket 01, not asked:
 
 - **A secret-looking name is refused too** (B4), like a variable's in a profile: `--command "API_KEY=... npm start"`, with the command's own name forgotten, would otherwise save the key. It also refuses a harmless name such as `auth`.
+
+Added while building ticket 03, not asked:
+
+- **Open tabs follow a command that gets another name in the window** (B9), as they follow their workspace. Otherwise Enter in one would say that the command doesn't exist.
+- **Two commands with one name are refused in the dialog** (B9). Saving would keep only the line of the later one.
 
 ## Where it lives
 

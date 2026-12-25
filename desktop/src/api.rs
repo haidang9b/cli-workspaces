@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use cli_workspaces::adapters::{self, ToolId};
 use cli_workspaces::config::{
-    Appearance, Backdrop, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name, folder_parent,
+    self, Appearance, Backdrop, CommandProblems, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name,
+    folder_parent,
 };
 use cli_workspaces::folders::{self, TreeRow};
 use cli_workspaces::launcher::{self, Launch};
@@ -17,7 +18,7 @@ use cli_workspaces::state::{self, State as Recent};
 use cli_workspaces::tabs::{self, RememberedTab, Returning};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
 use cli_workspaces::{color, detect, git, icon};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::window::{Color, Effect, EffectsBuilder};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -174,10 +175,15 @@ struct ProfileView {
     installed: bool,
 }
 
-#[derive(Serialize)]
-struct Named {
+#[derive(Serialize, Deserialize)]
+pub struct Named {
     name: String,
     value: String,
+}
+
+fn pairs(commands: Vec<Named>) -> Vec<(String, String)> {
+    let pair = |command: Named| (command.name, command.value);
+    commands.into_iter().map(pair).collect()
 }
 
 #[derive(Serialize)]
@@ -375,6 +381,9 @@ pub(crate) fn optional(text: Option<String>) -> Option<String> {
 /// `layout` is a layout id, or `None` to leave the saved layout as it is (none
 /// for a new workspace). `panes` go with `layout` (`None`: all shells) and are
 /// ignored without it. "single" with a shell pane removes the layout.
+///
+/// `commands` are saved commands to add or change, and `remove_commands` names of
+/// ones to remove (none for a new workspace). The others stay as they are.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn save_workspace(
@@ -387,6 +396,8 @@ pub async fn save_workspace(
     color: Option<String>,
     layout: Option<String>,
     panes: Option<Vec<Launch>>,
+    commands: Vec<Named>,
+    remove_commands: Vec<String>,
 ) -> Reply<()> {
     let paths = &desk.paths;
     let name = name.trim().to_owned();
@@ -398,6 +409,7 @@ pub async fn save_workspace(
         .transpose()
         .map_err(fail)?;
     let panes = layout.and(panes);
+    let commands = pairs(commands);
     match optional(original) {
         None => {
             let options = WorkspaceOptions {
@@ -407,6 +419,7 @@ pub async fn save_workspace(
                 color,
                 layout,
                 panes: panes.unwrap_or_default(),
+                commands,
             };
             workspaces::create(paths, &name, options).map_err(fail)?;
         }
@@ -422,6 +435,8 @@ pub async fn save_workspace(
                 color,
                 layout,
                 panes,
+                remove_commands,
+                commands,
                 ..SetOptions::default()
             };
             workspaces::update(paths, &original, options).map_err(fail)?;
@@ -431,6 +446,13 @@ pub async fn save_workspace(
         }
     }
     Ok(())
+}
+
+/// What is wrong with the commands in the workspace dialog, before it saves them: one answer
+/// for each. Never has more than 4 characters of a secret in it.
+#[tauri::command]
+pub fn check_commands(commands: Vec<Named>) -> Vec<CommandProblems> {
+    config::check_commands(&pairs(commands))
 }
 
 /// Forget a workspace. The folder itself is never touched.
