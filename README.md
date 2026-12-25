@@ -29,7 +29,7 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 - 📝 **Files next to the terminal**: browse the folder, edit code that saves itself without writing over the AI's changes, and see Markdown, tables, images, PDFs and notebooks as what they are.
 - 🔎 **Review what the AI changed**: diffs next to the terminal that refresh as the CLI works, dots on files you haven't looked at, and comments on any line. **Copy review** turns them into one text to paste into your CLI.
 - 🌿 **Git built in**: a commit graph and history, stage, commit, push and pull, and **worktrees** so several CLIs can work on one repository without touching each other's files.
-- 🕘 **Find a past conversation**: `cliws history` lists the sessions Claude Code and Gemini CLI saved, with title, age and where on disk, and `cliws resume`, or **Resume…** in the window, goes on with one. The other CLIs come next.
+- 🕘 **Find a past conversation**: `cliws history` lists the sessions Claude Code, Gemini CLI and GitHub Copilot CLI saved, with title, age and where on disk, and `cliws resume`, or **Resume…** in the window, goes on with one (not Copilot's yet). Codex CLI comes next.
 - ⌨️ **In a terminal too**: `cliws tui` is the same layout inside a terminal, for SSH or VS Code's terminal.
 - 🩺 **Doctor**: `cliws doctor` lists the CLIs you have installed, their versions and where they keep their files.
 - 🌿 **Git without leaving the window**: switch and make branches from the status bar, stash, stage single blocks or lines, merge, rebase, and settle conflicts with a click.

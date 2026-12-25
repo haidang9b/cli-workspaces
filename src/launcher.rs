@@ -261,6 +261,10 @@ pub fn resume_plan(
         "{name} can't resume a saved session with the id {:?}",
         session.id
     );
+    ensure!(
+        adapter.resumes_saved_sessions(),
+        "CLI Workspaces can't resume the saved sessions of {name} yet"
+    );
     let Some(args) = adapter.resume_spec(session) else {
         bail!("CLI Workspaces can't resume this saved session of {name}")
     };

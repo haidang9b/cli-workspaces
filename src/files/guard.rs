@@ -579,6 +579,26 @@ mod tests {
     }
 
     #[test]
+    fn a_profiles_copilot_home_is_itself_the_config_directory() {
+        let mut dir = Dir::new();
+        for file in ["config.json", "session-store.db", "settings.json"] {
+            dir.write(&format!("copilot-work/{file}"), "x");
+        }
+        dir.write("config.json", "x");
+        let mut profile = Profile::new(ToolId::Copilot);
+        let env = ("COPILOT_HOME".to_owned(), "copilot-work".to_owned());
+        profile.env.extend([env]);
+        dir.config.profiles.insert("work".to_owned(), profile);
+        let root = dir.root();
+        for refused in ["copilot-work/config.json", "copilot-work/session-store.db"] {
+            assert!(root.readable(refused).is_err(), "{refused}");
+        }
+        assert!(root.readable("copilot-work/settings.json").is_ok());
+        assert!(root.writable("copilot-work/settings.json").is_err());
+        assert!(root.writable("config.json").is_ok(), "the user's own");
+    }
+
+    #[test]
     fn a_config_directory_from_the_tools_own_variable_counts_too() {
         let mut dir = Dir::new();
         dir.write("codex/auth.json", "x");

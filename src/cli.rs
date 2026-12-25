@@ -47,10 +47,10 @@ pub enum Command {
     #[command(subcommand)]
     Folder(FolderCommand),
     /// List the conversations your CLIs saved, the most recently used first
-    /// (Claude Code's and Gemini CLI's for now)
+    /// (Claude Code's, Gemini CLI's and GitHub Copilot CLI's for now)
     History(HistoryArgs),
     /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
-    /// and with its profile
+    /// and with its profile (not GitHub Copilot CLI's yet)
     Resume(ResumeArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]

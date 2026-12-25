@@ -1,0 +1,14 @@
+id: 0c000000-0000-4000-8000-000000000001
+cwd: D:\code\shop
+git_root: D:\code\shop
+repository: example/shop
+host_type: github
+branch: main
+client_name: vscode-agent-host
+last_client_name: vscode-agent-host
+name: Fix the login test
+user_named: false
+summary_count: 0
+fork_count: 0
+created_at: 2026-03-01T10:00:00.000Z
+updated_at: 2026-03-01T10:00:21.000Z

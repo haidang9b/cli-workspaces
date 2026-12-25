@@ -81,6 +81,10 @@ impl Adapter for Gemini {
         true
     }
 
+    fn resumes_saved_sessions(&self) -> bool {
+        true
+    }
+
     /// By its whole id, which Gemini looks for among those of the directory
     /// it's started in. It takes `latest` for the newest one, and a number that
     /// is no id for a place in its list: either could be another conversation.

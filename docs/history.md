@@ -2,7 +2,7 @@
 
 # Saved sessions
 
-The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. The [desktop window](#in-the-window) has the same list under **Resume…**. For now they know **Claude Code's** and **Gemini CLI's**; the other CLIs come next.
+The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. The [desktop window](#in-the-window) has the same list under **Resume…**. For now they know **Claude Code's**, **Gemini CLI's** and **GitHub Copilot CLI's**. Those of Copilot are listed, but [can't be resumed](#github-copilot-clis) from here yet. Codex CLI's come next.
 
 ```cmd
 cliws history                        :: the newest 20
@@ -25,8 +25,8 @@ Each line has the CLI (with a [profile](#profiles) if it belongs to one), the st
 
 - **The title** is the one the CLI gave it. Without one, it's the first line of your first prompt, and without that, the id.
 - **Words** are looked for in the title, your first prompt and the path of the folder on disk. Case and accents don't matter: `da nang` finds "Đà Nẵng".
-- **Not listed**: saved sessions without a prompt from you, those of the CLI's own subagents, and runs without a person (`claude -p`, or a program that uses Claude Code). Claude Code's own list leaves those runs out too. Gemini CLI's files don't tell them apart, so its runs without a person (`gemini -p`) are listed.
-- **Where it looks**: `~/.claude`, or the folder in `CLAUDE_CONFIG_DIR` if you set that; `~/.gemini`, or `.gemini` in the folder in `GEMINI_CLI_HOME`; and the config folder of each of your [profiles](#profiles).
+- **Not listed**: saved sessions without a prompt from you, those of the CLI's own subagents, and runs without a person (`claude -p`, or a program that uses Claude Code). Claude Code's own list leaves those runs out too. Gemini CLI's files don't tell them apart, so its runs without a person (`gemini -p`) are listed. For Copilot CLI's (`copilot -p`) we couldn't check that, so they're listed too.
+- **Where it looks**: `~/.claude`, or the folder in `CLAUDE_CONFIG_DIR` if you set that; `~/.gemini`, or `.gemini` in the folder in `GEMINI_CLI_HOME`; `~/.copilot`, or the folder in `COPILOT_HOME`; and the config folder of each of your [profiles](#profiles).
 - **Long ones**: only the start and the end of a file are read. When your first prompt is very long, such as one with a big picture in it, the saved session may show its id and not be found by that prompt.
 - **How long they're kept** is up to the CLI. Claude Code deletes old ones after 30 days, unless you change `cleanupPeriodDays` in its settings, and so does Gemini CLI (`general.sessionRetention`).
 
@@ -35,7 +35,7 @@ Each line has the CLI (with a [profile](#profiles) if it belongs to one), the st
 `cliws resume 7d1f` starts the CLI's own resume (`claude --resume <id>`, `gemini --resume <id>`) in the folder on disk the saved session belongs to, wherever you are now. The CLI gets this terminal to itself, and when it exits, `cliws` exits with the same code.
 
 - **The start of the id** is enough, as `cliws history` shows it. When several start like that, it lists them with their whole ids and starts nothing.
-- **It says what's missing**, and starts nothing, when that folder on disk is gone, the CLI isn't on your PATH, or the CLI can't resume that saved session.
+- **It says what's missing**, and starts nothing, when that folder on disk is gone, the CLI isn't on your PATH, or the CLI can't resume that saved session. For Copilot's it always says that it can't resume them yet.
 - **One that changed less than a minute ago** may still be running in another terminal, and two at once would write to the same file. So it asks first; only `y` or `yes` goes on. In a script, where nobody can answer, it starts nothing.
 
 ## Profiles
@@ -53,6 +53,13 @@ A [profile](running-clis.md#profiles) with its own config folder keeps its conve
 - **Its folders on disk** are shown in lower case on Windows, as Gemini CLI saves them.
 - **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and resuming says so and starts nothing. In the window it's only under **Every folder on disk**.
 - **Not listed**: what its own list (`gemini --list-sessions`) leaves out, such as a conversation you took back completely, and long ones (over 128 KB) that an older version saved in one piece, as `.json`.
+
+## GitHub Copilot CLI's
+
+- **Resuming isn't there yet.** We had no Copilot CLI to check that `copilot --resume <id>` goes on with the right one, so `cliws resume` and **Resume…** in the window say so and start nothing, whether `copilot` is installed or not. Go on with it where you had it: in Copilot CLI or in VS Code.
+- **Conversations from VS Code are in the list too**, marked `copilot` like the others. VS Code runs some of its Copilot sessions with the same engine as Copilot CLI, and these are saved in the same folder in the same form. They're your conversations with Copilot, and this list is for finding those again, so it doesn't hide them. Chats that VS Code keeps in a place of its own aren't looked for.
+- **Not listed**: those where nothing was said yet, and those Copilot runs by itself after another one has ended.
+- **Copilot's database** (`session-store.db`) is never opened. The files of each saved session say enough.
 
 ## In the window
 

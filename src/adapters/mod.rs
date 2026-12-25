@@ -114,6 +114,13 @@ pub trait Adapter: Send + Sync {
     /// through the tool's own login flow.
     fn config_dir_var(&self) -> Option<&'static str>;
 
+    /// Whether that dir is known to hold its login too. Only then can a profile
+    /// have a `config_dir`: else two of them would look like two accounts and
+    /// be one.
+    fn config_dir_has_login(&self) -> bool {
+        self.config_dir_var().is_some()
+    }
+
     /// The tool's official env var for using another home dir, if it has one:
     /// its config dir is then in there, under its usual name.
     fn home_dir_var(&self) -> Option<&'static str> {
@@ -156,6 +163,11 @@ pub trait Adapter: Send + Sync {
 
     /// Whether `saved_sessions` knows how this tool saves them.
     fn lists_saved_sessions(&self) -> bool {
+        false
+    }
+
+    /// Whether `resume_spec` knows how this tool goes on with one.
+    fn resumes_saved_sessions(&self) -> bool {
         false
     }
 

@@ -173,6 +173,10 @@ mod tests {
             set("CLAUDE_CONFIG_DIR", "work"),
             [(ToolId::Claude, work.clone())]
         );
+        assert_eq!(
+            set("COPILOT_HOME", "work"),
+            [(ToolId::Copilot, work.clone())]
+        );
         // Gemini CLI's names a home dir, and it makes its own in there.
         assert_eq!(
             set("GEMINI_CLI_HOME", "work"),

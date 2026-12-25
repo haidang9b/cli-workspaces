@@ -18,8 +18,9 @@ const APP = path.join(TARGET, 'debug', process.platform === 'win32' ? 'cliws-app
 const TIMEOUT = 20_000;
 
 /**
- * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/` and `gemini/`
- * are where those CLIs keep their files, and `bin/` is the first place where programs are looked for (`stub`).
+ * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/`, `gemini/`
+ * and `copilot/` are where those CLIs keep their files, and `bin/` is the first place where programs are looked for
+ * (`stub`).
  */
 export async function tempHome() {
   const root = await mkdtemp(path.join(tmpdir(), 'cliws-e2e-'));
@@ -29,6 +30,7 @@ export async function tempHome() {
     projects: path.join(root, 'projects'),
     claude: path.join(root, 'claude'),
     gemini: path.join(root, 'gemini'),
+    copilot: path.join(root, 'copilot'),
     env: {}, // more variables for the window
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
     stateFile: path.join(root, 'cliws', 'data', 'state.json'),
@@ -115,6 +117,7 @@ export async function openWindow(home, { browser = 'webview' } = {}) {
       // No window ever lists the conversations of the person running the tests.
       CLAUDE_CONFIG_DIR: home.claude,
       GEMINI_CLI_HOME: home.gemini,
+      COPILOT_HOME: home.copilot,
       ...home.env,
       CLIWS_HOME: path.join(home.root, 'cliws'),
       CLIWS_LAUNCH_CWD: home.projects,

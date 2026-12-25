@@ -60,6 +60,10 @@ impl Adapter for Claude {
         true
     }
 
+    fn resumes_saved_sessions(&self) -> bool {
+        true
+    }
+
     /// It looks for the id among those of the directory it's started in first.
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>> {
         Some(vec!["--resume".into(), session.id.clone().into()])

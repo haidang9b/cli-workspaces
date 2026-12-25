@@ -86,6 +86,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   **Save as the layout of …**, or use `--pane run:dev` with `cliws ws set`. The
   command starts when you open the workspace's layout, never before. While a
   layout runs a command, it can't be removed: cliws says which pane runs it.
+- **GitHub Copilot CLI's conversations are in the list as well**, with those
+  you had in VS Code that are saved in the same place. They are only listed:
+  `cliws resume` and **Resume…** in the window can't go on with them yet, say so
+  and start nothing. A Copilot profile that sets `COPILOT_HOME` has its
+  conversations marked with it, and Files and the review panel keep the login in
+  there closed.
 
 ## 0.2.4 (2026-12-25)
 

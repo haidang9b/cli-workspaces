@@ -24,7 +24,11 @@ impl Driver {
             program: PathBuf::from(env!("CARGO_BIN_EXE_cliws")),
             args: vec![OsString::from("tui")],
             cwd: cwd.to_path_buf(),
-            env: vec![("CLIWS_HOME".into(), home.as_os_str().to_owned())],
+            env: vec![
+                ("CLIWS_HOME".into(), home.as_os_str().to_owned()),
+                // The conversations of the person running the tests are none of ours.
+                ("COPILOT_HOME".into(), home.join("copilot").into()),
+            ],
         };
         let (tx, rx) = mpsc::channel();
         let session = Session::spawn(&spec, Size::new(30, 110), None, move |event| {

@@ -53,6 +53,21 @@ async function savedByGemini({ home, dir }, { id, inside, prompt, minutes }) {
   return written(path.join(project, 'chats', `session-${time.slice(0, 16).replace(':', '-')}-${id.slice(0, 8)}.jsonl`), lines, at);
 }
 
+/** The same as GitHub Copilot CLI saves it. */
+async function savedByCopilot({ home, dir }, { id, inside, title, prompt, minutes }) {
+  const at = new Date(Date.now() - minutes * 60_000);
+  const cwd = path.join(dir, inside);
+  const session = path.join(home.copilot, 'session-state', id);
+  await mkdir(session, { recursive: true });
+  await writeFile(path.join(session, 'workspace.yaml'), `id: ${id}\ncwd: ${cwd}\nname: ${title}\n`);
+  const event = (type, data) => ({ type, data, id: 'e1', timestamp: at.toISOString(), parentId: null });
+  const lines = [
+    event('session.start', { sessionId: id, startTime: at.toISOString(), context: { cwd } }),
+    event('user.message', { content: prompt }),
+  ];
+  return written(path.join(session, 'events.jsonl'), lines, at);
+}
+
 /** Write a file of JSON lines that was last changed `at`. Resolves to its path. */
 async function written(file, lines, at) {
   await writeFile(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
@@ -68,7 +83,7 @@ const THREE = [
 
 /**
  * A window with the workspaces demo (everything), shop, twin (also shop), docs and empty, and nothing open yet.
- * `project.savedIn`: the files of `sessions`. Those with `by: savedByGemini` are Gemini CLI's.
+ * `project.savedIn`: the files of `sessions`. `by` says which CLI saved it, if not Claude Code.
  */
 function withSaved(sessions, check, profiles = []) {
   return withProject(
@@ -80,7 +95,7 @@ function withSaved(sessions, check, profiles = []) {
       also: { shop: 'shop', twin: 'shop', docs: 'docs', empty: 'empty' },
       before: async (project) => {
         project.home.env.CLIWS_LOG = 'debug';
-        for (const name of ['claude', 'gemini']) await project.home.stub(name, TITLE);
+        for (const name of ['claude', 'gemini', 'copilot']) await project.home.stub(name, TITLE);
         project.savedIn = [];
         for (const { by = savedSession, ...session } of sessions) project.savedIn.push(await by(project, session));
       },
@@ -421,6 +436,19 @@ describe('resume', { concurrency: 2 }, () => {
       const { text, tabs } = await remembered(window, home);
       assert.equal(tabs[0].panes[0].launch.tool, 'gemini');
       assert.ok(!text.includes(GUIDE) && !text.includes('Translate'), text);
+    });
+  });
+
+  test("GitHub Copilot CLI's are only listed: picking one says so and starts nothing", async () => {
+    const review = { by: savedByCopilot, id: GUIDE, inside: 'shop', title: 'Review the cart', prompt: 'look at it', minutes: 5 };
+    await withSaved([...THREE, review], async (window) => {
+      await resumeIn(window, 'shop');
+      await listed(window, 'Review the cart', 'Sửa trang Đà Nẵng', 'Fix the login test');
+      const under = await window.look(() => document.querySelector('.picker-under').textContent);
+      assert.match(under, /^copilot · /);
+      await window.click('.picker-item', 'Review the cart');
+      await statusSays(window, "can't resume the saved sessions of GitHub Copilot CLI yet");
+      assert.deepEqual(await window.tabs(), []);
     });
   });
 });

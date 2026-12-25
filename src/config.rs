@@ -231,7 +231,8 @@ pub enum ConfigError {
     )]
     LooksSecret { place: String, what: String },
     #[error(
-        "profile {profile:?}: {tool} has no known config-dir override, so `config_dir` can't be used"
+        "profile {profile:?}: a config folder of its own isn't known to give {tool} its own login, \
+         so `config_dir` can't be used"
     )]
     NoConfigDirOverride { profile: String, tool: ToolId },
     #[error("[tui] {0}")]
@@ -615,7 +616,7 @@ impl Profile {
                 return Err(secret(format!("argument {:?}", redact(arg))));
             }
         }
-        if self.config_dir.is_some() && adapter.config_dir_var().is_none() {
+        if self.config_dir.is_some() && !adapter.config_dir_has_login() {
             return Err(ConfigError::NoConfigDirOverride {
                 profile: name.to_owned(),
                 tool: self.tool,
@@ -1534,12 +1535,15 @@ mod tests {
 
     #[test]
     fn rejects_config_dir_for_tools_without_an_override() {
-        let mut p = Profile::new(ToolId::Gemini);
-        p.config_dir = Some(PathBuf::from("x"));
-        assert!(matches!(
-            p.validate("x"),
-            Err(ConfigError::NoConfigDirOverride { .. })
-        ));
+        // Copilot CLI has one, but its login may be somewhere else.
+        for tool in [ToolId::Gemini, ToolId::Copilot] {
+            let mut p = Profile::new(tool);
+            p.config_dir = Some(PathBuf::from("x"));
+            assert!(matches!(
+                p.validate("x"),
+                Err(ConfigError::NoConfigDirOverride { .. })
+            ));
+        }
     }
 
     #[test]

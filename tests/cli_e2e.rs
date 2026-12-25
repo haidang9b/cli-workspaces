@@ -40,6 +40,7 @@ impl Home {
             // On Windows the home dir can't be moved, but the CLIs' own ones can:
             // no test sees the user's own sessions.
             env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
+            env("COPILOT_HOME", self.path("copilot").into()),
             env("GEMINI_CLI_HOME", self.path("gemini").into()),
         ]
     }
@@ -125,18 +126,18 @@ impl Home {
         }
     }
 
-    /// Put a program called `name` on PATH that prints its folder, two env vars
+    /// Put a program called `name` on PATH that prints its folder, some env vars
     /// and its arguments, then exits with 7.
     fn stub(&self, name: &str) {
         let (file, script) = if cfg!(windows) {
             (
                 format!("{name}.cmd"),
-                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho home=%GEMINI_CLI_HOME%\r\necho args=%*\r\nexit /b 7\r\n",
+                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho home=%GEMINI_CLI_HOME%\r\necho copilot=%COPILOT_HOME%\r\necho args=%*\r\nexit /b 7\r\n",
             )
         } else {
             (
                 name.to_owned(),
-                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"home=$GEMINI_CLI_HOME\"\necho \"args=$*\"\nexit 7\n",
+                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"home=$GEMINI_CLI_HOME\"\necho \"copilot=$COPILOT_HOME\"\necho \"args=$*\"\nexit 7\n",
             )
         };
         let path = self.path("bin").join(file);
@@ -203,6 +204,37 @@ impl Home {
         let short: String = id.chars().take(8).collect();
         let name = format!("session-2026-03-{day:02}T10-00-{short}.jsonl");
         let file = project.join("chats").join(name);
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
+    }
+
+    /// The same as Copilot saves it. It has no title of its own when `title` is empty.
+    fn saved_by_copilot(
+        &self,
+        id: &str,
+        dir: &str,
+        prompt: &str,
+        title: &str,
+        day: u32,
+    ) -> PathBuf {
+        let session = self.path("copilot/session-state").join(id);
+        std::fs::create_dir_all(&session).unwrap();
+        let cwd = self.path("projects").join(dir);
+        let at = format!("2026-03-{day:02}T10:00:00.000Z");
+        let mut about = format!("id: {id}\ncwd: {}\n", cwd.display());
+        if !title.is_empty() {
+            about += &format!("name: {title}\n");
+        }
+        std::fs::write(session.join("workspace.yaml"), about).unwrap();
+        let event = |kind: &str, data: serde_json::Value| serde_json::json!({ "type": kind, "data": data, "id": "e1", "timestamp": at, "parentId": null });
+        let lines = [
+            event(
+                "session.start",
+                serde_json::json!({ "sessionId": id, "startTime": at, "context": { "cwd": cwd } }),
+            ),
+            event("user.message", serde_json::json!({ "content": prompt })),
+        ];
+        let file = session.join("events.jsonl");
         std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
         file
     }
@@ -808,6 +840,152 @@ fn a_session_gemini_saved_is_listed_with_the_others_and_resumed_by_its_id() {
             "{text:?} is in our files:\n{written}"
         );
     }
+}
+
+/// Keep everyone else from opening `file` until the result is dropped.
+fn closed_to_others(file: &Path) -> std::fs::File {
+    let mut options = std::fs::File::options();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let held = options.read(true).open(file).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        held.set_permissions(std::fs::Permissions::from_mode(0))
+            .unwrap();
+    }
+    assert!(std::fs::File::open(file).is_err(), "it can still be opened");
+    held
+}
+
+#[test]
+fn sessions_copilot_saved_are_listed_and_never_looked_for_in_its_database() {
+    let home = Home::new();
+    let api = home.saved_by_copilot("0c10c3d2-aaaa", "api", "the login fails\nhelp", "", 1);
+    home.saved_session("7d1f0c52-bbbb", "api", "hello", "Fix the start page", 2);
+    let guide = "Translate the guide";
+    let docs = home.saved_by_copilot("9b04e7f6-cccc", "docs", "translate it", guide, 3);
+    let unreadable = home.saved_by_copilot("dddd0000-dddd", "docs", "in use", "", 4);
+    // Opened once, and nothing said.
+    let lock = home.path("copilot/session-state/eeee0000-eeee/session.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    // Its databases, with something in them that would be listed.
+    let databases = [
+        home.path("copilot/session-store.db"),
+        home.path("copilot/session-state/0c10c3d2-aaaa/session.db"),
+    ];
+    for database in &databases {
+        std::fs::copy(&api, database).unwrap();
+    }
+    let _held: Vec<_> = databases
+        .iter()
+        .chain([&unreadable])
+        .map(|file| closed_to_others(file))
+        .collect();
+    let there = everything_in(&home.path("copilot"));
+    let before = [&api, &docs].map(|file| {
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (std::fs::read(file).unwrap(), modified)
+    });
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["copilot", "9b04e7f6", guide, "docs"],
+        ["claude", "7d1f0c52", "Fix the start page", "api"],
+        ["copilot", "0c10c3d2", "the login fails", "api"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    assert!(list.trim_end().ends_with("3 saved sessions."), "{list}");
+    let out = home
+        .cliws(&["history", "--tool", "copilot", "--project", "api", "--json"])
+        .ok()
+        .out;
+    let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let expected = serde_json::json!({
+        "total": 1,
+        "saved_sessions": [{
+            "tool": "copilot",
+            "id": "0c10c3d2-aaaa",
+            "title": "the login fails",
+            "dir": home.path("projects").join("api"),
+            "used": 1_772_359_200,
+            "profiles": [],
+        }],
+    });
+    assert_eq!(listing, expected);
+
+    for (file, (bytes, modified)) in [&api, &docs].iter().zip(&before) {
+        assert_eq!(&std::fs::read(file).unwrap(), bytes);
+        assert_eq!(&file.metadata().unwrap().modified().unwrap(), modified);
+    }
+    assert_eq!(everything_in(&home.path("copilot")), there);
+    // A file that couldn't be opened is in the log. No database is, so none was tried.
+    let written = home.everything_written();
+    assert!(written.contains("dddd0000-dddd"), "{written}");
+    for text in [".db", "eeee0000", "login", "guide", "in use"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn a_session_copilot_saved_with_a_profile_shows_it_and_resuming_starts_nothing_yet() {
+    let home = Home::new();
+    let work = home.path("copilot-work");
+    let side = home.path("copilot-side");
+    for (id, dir) in [
+        ("0c10c3d2-aaaa", Some(&work)),
+        ("5a10c3d2-bbbb", Some(&side)),
+        ("9b04e7f6-cccc", None),
+    ] {
+        let file = home.saved_by_copilot(id, "api", "the login fails", "", 1);
+        written_ago(&file, 61);
+        if let Some(dir) = dir {
+            std::fs::rename(home.path("copilot"), dir).unwrap();
+        }
+    }
+    // Two profiles that look like two accounts could have the same login.
+    let own = ["profile", "add", "own", "--tool", "copilot", "--config-dir"];
+    home.cliws(&[&own[..], &[&work.display().to_string()]].concat())
+        .refused("isn't known to give copilot its own login");
+    for (name, dir) in [("work", &work), ("side", &side)] {
+        let env = format!("COPILOT_HOME={}", dir.display());
+        home.cliws(&["profile", "add", name, "--tool", "copilot", "--env", &env])
+            .ok();
+    }
+    let list = home.cliws(&["history"]).ok().out;
+    for line in [
+        "copilot:work  0c10c3d2  ",
+        "copilot:side  5a10c3d2  ",
+        "copilot       9b04e7f6  ",
+    ] {
+        assert!(list.contains(line), "no {line:?} in:\n{list}");
+    }
+
+    // The CLI gets the same directory it is listed from.
+    home.stub("copilot");
+    let ran = home.cliws(&["run", "-p", "work"]);
+    assert_same_dir(&ran.line("copilot="), &work);
+
+    // Whether it would find the session again isn't known, installed or not.
+    let only_ours = home.path("bin").into_os_string();
+    let why = "can't resume the saved sessions of GitHub Copilot CLI yet";
+    for id in ["9b04", "0c10", "5a10c3d2-bbbb"] {
+        home.cliws(&["resume", id]).refused(why).started_nothing();
+    }
+    std::fs::remove_dir_all(home.path("bin")).unwrap();
+    home.cliws_finding(only_ours, &["resume", "9b04"])
+        .refused(why);
 }
 
 /// The paths of all there is in a directory.
