@@ -221,7 +221,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
-                 # min/max/close, window title), attention.js (when the taskbar button counts and flashes),
+                 # min/max/close, window title), attention.js (when the taskbar button counts and flashes, and
+                 # which waiting pane is next),
                  # icons.js (line SVGs built with DOM calls),
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
                  # offers them on the start screen; brings back closed ones), resume.js (Resume…: pick a saved session), style.css, the review panel

@@ -1,5 +1,6 @@
 // What the window's taskbar button says about sessions that are waiting: how many tabs, and a flash
 // when another session starts to. Only numbers go out, never a title or a line of a session.
+// And which waiting session is the next one to go to.
 
 /**
  * `show(tabs, flash)` tells the taskbar; it is called only when there is something new to say.
@@ -34,4 +35,17 @@ export function createAttention({ show, flashes }) {
       show(tabs, flash);
     },
   };
+}
+
+/**
+ * The next waiting pane as { tab, pane }, or null. It goes round the tabs from the one after `front`; `front`
+ * itself comes last. `tabs`: for each tab, what each of its panes does ('waiting', 'busy', …).
+ */
+export function nextWaiting(tabs, front) {
+  for (let step = 1; step <= tabs.length; step += 1) {
+    const tab = (front + step) % tabs.length;
+    const pane = tabs[tab].indexOf('waiting');
+    if (pane >= 0) return { tab, pane };
+  }
+  return null;
 }

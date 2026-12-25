@@ -50,7 +50,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
-| `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. No DOM |
+| `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
 | `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen; brings back closed ones (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
@@ -172,6 +172,7 @@ Sidebar items (a flat list in tree order, indented by `--depth`; both are dragga
   <span class="folder-chevron"><svg class="chevron-svg"/></span>
   <span class="folder-icon"><svg class="folder-svg"/></span>   <!-- open or closed folder -->
   <span class="folder-name">clients</span>
+  <span class="tab-badge [waiting]"></span>   <!-- "●" while the folder is closed and a workspace in it has a waiting tab -->
   <span class="folder-count">3</span>
   <button class="ws-more icon-button">⋯</button>
 </li>
@@ -179,6 +180,7 @@ Sidebar items (a flat list in tree order, indented by `--depth`; both are dragga
     aria-level="1" aria-selected="true|false" style="--depth:0; --ws-color:#3b82f6" title="D:\code\api">
   <span class="ws-icon">★</span>          <!-- empty span when there's no icon -->
   <span class="ws-name">api</span>
+  <span class="tab-badge [waiting]"></span>   <!-- "●" while one of its tabs is waiting -->
   <span class="ws-used">2h</span>
   <button class="ws-more icon-button" title="Edit or remove">⋯</button>
 </li>
@@ -525,7 +527,8 @@ files, and going to one. What is listed, in which order and what matches is deci
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
 - Title bar: the version next to "CLI Workspaces" and on the welcome screen, from `api.about()`.
-- Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
+- Every 500 ms: re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
+  active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
   Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
   window doesn't have the focus (`cliws.flashTaskbar` in localStorage turns the flash off). On `blur` the focused
   pane counts as seen for another 500 ms, because a program may draw its screen anew when it loses the focus.
@@ -533,7 +536,7 @@ files, and going to one. What is listed, in which order and what matches is deci
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
   Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
-  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
   other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R

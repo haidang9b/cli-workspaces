@@ -10,7 +10,7 @@
 // - No network, no secrets, no inline handlers (CSP).
 
 import { api } from './api.js';
-import { createAttention } from './attention.js';
+import { createAttention, nextWaiting } from './attention.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
 import { askFocus } from './focus.js';
 import { TerminalSession, setSeeThrough } from './terminals.js';
@@ -1360,7 +1360,8 @@ function folderItem(folder, depth, index) {
   more.type = 'button';
   more.tabIndex = -1;
   more.title = 'New workspace or folder here, edit or remove';
-  item.append(chevron, glyph, nameSpan('folder-name', folder.name), el('span', 'folder-count', folder.count || ''), more);
+  const badge = el('span', 'tab-badge');
+  item.append(chevron, glyph, nameSpan('folder-name', folder.name), badge, el('span', 'folder-count', folder.count || ''), more);
   return item;
 }
 
@@ -1392,7 +1393,7 @@ function workspaceItem(ws, index, depth = 0) {
     if (svg) mark.append(svg);
     item.append(mark);
   }
-  item.append(el('span', 'ws-used', ws.used || ''), more);
+  item.append(el('span', 'tab-badge'), el('span', 'ws-used', ws.used || ''), more);
   return item;
 }
 
@@ -1431,6 +1432,7 @@ function renderSidebar() {
   }
   dom.workspaceList.replaceChildren(...items);
   updateSelection();
+  paintSidebarBadges(clock());
 }
 
 /** Only the "used" times changed: update them without rebuilding the list. */
@@ -2587,6 +2589,10 @@ function tabActivity(tab, time) {
   return 'seen';
 }
 
+function waitingTabs(time) {
+  return state.tabs.filter((tab) => tabActivity(tab, time) === 'waiting');
+}
+
 function paintBadgeSpan(span, kind, title) {
   const badge = BADGES[kind] ?? BADGES.seen;
   const base = span.classList.contains('pane-badge') ? 'pane-badge' : 'tab-badge';
@@ -2611,6 +2617,18 @@ function paintBadge(element, tab, time) {
     title = `Waiting for you in pane ${which.join(', ')}`;
   }
   paintBadgeSpan(span, kind, title);
+}
+
+/** The dot on a workspace with a waiting tab, and on a closed folder for what is inside. In place, as in the tab bar. */
+function paintSidebarBadges(time) {
+  const names = new Set(waitingTabs(time).map((tab) => tab.target.workspace));
+  const workspaces = (state.overview?.workspaces ?? []).filter((ws) => names.has(ws.name));
+  const waitsIn = (folder) => workspaces.some((ws) => `${ws.folder ?? ''}/`.startsWith(`${folder}/`));
+  for (const item of dom.workspaceList.children) {
+    const { kind, name, folder } = item.dataset;
+    const dot = kind === 'folder' ? isCollapsed(folder) && waitsIn(folder) : names.has(name);
+    paintBadgeSpan(item.querySelector('.tab-badge'), dot ? 'waiting' : 'seen');
+  }
 }
 
 function paintPaneBadge(pane, time) {
@@ -2651,9 +2669,10 @@ function updateBadges() {
   if (active && active.panes.length > 1) {
     for (const pane of active.panes) paintPaneBadge(pane, time);
   }
+  paintSidebarBadges(time);
   const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);
   attention.update({
-    tabs: state.tabs.filter((tab) => tabActivity(tab, time) === 'waiting').length,
+    tabs: waitingTabs(time).length,
     sessions: new Map(panes.map((pane) => [pane.session, paneActivity(pane, time)])),
     away: !document.hasFocus(),
   });
@@ -2705,6 +2724,21 @@ function cycleTabs(delta) {
   if (!count) return;
   const from = state.active < 0 ? 0 : state.active;
   activateTab((from + delta + count) % count);
+}
+
+/** Ctrl+Shift+A: to the next waiting tab, and to the pane in it. */
+function goToWaiting() {
+  updateBadges(); // what the user is looking at has been seen by now
+  const time = clock();
+  const next = nextWaiting(state.tabs.map((tab) => tab.panes.map((pane) => paneActivity(pane, time))), state.active);
+  if (!next) {
+    showMessage('No session is waiting for you.');
+    return;
+  }
+  const tab = state.tabs[next.tab];
+  tab.focus = next.pane;
+  if (tab === activeTab()) focusTerminal();
+  else activateTab(next.tab);
 }
 
 /** Opens a one-pane tab running `launch`. */
@@ -3420,6 +3454,8 @@ function shortcutFor(event) {
         return { once: true, run: renameActiveTab };
       case 'P':
         return { once: true, run: () => jump.open() };
+      case 'A':
+        return { once: true, run: goToWaiting };
       case 'Z':
         return canRedo(event.target) ? null : { once: true, run: () => lastTabs.reopenClosed() };
       default:

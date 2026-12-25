@@ -1,6 +1,6 @@
 # Attention: notice a waiting session from outside the window
 
-Status: agreed
+Status: shipped
 Milestone: M3.2
 Written: 2026-12-25
 
@@ -44,12 +44,13 @@ All in the **window**.
 - **Flash and number, no pop-up and no sound.**
 - **Shell tabs count too**, by the same rule as the dot, which also shows when a build finishes in a shell.
 - **Ctrl+Shift+A** is the key for the next waiting tab. It was free.
+- **The next one is the first after the tab in front**, and round again (B7). That tab itself comes last, when one of its other panes waits.
 - **Half a second after leaving still counts as seen** (B4, found while building ticket 01). A program can ask its terminal to say when it loses the focus, and then draws its screen anew. Without this, every Alt+Tab away from such a program would flash 2 seconds later. The price: a session that prints its last line in that half second, without ringing the bell, doesn't flash.
 
 ## Where it lives
 
 - `desktop/ui/app.js`: `updateBadges` already knows what waits. It marks a tab as seen only while the window has the focus, so B4 follows from it.
-- `desktop/ui/attention.js`: when to flash (B1), given what every session does.
+- `desktop/ui/attention.js`: when to flash (B1) and which waiting pane is next (B7), given what every session does.
 - `desktop/src/api.rs`: one command that takes the number and whether to flash. `desktop/src/taskbar.rs` draws the number. Tauri 2.13 has `request_user_attention` and `set_overlay_icon`, so there is no new dependency. Linux and macOS get `set_badge_count`, with the number as it is.
 - The switch lives in the window's localStorage, like the text size, so `config.toml` gets no new key.
 

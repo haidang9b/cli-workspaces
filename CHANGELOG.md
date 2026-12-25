@@ -97,6 +97,10 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   that, up to ten. It's in a tab's right-click menu too. Shells start again; a
   pane that ran a CLI waits for your choice. While you type in a text field or
   a document, the key is still redo.
+- **Ctrl+Shift+A goes to the next session that's waiting for you**, in the
+  order of the tabs, and in a split tab to the right pane. Press it again for
+  the one after that. The sidebar shows the ● as well, on the workspace the
+  session is in, or on the closed folder around it.
 
 ## 0.2.4 (2026-12-25)
 
