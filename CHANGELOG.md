@@ -13,6 +13,8 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.2.3 (unreleased)
+
 ## 0.2.2 (2026-12-25)
 
 - **Files** (Ctrl+Shift+E, or the new title bar button): browse the folder of
