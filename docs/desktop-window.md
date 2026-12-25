@@ -33,6 +33,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+Shift+O | Open a folder without saving it as a workspace |
 | Ctrl+, | Settings: backdrop, opacity, default folder color, taskbar flash |
 | Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
+| Ctrl+Shift+Z | [Bring back the tab you closed last](#bringing-back-a-tab-you-closed) (while you type in a text field or a document, it's redo) |
 | Ctrl+Shift+B | Show / hide the workspaces |
 | Ctrl+Shift+E | Show / hide [Files](files.md) |
 | Ctrl+Shift+G | Show / hide the [review panel](review.md) |
@@ -48,6 +49,14 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+click on a path in the output | Open that file in [Files](files.md), at its line |
 
 Right-click in a terminal also copies the selection. In the workspace list: ↑/↓ choose, Enter opens (a workspace's menu, or a folder), → / ← open / close a folder (← on a workspace goes to its folder), F2 edits, Delete removes.
+
+## Bringing back a tab you closed
+
+**Ctrl+Shift+Z** brings back the tab you closed last, also one whose program had ended: in its place among the other tabs, with its layout and the names you gave. Press it again for the one closed before that, up to ten. **Reopen closed tab** in a tab's right-click menu does the same.
+
+It's the same tab, but not the same programs: those ended when it closed. A shell starts again. A pane that ran a CLI or a saved command comes back empty, with that first in its list, so nothing starts that you didn't choose. When the tab's folder on disk is gone, the status bar says so, and the next press brings back the one before it.
+
+Closed tabs are only kept while the window is open.
 
 ## Reopening the tabs of last time
 

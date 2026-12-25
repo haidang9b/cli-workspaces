@@ -284,3 +284,186 @@ describe('The tabs of last time', { concurrency: 3 }, () => {
     });
   });
 });
+
+/** Press the key that brings back the tab closed last. */
+const bringBack = (window) => window.press('z', { ctrl: true, shift: true });
+
+/** The names of the tabs, in order; `*`: in front. Only for tabs the user named. */
+const named = async (window) => (await window.tabs()).map((tab) => (tab.active ? '*' : '') + tab.customName);
+
+/** Wait until these are the tabs. */
+const shows = (window, ...expected) =>
+  window.waitFor(
+    `the tabs ${expected.join(' ')}`,
+    (expected) => window.cliws.tabs().map((tab) => (tab.active ? '*' : '') + tab.customName).join(' ') === expected,
+    expected.join(' '),
+  );
+
+/** For state.json: a tab in `workspace` that nothing runs in, so that closing it asks nothing. */
+const empty = (dirs, workspace, name) => ({ dir: dirs[workspace], workspace, name, layout: 'single', panes: [{}] });
+
+/** A window with empty tabs: `tabs` as { name: workspace }. The first one is in front. */
+async function openEmpty({ dirs, open, writeState }, tabs) {
+  const all = Object.entries(tabs).map(([name, workspace]) => empty(dirs, workspace, name));
+  await writeState({ workspace_used: {}, tabs: all });
+  const window = await open();
+  await offered(window, all.length);
+  await window.click('#last-tabs button', 'Reopen');
+  await window.waitFor('the tabs', (count) => window.cliws.tabs().length === count, all.length);
+  return window;
+}
+
+const closeByMouse = async (window, name) => {
+  await window.click('.tab', name, { button: 'middle' });
+  await window.waitFor(`${name} to close`, (name) => !window.cliws.tabs().some((tab) => tab.customName === name), name);
+};
+
+describe('A closed tab', { concurrency: 3 }, () => {
+  test('comes back in its place with its layout and names, by key or from the menu', async () => {
+    await withHome(async ({ open, remembers, state }) => {
+      const window = await open();
+      await start(window, 'demo', 'Shell');
+      await prompt(window, 0);
+      // A CLI, a shell next to it in a pane with a name, and a name for the tab.
+      await start(window, 'api', 'Claude Code');
+      await window.waitFor('the title the CLI set', (title) => window.cliws.tabs()[1]?.panes[0].title.includes(title), TITLE);
+      await window.press('l', { ctrl: true, shift: true });
+      await window.click('.menu-item', '2 side by side');
+      await window.click('.pane-choice', 'Shell');
+      await prompt(window, 1, 1);
+      await window.click('.pane-header', 'Shell', { count: 2 });
+      await window.type('tests');
+      await window.press('Enter');
+      await window.press('r', { ctrl: true, shift: true });
+      await window.type('review');
+      await window.press('Enter');
+      await start(window, 'docs', 'Shell');
+      await prompt(window, 2);
+      await window.click('.tab', 'review');
+      const before = ['demo [single] shell', '*api review [columns] claude, shell=tests', 'docs [single] shell'];
+      await remembers(before);
+
+      await closeTab(window);
+      await remembers(['demo [single] shell', '*docs [single] shell']);
+      const screen = (await window.tabs())[1].screen;
+      await bringBack(window);
+      await remembers(before);
+      await prompt(window, 1, 1);
+      const [, back, docs] = await window.tabs();
+      assert.equal(back.name, 'review');
+      assert.deepEqual(
+        back.panes.map(({ launch, name, running }) => [launch, name, running]),
+        [[null, '', false], ['shell', 'tests', true]],
+        'a CLI is not started again by itself',
+      );
+      const first = await window.look(() => [...document.querySelectorAll('.pane-choice-label')].find((n) => n.getClientRects().length).textContent);
+      assert.equal(first, 'Claude Code');
+      assert.equal(docs.screen, screen, 'the key is not for the program');
+      await window.screenshot('reopen-closed-tab');
+      assert.doesNotMatch(await state(), /login/, 'what a program says is not saved');
+
+      // Its program ended, and the tab was closed with the button that is there then.
+      await window.click('.tab', 'docs');
+      await window.type('exit');
+      await window.press('Enter');
+      await window.click('.exit-bar button', 'Close tab');
+      await remembers(['demo [single] shell', '*api review [columns] claude, shell=tests']);
+      await window.click('.tab', 'demo', { button: 'right' });
+      await window.waitFor('the menu to stand still', () => {
+        const menu = document.querySelector('.menu');
+        return menu && !menu.getAnimations({ subtree: true }).length;
+      });
+      await window.screenshot('reopen-closed-tab-menu');
+      await window.click('.menu-item', 'Reopen closed tab');
+      await prompt(window, 2);
+      await remembers(['demo [single] shell', 'api review [columns] claude, shell=tests', '*docs [single] shell']);
+      await window.type('echo typed-in-front');
+      await window.waitFor('the keys in the tab that came back', () => window.cliws.tabs()[2].screen.includes('typed-in-front'));
+
+      await bringBack(window);
+      await says(window, 'No closed tab to bring back.');
+      assert.equal((await window.tabs()).length, 3);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('is the last one closed, then the ones before it, up to ten', async () => {
+    await withHome(async (home) => {
+      const names = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima'];
+      const window = await openEmpty(home, Object.fromEntries(names.map((name) => [name, 'demo'])));
+      for (const name of ['Delta', 'Alfa', 'Lima', 'Echo', 'Charlie', 'Kilo', 'Bravo', 'Golf', 'Foxtrot']) await closeByMouse(window, name);
+      // One that is opened meanwhile, and closed before some that were there longer.
+      await start(window, 'docs', 'Shell');
+      await prompt(window, 3);
+      await window.press('r', { ctrl: true, shift: true });
+      await window.type('new');
+      await window.press('Enter');
+      await shows(window, 'Hotel', 'India', 'Juliett', '*new');
+      await closeByMouse(window, 'India');
+      await closeByMouse(window, 'Hotel');
+      await shows(window, 'Juliett', '*new');
+
+      await bringBack(window);
+      await shows(window, '*Hotel', 'Juliett', 'new');
+      await bringBack(window);
+      await shows(window, 'Hotel', '*India', 'Juliett', 'new');
+      // Faster than they open.
+      for (let i = 0; i < 8; i++) await bringBack(window);
+      await shows(window, '*Alfa', 'Bravo', 'Charlie', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'new');
+      await window.screenshot('reopen-closed-tabs-ten');
+      await bringBack(window); // Delta was the eleventh
+      await says(window, 'No closed tab to bring back.');
+      assert.equal((await named(window)).length, 12);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('whose directory is gone is said and is not in the way of the others', async () => {
+    await withHome(async (home) => {
+      const { dirs, remembers } = home;
+      const window = await openEmpty(home, { Alfa: 'demo', Bravo: 'docs', Charlie: 'demo', Delta: 'api' });
+      await closeByMouse(window, 'Bravo');
+      await closeByMouse(window, 'Delta');
+      // Meanwhile a directory is deleted, and a workspace removed.
+      await rm(dirs.api, { recursive: true });
+      await window.click('#workspace-list li', 'docs', { button: 'right' });
+      await window.click('.menu-item', 'Remove');
+      await window.click(SAY_YES);
+      await says(window, 'Removed workspace docs');
+
+      await bringBack(window);
+      await says(window, "A tab wasn't reopened", dirs.api);
+      assert.deepEqual(await named(window), ['*Alfa', 'Charlie']);
+      await window.screenshot('reopen-closed-tab-gone');
+      await bringBack(window);
+      await shows(window, 'Alfa', '*Bravo', 'Charlie');
+      await remembers(['demo Alfa [single] empty', '*Bravo [single] empty', 'demo Charlie [single] empty']);
+      // As with a drive that is connected again.
+      await mkdir(dirs.api);
+      await bringBack(window);
+      await shows(window, 'Alfa', 'Bravo', 'Charlie', '*Delta');
+      await remembers(['demo Alfa [single] empty', 'Bravo [single] empty', 'demo Charlie [single] empty', '*api Delta [single] empty']);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('stays closed when the key is for the text that is being typed', async () => {
+    await withHome(async (home) => {
+      const window = await openEmpty(home, { Alfa: 'demo', Bravo: 'demo' });
+      await closeByMouse(window, 'Bravo');
+      await window.press('r', { ctrl: true, shift: true });
+      await window.type('Zulu');
+      await window.press('z', { ctrl: true });
+      const typed = () => window.look(() => document.querySelector('.rename-input')?.value);
+      const undone = await typed();
+      assert.notEqual(undone, 'Zulu');
+      await bringBack(window);
+      assert.equal(await typed(), 'Zulu', 'redo');
+      await window.press('Enter');
+      await shows(window, '*Zulu');
+      await bringBack(window);
+      await shows(window, 'Zulu', '*Bravo');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+});

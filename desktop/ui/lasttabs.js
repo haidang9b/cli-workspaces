@@ -1,17 +1,20 @@
 // The tabs of last time: the window remembers its open tabs, and offers them on the start screen
 // when it opens again. Nothing is opened or started before the user clicks. What can come back of
 // a tab, and what can't, is decided in src/tabs.rs.
+// Also the tabs closed in this window, to bring back the last one with a key. Those are only in memory.
 
 import { askFocus } from './focus.js';
 import { button, el, plural } from './reviewparts.js';
 
 const PROBLEM_MS = 20000; // how long the message about what couldn't come back stays
+const CLOSED_MAX = 10; // how many closed tabs can be brought back
 
 /**
  * `root`: the element for the offer. `host`:
  * - `tabs()`: the open tabs as they're remembered: { dir, workspace, name, layout, panes: [{ launch, name }], front }
  * - `describe(tab)`: about a remembered one: { place: its workspace or directory, ran: 'api: claude + shell', symbol, hex }
- * - `open(tabs, mayFocus)`: opens what came back from api.returningTabs; resolves to how many panes couldn't start
+ * - `open(tabs, mayFocus, place)`: opens what came back from api.returningTabs, at the end or in `place` (see
+ *   `closing`); resolves to how many panes couldn't start
  * - `message(text, tone, ms)`
  */
 export function createLastTabs({ root, api, host }) {
@@ -22,6 +25,10 @@ export function createLastTabs({ root, api, host }) {
   let loaded = false;
   /** While tabs are being saved: when that's done. */
   let saving = null;
+  /** Tabs closed in this window, the last one at the end: { tab, place }. */
+  let closed = [];
+  /** Done when the closed tab asked for last is back. */
+  let turn = Promise.resolve();
 
   /** What the next start should offer: the open tabs, or without any, what is still on offer now. */
   function wanted() {
@@ -107,18 +114,60 @@ export function createLastTabs({ root, api, host }) {
     const mayFocus = askFocus();
     for (const one of root.querySelectorAll('button')) one.disabled = true;
     try {
-      const { tabs, missing } = await api.returningTabs(offer);
-      offer = missing; // a directory may be back later, as with a drive that isn't connected
+      const back = await api.returningTabs(offer);
+      offer = back.missing; // a directory may be back later, as with a drive that isn't connected
       show();
-      const failed = host.open(tabs, mayFocus);
-      const problems = [...missingText(missing), ...goneText(tabs)];
-      if (problems.length) host.message(problems.join(' '), 'warn', PROBLEM_MS);
-      const count = await failed;
-      if (count) host.message(`${plural(count, 'pane')} couldn't start. ${count === 1 ? 'It says' : 'They say'} why.`, 'warn');
+      await openReturned(back, mayFocus);
     } catch (err) {
       host.message(`Couldn't reopen the tabs: ${err?.message ?? err}`, 'bad');
       show(); // its buttons work again
     }
+  }
+
+  /** Opens what came back, and says what didn't. */
+  async function openReturned({ tabs, missing }, mayFocus, place) {
+    const failed = host.open(tabs, mayFocus, place);
+    const problems = [...missingText(missing), ...goneText(tabs)];
+    if (problems.length) host.message(problems.join(' '), 'warn', PROBLEM_MS);
+    const count = await failed;
+    if (count) host.message(`${plural(count, 'pane')} couldn't start. ${count === 1 ? 'It says' : 'They say'} why.`, 'warn');
+  }
+
+  /**
+   * The user closes `tab`, given as it's remembered. `place`: { id, left }: which tab it is, and which ones are
+   * left of it, the nearest first. It has the same id when it's back, for the `place` of others.
+   */
+  function closing(tab, place) {
+    closed = [...closed, { tab, place }].slice(-CLOSED_MAX);
+  }
+
+  /** Brings back the tab closed last, in its place. One at a time: the key can be pressed faster than they open. */
+  function reopenClosed() {
+    const mayFocus = askFocus();
+    turn = turn.then(() => bringBack(mayFocus));
+    return turn;
+  }
+
+  async function bringBack(mayFocus) {
+    const last = closed.pop();
+    if (!last) {
+      host.message('No closed tab to bring back.', 'info');
+      return;
+    }
+    try {
+      const back = await api.returningTabs([last.tab]);
+      // Its directory may be back later. Until then the tabs closed before it aren't stuck behind it.
+      if (back.missing.length) closed.unshift(last);
+      // Not waiting for its shells: the next one can come meanwhile.
+      openReturned(back, mayFocus, last.place).catch(cantOpen);
+    } catch (err) {
+      closed.push(last);
+      cantOpen(err);
+    }
+  }
+
+  function cantOpen(err) {
+    host.message(`Couldn't bring back the tab: ${err?.message ?? err}`, 'bad');
   }
 
   function missingText(missing) {
@@ -137,5 +186,5 @@ export function createLastTabs({ root, api, host }) {
     );
   }
 
-  return { load, changed, quitting };
+  return { load, changed, quitting, closing, reopenClosed };
 }

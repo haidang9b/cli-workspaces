@@ -45,7 +45,8 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 
 - **No background process that keeps programs alive**, which is how Orca does it. It would be a second program to update and debug, with CLIs running where nobody sees them.
 - **A pane that ran a CLI comes back empty with a choice** (B3), and doesn't start a new conversation right away: that is rarely what you want back.
-- **The key for Reopen closed tab is Ctrl+Shift+Z**, and it's in a tab's menu (B8). Ctrl+Shift+T, the usual one, opens a new session here.
+- **The key for Reopen closed tab is Ctrl+Shift+Z**, and it's in a tab's menu (B8). Ctrl+Shift+T, the usual one, opens a new session here. In a text field or a document, where the same key is redo, it stays redo.
+- **Closed tabs are only in memory** (B8), so closing the window forgets them. One whose directory is gone goes behind the other closed ones: they aren't stuck behind it, and it's tried again after them.
 - **Paths in `state.json` are fine for tabs too**: workspace names and recent directories are there already.
 - **`state.json` always has what the next start should offer**, so a window that is killed loses nothing: the open tabs, or with none open, the ones that are still on offer. While other tabs are open, only the window's memory has the offer (B6).
 - **A tab whose directory is gone stays on offer** (B5, B6) after the others came back, until it is forgotten: the directory may be on a drive that isn't connected.
@@ -55,7 +56,7 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 
 - `src/state.rs`: a `tabs` list in `state.json`, next to `workspace_used`. An older cliws ignores it and drops it when it next saves; only the offer is lost.
 - `src/tabs.rs`: what is remembered of a tab, and what can come back of it (B3, B5). It starts nothing.
-- `desktop/src/api.rs`: save and load it. `desktop/ui/lasttabs.js`: remembering and the offer. `desktop/ui/app.js`: reopening.
+- `desktop/src/api.rs`: save and load it. `desktop/ui/lasttabs.js`: remembering, the offer and the closed tabs. `desktop/ui/app.js`: reopening.
 
 ## Test seams
 

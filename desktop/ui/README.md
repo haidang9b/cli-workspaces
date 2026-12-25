@@ -52,7 +52,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
-| `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen (see below) |
+| `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen; brings back closed ones (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
 
 ## Backend data (from `api.js`)
@@ -396,7 +396,7 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
 
 ## lasttabs.js
 
-`createLastTabs({ root, api, host })` → `{ load, changed, quitting }`. Spec: `specs/reopen-tabs/spec.md`.
+`createLastTabs({ root, api, host })` → `{ load, changed, quitting, closing, reopenClosed }`. Spec: `specs/reopen-tabs/spec.md`.
 
 - app.js calls `load()` once at the start, `changed()` whenever a tab changed (at the end of `renderTabs`), and
   `quitting()` before `api.quit()`. `changed` saves only what differs from `state.json`, one save at a time.
@@ -405,6 +405,10 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `host.open` (`reopenTabs` in app.js); tabs whose directory is gone stay on offer. **Forget** drops it.
 - Only `rememberedTab` in app.js says what is remembered of a tab. Never a program's title: it can quote a
   conversation.
+- Closed tabs (Ctrl+Shift+Z): `closeTab` calls `closing(tab, place)` before the tab goes, and `reopenClosed()` brings
+  back the last one, one at a time. The last ten are kept, only in memory. `place` (`placeOf` in app.js) has the
+  tab's id, which it gets back, and the ids left of it: it goes right of the nearest one that is still open. One
+  whose directory is gone goes behind the others, and is tried again after them.
 
 ## jump.js
 
@@ -528,7 +532,8 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
-  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+P (the jump box), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
+  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
   other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R

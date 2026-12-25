@@ -92,6 +92,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   and start nothing. A Copilot profile that sets `COPILOT_HOME` has its
   conversations marked with it, and Files and the review panel keep the login in
   there closed.
+- **Closed a tab by mistake? Ctrl+Shift+Z brings it back**, in its place, with
+  its layout and the names you gave. Press it again for the one closed before
+  that, up to ten. It's in a tab's right-click menu too. Shells start again; a
+  pane that ran a CLI waits for your choice. While you type in a text field or
+  a document, the key is still redo.
 
 ## 0.2.4 (2026-12-25)
 

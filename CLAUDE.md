@@ -224,7 +224,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # min/max/close, window title), attention.js (when the taskbar button counts and flashes),
                  # icons.js (line SVGs built with DOM calls),
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
-                 # offers them on the start screen), resume.js (Resume…: pick a saved session), style.css, the review panel
+                 # offers them on the start screen; brings back closed ones), resume.js (Resume…: pick a saved session), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
                  # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
@@ -371,7 +371,8 @@ Gemini looks for a session only in *the project of the directory it's started in
   the black that xterm.css puts behind the canvas.
 - Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
   `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in
-  the workspace's layout; never on its own. Reopening the tabs of last time, on a click, starts only shells.
+  the workspace's layout; never on its own. Reopening the tabs of last time on a click, or a closed one with Ctrl+Shift+Z,
+  starts only shells.
   Only the focused pane is marked seen (plus every pane for a few
   seconds after the tab is shown or resized, since programs redraw), so a quiet pane with new output shows the
   waiting dot. Alt+Arrow moves between panes only in split tabs; otherwise it goes to the program.

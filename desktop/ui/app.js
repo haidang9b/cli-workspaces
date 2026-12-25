@@ -2728,11 +2728,14 @@ async function openWorkspace(name) {
   else await openTab(workspaceTarget(ws), SHELL);
 }
 
-/** A new tab in front, its panes still without content. Its `opening` ends when they have some. */
-function addTab(target, layoutId) {
+/**
+ * A new tab in front, its panes still without content. Its `opening` ends when they have some.
+ * `place`: for a closed tab that comes back, where it was (`placeOf`); otherwise it goes to the end.
+ */
+function addTab(target, layoutId, place = null) {
   const info = layoutInfo(layoutId);
   const tab = {
-    tabId: state.nextTabId++,
+    tabId: place?.id ?? state.nextTabId++,
     target: { ...target },
     // The name the user gave the tab ('' = automatic: workspace and what the program says).
     name: '',
@@ -2752,9 +2755,23 @@ function addTab(target, layoutId) {
   tab.view = createTabView(tab);
   for (let i = 0; i < info.panes; i++) tab.panes.push(createPane(tab));
   buildLayout(tab);
-  state.tabs.push(tab);
-  activateTab(state.tabs.length - 1);
+  const index = place ? indexIn(place) : state.tabs.length;
+  state.tabs.splice(index, 0, tab);
+  if (index <= state.active) state.active += 1; // the tab in front until now moved along
+  activateTab(index);
   return tab;
+}
+
+/** Where a tab is in the tab bar: { id, left: the ids of the tabs left of it, the nearest first }. */
+function placeOf(tab) {
+  const left = state.tabs.slice(0, state.tabs.indexOf(tab)).map((one) => one.tabId);
+  return { id: tab.tabId, left: left.reverse() };
+}
+
+/** The index for a tab that was in `place`: right of the nearest one on its left that is still open. */
+function indexIn({ left }) {
+  const neighbor = left.map((id) => state.tabs.findIndex((tab) => tab.tabId === id)).find((index) => index >= 0);
+  return (neighbor ?? -1) + 1;
 }
 
 /** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
@@ -2810,17 +2827,18 @@ function rememberedTab(tab) {
 /**
  * Brings back remembered tabs, as api.returningTabs answered: shells start, the other panes wait for a
  * choice, and the tab that was in front is in front again. Resolves to how many panes couldn't start.
+ * `place`: where a closed tab was, when it is the only one.
  *
  * All of them are set up before the first `await`. A terminal has to be showing while it's made, so each tab
  * shows for that moment, but nobody sees them flash by, and no key can land in the wrong one.
  */
-async function reopenTabs(returning, mayFocus) {
+async function reopenTabs(returning, mayFocus, place = null) {
   if (!returning.length) return 0;
   const elsewhere = mayFocus() ? null : document.activeElement;
   const starting = [];
   const tabs = returning.map((saved) => {
     const ws = saved.workspace ? findWorkspace(saved.workspace) : null;
-    const tab = addTab(ws ? workspaceTarget(ws) : folderTarget(saved.dir), saved.layout);
+    const tab = addTab(ws ? workspaceTarget(ws) : folderTarget(saved.dir), saved.layout, place);
     tab.name = cleanName(saved.name);
     saved.panes.forEach(({ name, start, first, gone }, i) => {
       const pane = tab.panes[i];
@@ -2888,8 +2906,9 @@ async function closeTab(tab, { ask = true } = {}) {
         ? `End ${tabTitle(tab)}? It's still running.`
         : `Close ${tab.target.name} with all its panes? ${running === 1 ? 'A session is' : `${running} sessions are`} still running.`;
     const ok = await confirmDialog({ title: 'End session', message, confirmLabel: 'End', danger: true });
-    if (!ok) return;
+    if (!ok || !state.tabs.includes(tab)) return;
   }
+  lastTabs.closing(rememberedTab(tab), placeOf(tab));
   removeTab(tab);
 }
 
@@ -3073,12 +3092,14 @@ function onTabsContextMenu(event) {
       items.push(menuItem({ label: 'Save folder as workspace…', value: 'save', separatorBefore: true }));
     }
     items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: true }));
+    items.push(menuItem({ label: 'Reopen closed tab', value: 'reopen', detail: 'Ctrl+Shift+Z' }));
     const choice = await showMenu({ anchor: at, title: tabTitle(tab), subtitle: tab.target.dir, items });
     if (!state.tabs.includes(tab)) return;
     if (choice === 'rename') startRename('tab', tab);
     else if (choice === 'auto') clearName('tab', tab);
     else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
     else if (choice === 'close') await closeTab(tab);
+    else if (choice === 'reopen') await lastTabs.reopenClosed();
   });
 }
 
@@ -3399,6 +3420,8 @@ function shortcutFor(event) {
         return { once: true, run: renameActiveTab };
       case 'P':
         return { once: true, run: () => jump.open() };
+      case 'Z':
+        return canRedo(event.target) ? null : { once: true, run: () => lastTabs.reopenClosed() };
       default:
         return null;
     }
@@ -3438,6 +3461,12 @@ function inFiles(target) {
 
 function isOtherTextField(target) {
   return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target !== dom.search;
+}
+
+/** Where Ctrl+Shift+Z is redo: a text field, or a document. */
+function canRedo(target) {
+  if (inTerminal(target)) return false; // xterm.js reads the keys in a text field
+  return target === dom.search || isOtherTextField(target) || (target instanceof Element && target.closest('.doc-body') !== null);
 }
 
 function onShortcut(event) {
