@@ -501,14 +501,22 @@ describe('Files', { concurrency: 5 }, () => {
   test('what it won\'t open, and files deleted meanwhile', async () => {
     const files = {
       '.codex/auth.json': '{"token":"sesame"}',
+      'codex-work/auth.json': '{"token":"sesame"}',
       'huge.md': Buffer.alloc(10 * 1024 * 1024 + 1, 'x\n'),
       'gone.txt': 'still here\n',
     };
-    await withProject({ files, repo: false, shell: false }, async (window, project) => {
+    // A profile that keeps Codex's login somewhere else.
+    const profiles = [{ name: 'work', tool: 'codex', env: { CODEX_HOME: 'codex-work' } }];
+    await withProject({ files, repo: false, shell: false, profiles }, async (window, project) => {
       await window.press('e', { ctrl: true, shift: true });
+      await window.click('.tree-row.dir', 'codex-work');
+      await window.click('.tree-row.file', 'auth.json');
+      await window.waitFor('why the profile\'s login stays closed', () => /codex-work\/auth\.json can hold/.test(document.body.textContent));
+      await window.click('.tree-row.dir', 'codex-work');
+      await waitForRow(window, 'auth.json', false);
       await window.click('.tree-row.dir', '.codex');
       await window.click('.tree-row.file', 'auth.json');
-      await window.waitFor('why it stays closed', () => /login/i.test(document.body.textContent));
+      await window.waitFor('why it stays closed', () => /\.codex\/auth\.json can hold/.test(document.body.textContent));
       assert.deepEqual(await window.look(() => window.cliws.documents()), []);
       await window.click('.files-find');
       await window.type('auth');
