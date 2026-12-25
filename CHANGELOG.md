@@ -13,7 +13,7 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
-## 0.2.4 (unreleased)
+## 0.2.4 (2026-12-25)
 
 - **What you type stays where you clicked.** A file or terminal that was still
   opening took the keyboard when it was ready, also when you had clicked
