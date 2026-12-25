@@ -160,7 +160,9 @@ src/
   files/         # the Files view: guard.rs (`Root`: what in a directory may be read or changed; no login files, nothing
                  #   outside), tree.rs (list, create, rename), text.rs (read, save with a stamp, line endings),
                  #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal)
-  state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders
+  state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders, the
+                 #   window's tabs. Change it through `state::update`
+  tabs.rs        # the window's tabs as remembered between runs, and what can come back of them. No program titles
   pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
                  #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
   tui/           # mod.rs: terminal setup/restore, input thread, event loop
@@ -210,7 +212,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
                  # min/max/close, window title), icons.js (line SVGs built with DOM calls),
-                 # tooltip.js (the window's own tooltips for every `title`), style.css, the review panel
+                 # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
+                 # offers them on the start screen), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
                  # prompts.js: pick from a list, ask for text), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
@@ -220,7 +223,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
 
 The app's own files (via `directories::BaseDirs`):
 - Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). Later the sync sources go in `...\cli-workspaces\shared\`.
-- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces), `logs/`, and later `backups/` and the history index.
+- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `logs/`, and later `backups/` and the history index.
 - `CLIWS_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
 
 ### The Adapter trait
@@ -354,7 +357,8 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
   the black that xterm.css puts behind the canvas.
 - Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
   `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in
-  the workspace's layout; never on its own. Only the focused pane is marked seen (plus every pane for a few
+  the workspace's layout; never on its own. Reopening the tabs of last time, on a click, starts only shells.
+  Only the focused pane is marked seen (plus every pane for a few
   seconds after the tab is shown or resized, since programs redraw), so a quiet pane with new output shows the
   waiting dot. Alt+Arrow moves between panes only in split tabs; otherwise it goes to the program.
 - After a page reload the old sessions are unreachable, so the UI calls `reset_sessions` at start.
@@ -438,5 +442,5 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M2.7 Files** (done): `files/` and the desktop Files view: tree, search, editor, viewers. Spec: `specs/files/spec.md`. Not in the CLI or TUI. Left out on purpose: anything that runs a file, goes online or types into a session (format on save, notebook kernels, remote pictures, "send to CLI"), and language servers.
 - **M2.8 Git operations** (done): branches (from the status bar too), stash, merge / rebase / cherry-pick / revert with conflicts, blocks and lines, undo, sync, tags, remotes. Spec: `specs/git-operations/spec.md`. Not in the CLI or TUI. Left out on purpose: force push, amend, `branch -D`, fetching on a timer, cloning.
 - **M3 Session history**: adapters list saved sessions as `SavedSession` (tool, directory, last used, title, first prompt, id), plus `history <query>`, `resume <id>`, and a **Resume…** list (desktop and TUI) that opens the resumed session in a new tab. No index on disk. Spec: `specs/saved-sessions/spec.md`.
-- **M3.1-M3.6** (draft specs with tickets, each still to be settled with the user), in this order: reopen the last tabs on a click (`specs/reopen-tabs/`), notice a waiting session from outside the window (`specs/attention/`), copy the files git ignores into a new worktree (`specs/worktree-files/`), one box to jump to a tab, workspace or file (`specs/jump/`), search the output and open the paths in it (`specs/terminal-find/`), saved commands as panes (`specs/saved-commands/`). Left out on purpose: a background process that keeps programs alive after the window closes, reading usage limits with a CLI's login, hooks in a CLI's settings.
+- **M3.1-M3.6** (agreed specs with tickets; `/next` shows how far each is): reopen the last tabs on a click (`specs/reopen-tabs/`), notice a waiting session from outside the window (`specs/attention/`), copy the files git ignores into a new worktree (`specs/worktree-files/`), one box to jump to a tab, workspace or file (`specs/jump/`), search the output and open the paths in it (`specs/terminal-find/`), saved commands as panes (`specs/saved-commands/`). Left out on purpose: a background process that keeps programs alive after the window closes, reading usage limits with a CLI's login, hooks in a CLI's settings.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

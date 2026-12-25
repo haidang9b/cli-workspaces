@@ -43,4 +43,15 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 
 Right-click in a terminal also copies the selection. In the workspace list: ↑/↓ choose, Enter opens (a workspace's menu, or a folder), → / ← open / close a folder (← on a workspace goes to its folder), F2 edits, Delete removes.
 
-Closing the window ends the programs in its tabs, so it asks first while any are still running. Claude Code saves conversations as it goes, so `claude --resume` brings one back.
+## Reopening the tabs of last time
+
+Closing the window ends the programs in its tabs, so it asks first while any are still running. The tabs themselves are remembered, also when the window crashed or the computer restarted. The next time the window opens, the start screen lists them:
+
+- **Reopen 4 tabs** brings them back in the same order, with their layouts and the names you gave them, and the tab you were in in front. Shells start again. A pane that ran a CLI comes back empty, with that CLI first in its list: press **1** to start it. That's a new conversation; Claude Code saves conversations as it goes, so `claude --resume` brings the old one back.
+- **Forget them** removes the offer.
+
+Nothing opens or starts until you click. If you open something else first, the offer is still there when you close it, unless you close the window with other tabs open: then those are remembered instead. With two windows open, it's mostly the one you close last.
+
+A tab whose folder on disk is gone isn't opened, and stays on offer until you forget it, in case the folder is on a drive that isn't connected. A pane that ran a CLI with a profile that is gone comes back empty. The status bar says which.
+
+What is remembered: each tab's folder and workspace, its layout, what each pane ran, and names you gave. Never what was on the screen, or what a program said it was doing. It's in `state.json`, see [Files and settings](configuration.md).

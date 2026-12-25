@@ -16,6 +16,7 @@ import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
 import { createReview } from './review.js';
+import { createLastTabs } from './lasttabs.js';
 import { initTooltips, setTip } from './tooltip.js';
 
 // ---------------------------------------------------------------------------
@@ -176,6 +177,22 @@ const review = createReview({
       dom.toggleFiles.setAttribute('aria-expanded', String(view === 'files'));
       dom.toggleReview.setAttribute('aria-expanded', String(view !== null && view !== 'files'));
     },
+  },
+});
+
+/** The tabs of last time: remembering the open ones, and the offer on the start screen (lasttabs.js). */
+const lastTabs = createLastTabs({
+  root: byId('last-tabs'),
+  api,
+  host: {
+    message: (text, tone, ms) => showMessage(text, tone, ms),
+    tabs: () => state.tabs.map(rememberedTab),
+    describe(tab) {
+      const ws = tab.workspace ? findWorkspace(tab.workspace) : null;
+      const target = ws ? workspaceTarget(ws) : targetForDir(tab.dir);
+      return { place: target.name, ran: tabLaunches({ target, panes: tab.panes }), symbol: target.symbol, hex: target.hex };
+    },
+    open: reopenTabs,
   },
 });
 
@@ -1933,6 +1950,8 @@ function createPane(tab) {
     pickerTitle: null,
     session: null,
     launch: null,
+    // In a reopened tab: the CLI that ran here, first in the list. Nothing starts it but the user.
+    before: null,
     programTitle: '',
     // The name the user gave the pane ('' = none). It stays when what runs in the pane changes.
     name: '',
@@ -2043,8 +2062,7 @@ function showPicker(pane) {
   if (pane.error) picker.append(el('div', 'pane-picker-error', pane.error));
 
   const list = el('div', 'pane-picker-list');
-  const overview = state.overview ?? normalizeOverview({});
-  launchItems(overview).forEach((item, i) => {
+  pickerItems(pane).forEach((item, i) => {
     const button = el('button', item.separatorBefore ? 'pane-choice separated' : 'pane-choice');
     button.type = 'button';
     button.disabled = Boolean(item.disabled);
@@ -2061,6 +2079,19 @@ function showPicker(pane) {
   pane.box.append(picker);
   pane.content = picker;
   paintPaneHeader(pane);
+}
+
+/** What an empty pane offers: the Open menu's items, with the CLI that ran in a reopened pane first. */
+function pickerItems(pane) {
+  const items = launchItems(state.overview ?? normalizeOverview({}));
+  const at = pane.before ? items.findIndex((item) => launchLabel(item.value) === launchLabel(pane.before)) : -1;
+  if (at > 0) {
+    const [ran] = items.splice(at, 1);
+    if (ran.separatorBefore && items[at]) items[at].separatorBefore = true;
+    items[0].separatorBefore = true;
+    items.unshift({ ...ran, separatorBefore: false, detail: ran.detail || 'ran here' });
+  }
+  return items;
 }
 
 function onPickerKey(event, list) {
@@ -2174,6 +2205,7 @@ async function closePane(pane, { ask = true } = {}) {
     if (!ok || !tab.panes.includes(pane)) return;
   }
   pane.error = '';
+  pane.before = null;
   showPicker(pane);
   renderTabs();
   if (activeTab() === tab && tab.panes[tab.focus] === pane) focusPane(tab, tab.focus);
@@ -2450,6 +2482,7 @@ function renderTabs() {
   const active = activeTab();
   const element = active ? tabElementFor(active) : null;
   if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  lastTabs.changed(); // whatever is remembered of a tab, changing it ends up here
 }
 
 function paneActivity(pane, time) {
@@ -2522,6 +2555,11 @@ function updateBadges() {
       if (pane.session && (i === active.focus || justShown)) quietly(() => pane.session.markSeen(time));
     });
   }
+  // What reopened tabs print first is no news, also behind the tab in front.
+  for (const tab of state.tabs) {
+    if (time - tab.reopenedAt >= SHOWN_SEEN_MS) continue;
+    for (const pane of tab.panes) quietly(() => pane.session?.markSeen(time));
+  }
   for (const element of dom.tabs.children) {
     const tab = tabFor(element);
     if (tab) paintBadge(element, tab, time);
@@ -2592,10 +2630,8 @@ async function openWorkspace(name) {
   else await openTab(workspaceTarget(ws), SHELL);
 }
 
-/** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
-async function openLayoutTab(target, layoutId, launches) {
-  if (folderMissing(target)) return;
-  const previous = activeTab();
+/** A new tab in front, its panes still without content. Its `opening` ends when they have some. */
+function addTab(target, layoutId) {
   const info = layoutInfo(layoutId);
   const tab = {
     tabId: state.nextTabId++,
@@ -2611,6 +2647,7 @@ async function openLayoutTab(target, layoutId, launches) {
     closed: false,
     opening: true,
     shownAt: 0,
+    reopenedAt: 0,
     fitTimer: 0,
   };
   tab.view = createTabView(tab);
@@ -2618,6 +2655,14 @@ async function openLayoutTab(target, layoutId, launches) {
   buildLayout(tab);
   state.tabs.push(tab);
   activateTab(state.tabs.length - 1);
+  return tab;
+}
+
+/** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
+async function openLayoutTab(target, layoutId, launches) {
+  if (folderMissing(target)) return;
+  const previous = activeTab();
+  const tab = addTab(target, layoutId);
 
   const wanted = tab.panes.map((_, i) => (isLaunch(launches[i]) ? launches[i] : SHELL));
   const results = await Promise.allSettled(tab.panes.map((pane, i) => startPane(pane, wanted[i])));
@@ -2646,6 +2691,65 @@ async function openLayoutTab(target, layoutId, launches) {
   if (activeTab() === tab && !isDialogOpen()) focusPane(tab, tab.focus);
   // The backend marked the workspace as used: refresh the recent-first order.
   if (target.workspace) run(refreshOverview);
+}
+
+/**
+ * A tab as it's remembered (RememberedTab in src/tabs.rs): what the user set up, and never what a program
+ * says it's doing, because that can quote a conversation.
+ */
+function rememberedTab(tab) {
+  return {
+    dir: tab.target.dir,
+    workspace: tab.target.workspace,
+    name: tab.name,
+    layout: tab.layout,
+    panes: tab.panes.map((pane) => ({ launch: pane.launch ?? pane.before, name: pane.name })),
+    front: tab === activeTab(),
+  };
+}
+
+/**
+ * Brings back remembered tabs, as api.returningTabs answered: shells start, the other panes wait for a
+ * choice, and the tab that was in front is in front again. Resolves to how many panes couldn't start.
+ *
+ * All of them are set up before the first `await`. A terminal has to be showing while it's made, so each tab
+ * shows for that moment, but nobody sees them flash by, and no key can land in the wrong one.
+ */
+async function reopenTabs(returning, mayFocus) {
+  if (!returning.length) return 0;
+  const elsewhere = mayFocus() ? null : document.activeElement;
+  const starting = [];
+  const tabs = returning.map((saved) => {
+    const ws = saved.workspace ? findWorkspace(saved.workspace) : null;
+    const tab = addTab(ws ? workspaceTarget(ws) : folderTarget(saved.dir), saved.layout);
+    tab.name = cleanName(saved.name);
+    saved.panes.forEach(({ name, start, first, gone }, i) => {
+      const pane = tab.panes[i];
+      if (!pane) return;
+      pane.name = cleanName(name);
+      if (start) {
+        starting.push(startPane(pane, start));
+        return;
+      }
+      pane.before = first;
+      if (gone) pane.error = `A CLI ran here with the profile ${gone}, which is gone.`;
+      showPicker(pane);
+    });
+    tab.reopenedAt = clock();
+    return tab;
+  });
+  const front = tabs[Math.max(0, returning.findIndex((saved) => saved.front))];
+  activateTab(state.tabs.indexOf(front));
+  elsewhere?.focus({ preventScroll: true });
+
+  const results = await Promise.allSettled(starting);
+  for (const tab of tabs) {
+    tab.opening = false;
+    tab.reopenedAt = clock();
+  }
+  if (activeTab() === front && !isDialogOpen() && mayFocus()) focusPane(front, front.focus);
+  run(refreshOverview); // the backend marked their workspaces as used
+  return results.filter((result) => result.status === 'rejected').length;
 }
 
 /** Removes a tab right away (ends its sessions). */
@@ -3273,11 +3377,15 @@ function onWindowFocus() {
 async function onConfirmQuit(running) {
   if (state.quitAsking) return;
   state.quitAsking = true;
+  const quit = async () => {
+    await lastTabs.quitting();
+    await api.quit();
+  };
   try {
     const count = Number(running) || 0;
     const unsaved = await review.flush();
     if (!count && !unsaved) {
-      await api.quit();
+      await quit();
       return;
     }
     const why = [];
@@ -3301,7 +3409,7 @@ async function onConfirmQuit(running) {
       confirmLabel: 'Quit',
       danger: true,
     });
-    if (ok) await api.quit();
+    if (ok) await quit();
   } catch (err) {
     showMessage(`Couldn't quit: ${errorText(err)}`, 'bad');
   } finally {
@@ -3423,6 +3531,7 @@ async function start() {
       updateSelection();
     }
   }
+  await lastTabs.load();
   wireEvents();
   startTimers();
   refreshGit();

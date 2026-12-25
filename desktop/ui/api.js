@@ -40,6 +40,20 @@ export const api = {
   /** Forget a folder from the recently opened ones (the folder itself is untouched). */
   forgetDir: (dir) => invoke('forget_dir', { dir }),
 
+  /** The tabs that were open last time: [{ dir, workspace, name, layout, panes: [{ launch, name }], front }]. */
+  rememberedTabs: () => invoke('remembered_tabs'),
+
+  /** Remember these tabs in place of the ones from before. Names the user gave only, never a program's title. */
+  rememberTabs: (tabs) => invoke('remember_tabs', { tabs }),
+
+  /**
+   * What can come back of remembered tabs, as things are now; it opens nothing. { tabs, missing }:
+   * tabs: [{ dir, workspace, name, layout, front, panes: [{ name, start, first, gone }] }], with for each pane the
+   * launch to start (only ever a shell), or for one that comes back empty the launch to list first, or the profile
+   * that is gone. missing: the tabs whose directory is gone, as they were given.
+   */
+  returningTabs: (tabs) => invoke('returning_tabs', { tabs }),
+
   /** Show a backdrop ('none' | 'mica' | 'acrylic') now, without saving it. */
   previewBackdrop: (backdrop) => invoke('preview_backdrop', { backdrop }),
 

@@ -24,6 +24,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   folder on disk that conversation belongs to, wherever you are. The start of
   its id is enough. When something is missing, it says what and starts nothing,
   and it asks first when the conversation may still be running somewhere.
+- **Get your tabs back.** The window remembers which tabs were open, and the
+  next time it opens, the start screen offers **Reopen 4 tabs**: in the same
+  order, with their layouts and the names you gave them. Nothing opens until
+  you click. Shells start again; a pane that ran a CLI comes back empty with
+  that CLI first in its list, so no new conversation starts by itself. It works
+  after a crash too. What a program said it was doing is never saved.
 
 ## 0.2.4 (2026-12-25)
 

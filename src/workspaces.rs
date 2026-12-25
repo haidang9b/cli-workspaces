@@ -598,10 +598,7 @@ pub fn mark_used(paths: &Paths, name: &str) {
 /// Load, change and save `state.json`. The recent list is a convenience, so
 /// a failure is logged rather than failing the command.
 fn update_state(paths: &Paths, change: impl FnOnce(&mut State)) {
-    let path = paths.state_file();
-    let mut state = State::load(&path);
-    change(&mut state);
-    if let Err(err) = state.save(&path) {
+    if let Err(err) = state::update(&paths.state_file(), change) {
         tracing::warn!(%err, "couldn't save workspace state");
     }
 }

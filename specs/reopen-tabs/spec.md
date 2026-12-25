@@ -1,10 +1,10 @@
 # Reopen tabs: get the last tabs back
 
-Status: draft
+Status: agreed
 Milestone: M3.1 (after M3)
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer. Decided on 2026-12-25: programs end when the window closes, and tabs come back only on a click.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview. Decided the same day: programs end when the window closes, and tabs come back only on a click.
 
 ## Problem
 
@@ -44,17 +44,24 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 ## Decisions
 
 - **No background process that keeps programs alive**, which is how Orca does it. It would be a second program to update and debug, with CLIs running where nobody sees them.
+- **A pane that ran a CLI comes back empty with a choice** (B3), and doesn't start a new conversation right away: that is rarely what you want back.
+- **The key for Reopen closed tab is Ctrl+Shift+Z**, and it's in a tab's menu (B8). Ctrl+Shift+T, the usual one, opens a new session here.
+- **Paths in `state.json` are fine for tabs too**: workspace names and recent directories are there already.
+- **`state.json` always has what the next start should offer**, so a window that is killed loses nothing: the open tabs, or with none open, the ones that are still on offer. While other tabs are open, only the window's memory has the offer (B6).
+- **A tab whose directory is gone stays on offer** (B5, B6) after the others came back, until it is forgotten: the directory may be on a drive that isn't connected.
+- **With two windows open at once** (nothing prevents it), there is still one list. It is the one of the window whose tabs changed last. A window that asks before it quits, because something still runs in it, saves its tabs once more then, so mostly the window that is closed last is remembered. A second window offers the tabs that are open in the first; reopening them opens them twice.
 
 ## Where it lives
 
 - `src/state.rs`: a `tabs` list in `state.json`, next to `workspace_used`. An older cliws ignores it and drops it when it next saves; only the offer is lost.
-- `desktop/src/api.rs`: save and load it. `desktop/ui/app.js`: the offer and reopening.
+- `src/tabs.rs`: what is remembered of a tab, and what can come back of it (B3, B5). It starts nothing.
+- `desktop/src/api.rs`: save and load it. `desktop/ui/lasttabs.js`: remembering and the offer. `desktop/ui/app.js`: reopening.
 
 ## Test seams
 
 | Seam | Covers |
 |---|---|
-| Core functions (`state`) | B1, B4, B9 |
+| Core functions (`state`, `tabs`) | B1, B3, B4, B5, B9 |
 | End to end, window: open a split tab and a renamed one, close the window, open it again, reopen | B1, B2, B3, B5, B6 |
 | End to end, window: close a tab, bring it back | B8 |
 | End to end, window: resume in a pane that ran a stub CLI | B7 |
@@ -66,6 +73,4 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 
 ## Open questions
 
-1. **Panes that ran a CLI** come back empty with a choice, instead of starting a new conversation right away? → Yes: a new conversation is rarely what you want back.
-2. **The key for Reopen closed tab.** Ctrl+Shift+T, the usual one, opens a new session here. → Ctrl+Shift+Z, and in a tab's menu.
-3. **Paths in `state.json`.** Workspace names and recent directories are there already. Fine for tabs too? → Yes.
+None.

@@ -25,21 +25,42 @@ export async function tempHome() {
     root,
     projects: path.join(root, 'projects'),
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
+    stateFile: path.join(root, 'cliws', 'data', 'state.json'),
+    /** A stand-in for a CLI, found before the real one. It sets the terminal's title to `title` and waits for a key. */
+    async stub(name, title) {
+      const windows = process.platform === 'win32';
+      const file = path.join(root, 'bin', windows ? `${name}.cmd` : name);
+      await mkdir(path.dirname(file), { recursive: true });
+      const script = windows
+        ? `@echo off\r\ntitle ${title}\r\necho stub ${name}\r\npause >nul\r\n`
+        : `#!/bin/sh\nprintf '\\033]0;${title}\\007'\necho stub ${name}\nread key\n`;
+      await writeFile(file, script, { mode: 0o755 });
+    },
     // WebView2 lets go of its files a moment after the window has closed.
     remove: () => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
   };
 }
 
-/** Open the window on `home`. Close it with `window.stop()` (in a `finally`). */
-export async function openWindow(home) {
+/** The PATH with the stubs of `home` first. */
+function withStubs(home) {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+  return { [key]: [path.join(home.root, 'bin'), process.env[key]].join(path.delimiter) };
+}
+
+/**
+ * Open the window on `home`. Close it with `window.stop()` (in a `finally`).
+ * `browser`: another name for a second window that is open at the same time.
+ */
+export async function openWindow(home, { browser = 'webview' } = {}) {
   if (!existsSync(APP)) throw new Error(`${APP} isn't built; run: build.cmd e2e`);
-  const webview = path.join(home.root, 'webview');
+  const webview = path.join(home.root, browser);
   await rm(path.join(webview, 'EBWebView', 'DevToolsActivePort'), { force: true });
   const child = spawn(APP, [], {
     cwd: home.projects,
     stdio: 'ignore',
     env: {
       ...process.env,
+      ...withStubs(home),
       CLIWS_HOME: path.join(home.root, 'cliws'),
       CLIWS_LAUNCH_CWD: home.projects,
       WEBVIEW2_USER_DATA_FOLDER: webview,

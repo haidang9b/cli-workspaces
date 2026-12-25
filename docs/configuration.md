@@ -5,7 +5,7 @@
 | What | Where (Windows) |
 |---|---|
 | Config: profiles and workspaces | `%APPDATA%\cli-workspaces\config.toml` (`cliws config path` prints it) |
-| Recently used workspaces and recently opened folders | `%LOCALAPPDATA%\cli-workspaces\state.json` |
+| Recently used workspaces, recently opened folders, and the window's tabs, to [reopen them](desktop-window.md#reopening-the-tabs-of-last-time) | `%LOCALAPPDATA%\cli-workspaces\state.json` |
 | Logs (7 days kept) | `%LOCALAPPDATA%\cli-workspaces\logs\` |
 
 `config.toml` is safe to edit by hand; CLI Workspaces keeps your comments and layout when it saves:

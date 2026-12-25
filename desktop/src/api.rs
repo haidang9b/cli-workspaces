@@ -14,6 +14,7 @@ use cli_workspaces::layout::Layout;
 use cli_workspaces::paths::{self, Paths};
 use cli_workspaces::pty::Size;
 use cli_workspaces::state::{self, State as Recent};
+use cli_workspaces::tabs::{self, RememberedTab, Returning};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
 use cli_workspaces::{color, detect, git, icon};
 use serde::Serialize;
@@ -497,10 +498,32 @@ pub async fn remove_folder(desk: State<'_, Desktop>, path: String) -> Reply<Remo
 /// Forget a folder from the recently opened ones. The folder itself is untouched.
 #[tauri::command]
 pub async fn forget_dir(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
-    let path = desk.paths.state_file();
-    let mut recent = Recent::load(&path);
-    recent.forget_dir(&dir);
-    recent.save(&path).map_err(fail)
+    state::update(&desk.paths.state_file(), |recent| recent.forget_dir(&dir)).map_err(fail)
+}
+
+/// The tabs that were open last time, for the window to offer.
+#[tauri::command]
+pub async fn remembered_tabs(desk: State<'_, Desktop>) -> Reply<Vec<RememberedTab>> {
+    Ok(Recent::load(&desk.paths.state_file()).tabs)
+}
+
+/// Remember the tabs that are open now, in place of the ones from before.
+#[tauri::command]
+pub async fn remember_tabs(desk: State<'_, Desktop>, tabs: Vec<RememberedTab>) -> Reply<()> {
+    state::update(&desk.paths.state_file(), |state| state.tabs = tabs).map_err(fail)
+}
+
+/// What can come back of `tabs` as things are now. Opens and starts nothing.
+#[tauri::command]
+pub async fn returning_tabs(
+    desk: State<'_, Desktop>,
+    tabs: Vec<RememberedTab>,
+) -> Reply<Returning> {
+    let config = Config::load(&desk.paths.config_file()).map_err(fail)?;
+    // A directory on a network drive can take a while to answer.
+    tauri::async_runtime::spawn_blocking(move || tabs::returning(&config, tabs))
+        .await
+        .map_err(fail)
 }
 
 /// Show `backdrop` behind the window now, without saving it (the settings
@@ -675,10 +698,8 @@ pub async fn open_session(
 /// Record a folder opened without a workspace, for "recent folders". A
 /// convenience: failures are only logged.
 fn remember_dir(paths: &Paths, dir: &str) {
-    let path = paths.state_file();
-    let mut recent = Recent::load(&path);
-    recent.touch_dir(dir, state::now());
-    if let Err(err) = recent.save(&path) {
+    let opened = |recent: &mut Recent| recent.touch_dir(dir, state::now());
+    if let Err(err) = state::update(&paths.state_file(), opened) {
         tracing::warn!(%err, "couldn't save recent folders");
     }
 }

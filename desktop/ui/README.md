@@ -47,6 +47,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
+| `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
 
 ## Backend data (from `api.js`)
@@ -101,6 +102,8 @@ These come from the project's CLAUDE.md and are not optional.
   rename / move + recolor); `api.removeFolder(path)` → `{ workspaces, folders, into }` (contents move up).
 - `api.forgetDir(dir)`: drop a folder from `recentDirs`. The backend records a folder there whenever a session
   starts without a workspace.
+- `api.rememberedTabs()`, `api.rememberTabs(tabs)`: the window's tabs in `state.json`, as `RememberedTab` in
+  `src/tabs.rs`. `api.returningTabs(tabs)`: what can come back of them now; it opens and starts nothing.
 - `api.previewBackdrop(backdrop)` shows a backdrop without saving; `api.saveAppearance({ folderColor, backdrop,
   opacity })` saves `[appearance]` and shows the backdrop.
 - Errors from `invoke` are plain strings, ready to show to the user.
@@ -131,7 +134,8 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
     main#main            flex column
       #tabbar.tabbar > #tabs.tabs (role=tablist), button#new-tab.icon-button "+"
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
-        #welcome.welcome (h1, p#welcome-text, p.welcome-keys with <kbd>, p.welcome-note)
+        #welcome.welcome (h1, p#welcome-text, section#last-tabs.last-tabs [hidden], p.welcome-keys with <kbd>,
+                          p.welcome-note)
         …one .terminal-pane per tab, appended by app.js
     aside#review.review [hidden] [.wide]   filled by review.js; body.review-open gives it a grid column
     footer#statusbar.statusbar > #status-left.status-left, #status-right.status-right
@@ -359,10 +363,22 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   list beside the diff from 900px.
 - Everything from git is untrusted text: `textContent` only.
 
+## lasttabs.js
+
+`createLastTabs({ root, api, host })` → `{ load, changed, quitting }`. Spec: `specs/reopen-tabs/spec.md`.
+
+- app.js calls `load()` once at the start, `changed()` whenever a tab changed (at the end of `renderTabs`), and
+  `quitting()` before `api.quit()`. `changed` saves only what differs from `state.json`, one save at a time.
+- What is saved is what the next start should offer: the open tabs, or with none open, what is still on offer.
+- The offer is drawn when it changes, never on a timer. **Reopen** asks `api.returningTabs`, then calls
+  `host.open` (`reopenTabs` in app.js); tabs whose directory is gone stay on offer. **Forget** drops it.
+- Only `rememberedTab` in app.js says what is remembered of a tab. Never a program's title: it can quote a
+  conversation.
+
 ## app.js (agent C)
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
-  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, programTitle, error }`),
+  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, before, programTitle, error }`),
   active index, selected workspace name, font size (localStorage `cliws.fontSize`, default 14, 9-28),
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
@@ -415,8 +431,8 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `dblclick` comes), its right-click menu, or Ctrl+Shift+R; double-click or right-click a pane header for a pane.
   An `input.rename-input` replaces the title in place (`state.renaming`; `renderTabs` moves it, with its text and
   caret, across rebuilds). Enter or blur keeps (unchanged text keeps the tab automatic), Esc cancels, empty = the
-  automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live in memory on
-  the tab or pane and survive restarts of its program. Nothing is sent to the session.
+  automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live on the tab or
+  pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
   workspace (with icon) → then the Open menu for that folder.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
@@ -430,6 +446,9 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   picker that says why. Split tabs show a `.pane-header` per pane (number, label = the pane's name or
   "Shell"/"Claude Code · work", dim `.pane-title` = its program's tidied title, badge, ×); × ends that pane's
   session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close pane" there.
+- Reopening tabs (`reopenTabs`): all of them are built in one go, before anything is waited for, so none flashes
+  by. A pane gets a shell, or a picker with `pane.before`, the CLI that ran there, on top. The first output of
+  reopened tabs counts as seen.
 - Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
   <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
   A smaller layout drops empty panes first, then ended ones, then the last ones, asking before ending any.

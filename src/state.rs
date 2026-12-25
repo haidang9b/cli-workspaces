@@ -9,10 +9,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::tabs::{self, RememberedTab};
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
@@ -23,6 +26,14 @@ pub struct State {
     /// Only the `MAX_RECENT_DIRS` most recent are kept.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dir_used: BTreeMap<String, u64>,
+    /// The window's tabs, in order: open now, or when it was closed last.
+    /// One that can't be read is left out.
+    #[serde(
+        default,
+        deserialize_with = "tabs::readable",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tabs: Vec<RememberedTab>,
 }
 
 /// How many folders opened without a workspace are remembered.
@@ -122,6 +133,17 @@ impl State {
     }
 }
 
+/// Load `state.json`, change it and save it. One at a time in this process: the window
+/// starts several sessions at once, and each records its workspace.
+pub fn update(path: &Path, change: impl FnOnce(&mut State)) -> Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    // It guards the file, not a value a panic could have left half done.
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut state = State::load(path);
+    change(&mut state);
+    state.save(path)
+}
+
 /// "just now", "5m ago", "3h ago", "2d ago", "never".
 pub fn ago(then: Option<u64>, now: u64) -> String {
     let Some(then) = then else {
@@ -139,6 +161,9 @@ pub fn ago(then: Option<u64>, now: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launcher::Launch;
+    use crate::layout::Layout;
+    use crate::tabs::RememberedPane;
 
     #[test]
     fn orders_recent_first_and_never_used_last() {
@@ -192,6 +217,126 @@ mod tests {
 
         fs::write(&path, "{ not json").unwrap();
         assert_eq!(State::load(&path), State::default());
+    }
+
+    /// Two tabs as the window writes them: one split and named, one in front.
+    const TWO_TABS: &str = r#"{
+      "workspace_used": { "api": 42 },
+      "tabs": [
+        {
+          "dir": "D:/code/api",
+          "workspace": "api",
+          "name": "review",
+          "layout": "columns",
+          "panes": [
+            { "launch": { "kind": "tool", "tool": "claude", "profile": "work" }, "name": "reviewer" },
+            { "launch": { "kind": "shell" } }
+          ]
+        },
+        { "dir": "D:/docs", "layout": "single", "panes": [{}], "front": true }
+      ]
+    }"#;
+
+    #[test]
+    fn the_windows_tabs_survive_saving_and_loading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        fs::write(&path, TWO_TABS).unwrap();
+        State::load(&path).save(&path).unwrap();
+
+        let tabs = State::load(&path).tabs;
+        assert_eq!(tabs.len(), 2);
+        let (first, second) = (&tabs[0], &tabs[1]);
+        assert_eq!(first.dir, "D:/code/api");
+        assert_eq!(first.workspace.as_deref(), Some("api"));
+        assert_eq!(first.name, "review");
+        assert_eq!(first.layout, Layout::Columns);
+        let ran: Vec<_> = first
+            .panes
+            .iter()
+            .map(|pane| (pane.launch.as_ref().map(Launch::label), &*pane.name))
+            .collect();
+        assert_eq!(
+            ran,
+            [
+                (Some("claude:work".to_owned()), "reviewer"),
+                (Some("shell".to_owned()), "")
+            ]
+        );
+        assert_eq!(second.dir, "D:/docs");
+        assert_eq!(second.workspace, None);
+        assert_eq!(second.panes, [RememberedPane::default()], "it was empty");
+        assert_eq!((first.front, second.front), (false, true));
+    }
+
+    #[test]
+    fn tabs_that_cant_be_read_cost_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        // From a newer version, say: something this one can't start, and a layout it doesn't know.
+        let newer = r#"{
+          "workspace_used": { "api": 42 },
+          "tabs": [
+            { "dir": "D:/a", "layout": "single", "panes": [{ "launch": { "kind": "rocket" } }] },
+            { "dir": "D:/b", "layout": "spiral", "panes": [] },
+            { "dir": "D:/c", "layout": "single", "panes": [{ "launch": { "kind": "shell" } }] }
+          ]
+        }"#;
+        for (text, readable) in [
+            (newer, vec!["D:/c"]),
+            (
+                r#"{ "workspace_used": { "api": 42 }, "tabs": "none" }"#,
+                vec![],
+            ),
+            (
+                r#"{ "workspace_used": { "api": 42 }, "tabs": null }"#,
+                vec![],
+            ),
+        ] {
+            fs::write(&path, text).unwrap();
+            let state = State::load(&path);
+            assert_eq!(state.last_used("api"), Some(42), "{text}");
+            let dirs: Vec<&str> = state.tabs.iter().map(|tab| &*tab.dir).collect();
+            assert_eq!(dirs, readable, "{text}");
+        }
+    }
+
+    #[test]
+    fn what_a_program_says_is_never_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        // Everything the window could know about a tab, sent by mistake.
+        let sent = r#"{ "tabs": [{
+          "dir": "D:/a", "layout": "single", "title": "Fix the login test", "programTitle": "Fix the login test",
+          "panes": [{ "launch": { "kind": "shell" }, "title": "Fix the login test", "screen": "Fix the login test" }]
+        }] }"#;
+        fs::write(&path, sent).unwrap();
+        let state = State::load(&path);
+        assert_eq!(state.tabs.len(), 1);
+        state.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("D:/a"), "{saved}");
+        assert!(!saved.contains("login"), "{saved}");
+    }
+
+    #[test]
+    fn changes_at_the_same_moment_all_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    let name = format!("ws{i}");
+                    for at in 1..=20 {
+                        update(path, |state| state.touch_workspace(&name, at)).unwrap();
+                    }
+                });
+            }
+        });
+        let state = State::load(&path);
+        let last: Vec<_> = state.workspace_used.values().collect();
+        assert_eq!(last, [&20; 8]);
     }
 
     #[test]

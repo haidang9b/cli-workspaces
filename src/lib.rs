@@ -22,6 +22,7 @@ pub mod paths;
 pub mod profiles;
 pub mod pty;
 pub mod state;
+pub mod tabs;
 pub mod term;
 pub mod tui;
 pub mod version;
