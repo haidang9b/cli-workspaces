@@ -749,7 +749,7 @@ fn secret_in_line(line: &str) -> Option<&str> {
 }
 
 /// First few characters only, for error messages.
-fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     let shown: String = text.chars().take(4).collect();
     if text.chars().count() > 4 {
         format!("{shown}...")

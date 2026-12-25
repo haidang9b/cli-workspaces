@@ -9,7 +9,7 @@ use cli_workspaces::cli::{
 use cli_workspaces::paths::Paths;
 use cli_workspaces::profiles::{self, AddOptions};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
-use cli_workspaces::{detect, doctor, folders, history, launcher, logging};
+use cli_workspaces::{detect, doctor, folders, history, launcher, logging, sync};
 
 fn main() {
     quiet_on_closed_stdout();
@@ -179,6 +179,15 @@ fn real_main() -> Result<i32> {
             },
         )?,
         Command::Resume(args) => return history::resume_cmd(&paths, &args.id),
+        Command::Sync(args) if args.init => sync::init_cmd(&paths)?,
+        Command::Sync(args) => {
+            let options = sync::Options {
+                tool: args.tool,
+                profile: args.profile,
+                only_new_commands: false,
+            };
+            return Ok(sync::cmd(&paths, &options, args.apply)?);
+        }
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
     Ok(0)

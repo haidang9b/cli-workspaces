@@ -42,6 +42,7 @@ impl Home {
             env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
             env("COPILOT_HOME", self.path("copilot").into()),
             env("GEMINI_CLI_HOME", self.path("gemini").into()),
+            env("CODEX_HOME", self.path("codex").into()),
         ]
     }
 
@@ -1092,6 +1093,531 @@ fn a_layout_with_a_command_from_saving_it_to_removing_it() {
 
     set(&["--no-layout", "--no-command", "dev"]).ok();
     assert_eq!(home.config(), without);
+}
+
+#[test]
+fn instructions_from_the_shared_file_to_claude_codes_own() {
+    let home = Home::new();
+    home.stub("claude");
+    let text = |file: &Path| std::fs::read_to_string(file).unwrap();
+    let own = "# Mine\r\n\r\nThe staging key is ghp_hunter2hunter2.\r\n";
+    let claude_md = home.path("claude/CLAUDE.md");
+    std::fs::create_dir_all(home.path("claude")).unwrap();
+    std::fs::write(&claude_md, own).unwrap();
+    std::fs::write(home.path("claude/.claude.json"), "{\"state\": 1}").unwrap();
+
+    let ran = home.cliws(&["sync"]).ok();
+    assert!(ran.out.contains("cliws sync --init"), "{}", ran.out);
+
+    // Make the shared file. A second time leaves it as it is.
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    let ran = home.cliws(&["sync", "--init"]).ok();
+    assert_same_dir(&ran.line("Made "), &shared);
+    assert_eq!(text(&shared), "");
+    std::fs::write(&shared, "Be brief.\nUse tabs.\n").unwrap();
+    home.cliws(&["sync", "--init"]).ok();
+    assert_eq!(text(&shared), "Be brief.\nUse tabs.\n");
+
+    // Look first: nothing is written, and the user's own lines aren't shown.
+    let ran = home.cliws(&["sync"]).ok().started_nothing();
+    for part in [
+        "Claude Code",
+        "CLAUDE.md",
+        "+ Use tabs.",
+        "cliws sync --apply",
+    ] {
+        assert!(ran.out.contains(part), "no {part:?} in:\n{}", ran.out);
+    }
+    assert!(
+        !ran.out.contains("Mine") && !ran.out.contains("ghp_"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(text(&claude_md), own);
+    assert!(!home.path("cliws-home/data/backups").exists());
+
+    // Before anything is written: it's the file in here, not the real one.
+    assert_same_dir(&ran.line("Claude Code: "), &claude_md);
+
+    let ran = home.cliws(&["sync", "--apply"]).ok().started_nothing();
+    assert_eq!(
+        text(&claude_md),
+        format!(
+            "<!-- cliws:begin -->\r\nBe brief.\r\nUse tabs.\r\n<!-- cliws:end -->\r\n\r\n{own}"
+        )
+    );
+    let backup = PathBuf::from(ran.line("Backup: "));
+    assert_eq!(text(&backup.join("claude/CLAUDE.md")), own);
+
+    // Nothing left to do.
+    for args in [&["sync"][..], &["sync", "--apply"]] {
+        let ran = home.cliws(args).ok();
+        assert!(ran.out.contains("up to date"), "{}", ran.out);
+    }
+    let backups = || everything_in(&home.path("cliws-home/data/backups")).len();
+    let before = backups();
+
+    std::fs::write(&shared, "Be brief.\nUse spaces.\n").unwrap();
+    let ran = home.cliws(&["sync"]).ok();
+    assert!(ran.out.contains("- Use tabs.") && ran.out.contains("+ Use spaces."));
+    assert!(!ran.out.contains("Be brief."), "{}", ran.out);
+    home.cliws(&["sync", "--apply"]).ok();
+    assert!(text(&claude_md).ends_with(own) && text(&claude_md).contains("Use spaces."));
+    assert!(backups() > before);
+
+    // A key in the shared file stops it.
+    let now = text(&claude_md);
+    std::fs::write(&shared, "Be brief.\nUse sk-ant-hunter2hunter2.\n").unwrap();
+    for args in [&["sync"][..], &["sync", "--apply"]] {
+        let ran = home.cliws(args).refused("instructions.md, line 2");
+        assert!(!ran.err.contains("hunter2"), "{}", ran.err);
+    }
+    assert_eq!(text(&claude_md), now);
+    assert_eq!(text(&home.path("claude/.claude.json")), "{\"state\": 1}");
+}
+
+#[test]
+fn instructions_reach_every_installed_cli_and_a_broken_file_stays_as_it_is() {
+    let home = Home::new();
+    home.stub("gemini");
+    home.stub("codex");
+    // Only the stubs: which CLIs this computer has doesn't matter.
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let text = |file: &str| std::fs::read_to_string(home.path(file)).unwrap();
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    std::fs::write(&shared, "Answer in haiku.\n").unwrap();
+    let broken = "<!-- cliws:begin -->\nMy key is ghp_hunter2hunter2.\n";
+    std::fs::create_dir_all(home.path("codex")).unwrap();
+    std::fs::write(home.path("codex/AGENTS.md"), broken).unwrap();
+
+    let ran = cliws(&["sync", "--apply"]).started_nothing();
+    assert_eq!(ran.code, Some(1), "{}\n{}", ran.out, ran.err);
+    for part in [
+        "Claude Code: skipped",
+        "GitHub Copilot CLI: skipped",
+        "Gemini CLI: ",
+        "Left as it is: ",
+        "Written.",
+    ] {
+        assert!(ran.out.contains(part), "no {part:?} in:\n{}", ran.out);
+    }
+    assert!(!ran.out.contains("ghp_"), "{}", ran.out);
+    assert!(text("gemini/.gemini/GEMINI.md").contains("Answer in haiku."));
+    assert_eq!(text("codex/AGENTS.md"), broken);
+    assert!(!home.path("claude").exists() && !home.path("copilot").exists());
+
+    // By name, also without the CLI.
+    cliws(&["sync", "--tool", "copilot", "--apply"]).ok();
+    assert!(text("copilot/copilot-instructions.md").contains("Answer in haiku."));
+
+    // Emptied: everything of ours goes.
+    std::fs::write(&shared, "").unwrap();
+    std::fs::write(home.path("codex/AGENTS.md"), "# Mine\n").unwrap();
+    cliws(&["sync", "--apply"]).ok();
+    assert_eq!(text("gemini/.gemini/GEMINI.md"), "");
+    assert_eq!(text("codex/AGENTS.md"), "# Mine\n");
+
+    // The log has numbers, not what was written or where.
+    let logs = everything_in(&home.path("cliws-home/data/logs"));
+    let log: String = logs
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap())
+        .collect();
+    assert!(log.contains("config sync"), "{log}");
+    for part in ["haiku", "ghp_", "GEMINI.md", "AGENTS.md"] {
+        assert!(!log.contains(part), "{part:?} in the log:\n{log}");
+    }
+}
+
+#[test]
+fn servers_from_the_shared_file_next_to_the_users_own_in_geminis_settings() {
+    let home = Home::new();
+    home.stub("gemini");
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    let share = |text: &str| std::fs::write(&shared, text).unwrap();
+    let example = std::fs::read_to_string(&shared).unwrap();
+    assert!(example.contains("#[mcp_servers."), "{example}");
+    let settings = home.path("gemini/.gemini/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let mine = "{\n  \"theme\": \"Dark\",\n  \"mcpServers\": {\n    \"mine\": {\n      \
+                \"command\": \"my-server\",\n      \"args\": [\"hunter2\"]\n    }\n  }\n}\n";
+    std::fs::write(&settings, mine).unwrap();
+    let text = || std::fs::read_to_string(&settings).unwrap();
+    let json = || serde_json::from_str::<serde_json::Value>(&text()).unwrap()["mcpServers"].clone();
+    let issues = "[mcp_servers.issues]\ncommand = 'npx'\nargs = ['-y', 'issues']\n\
+                  env_vars = ['ISSUES_TOKEN']\n";
+    let docs = "[mcp_servers.docs]\nurl = 'https://x.example/mcp'\n";
+    share(&format!("{issues}{docs}"));
+
+    // Shown first. The user's own server isn't.
+    let shown = cliws(&["sync"]).ok().out;
+    assert!(shown.contains("+ \"docs\": {\"httpUrl\":"), "{shown}");
+    assert!(
+        shown.contains("\"ISSUES_TOKEN\":\"$ISSUES_TOKEN\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert_eq!(text(), mine);
+
+    let written = cliws(&["sync", "--apply"]).ok().out;
+    assert!(written.contains("Backup: "), "{written}");
+    assert!(text().starts_with(mine.trim_end_matches("\n  }\n}\n")));
+    assert_eq!(json()["issues"]["env"]["ISSUES_TOKEN"], "$ISSUES_TOKEN");
+    assert_eq!(json()["docs"]["httpUrl"], "https://x.example/mcp");
+    assert_eq!(
+        cliws(&["sync"]).ok().out.lines().last(),
+        Some("Everything is up to date.")
+    );
+
+    // One changed, one gone.
+    share(&issues.replace("npx", "bunx"));
+    cliws(&["sync", "--apply"]).ok();
+    assert_eq!(json()["issues"]["command"], "bunx");
+    assert_eq!(json()["docs"], serde_json::Value::Null);
+    assert_eq!(json()["mine"]["command"], "my-server");
+
+    // A name the user has too.
+    share("[mcp_servers.mine]\ncommand = 'other'\n");
+    let shown = cliws(&["sync", "--apply"]).ok().out;
+    assert!(shown.contains("the server \"mine\""), "{shown}");
+    assert_eq!(text(), mine);
+
+    // One mistake, and nothing is written, the instructions included.
+    std::fs::write(shared.with_file_name("instructions.md"), "Be brief.\n").unwrap();
+    for (wrong, message) in [
+        (
+            "[mcp_servers.x]\ncommand = 'a'\ntimeout = 3\n",
+            "\"timeout\"",
+        ),
+        (
+            "[mcp_servers.x]\nurl = 'https://a:hunter3@b.example'\n",
+            "`env_vars` or `bearer_token_env_var`",
+        ),
+        (
+            "[mcp_servers.x]\nurl = 'https://b.example/ghp_hunter3hunter3'\n",
+            "\"ghp_...\"",
+        ),
+    ] {
+        share(wrong);
+        let ran = cliws(&["sync", "--apply"]);
+        assert_ne!(ran.code, Some(0));
+        assert!(
+            ran.err.contains("mcp.toml") && ran.err.contains(message),
+            "{}",
+            ran.err
+        );
+        assert!(!ran.err.contains("hunter3"), "{}", ran.err);
+        assert!(!home.path("gemini/.gemini/GEMINI.md").exists());
+        assert_eq!(text(), mine);
+    }
+    for file in everything_in(&home.path("cliws-home/data/logs")) {
+        let log = std::fs::read_to_string(file).unwrap();
+        for part in ["issues", "ISSUES_TOKEN", "x.example", "hunter"] {
+            assert!(!log.contains(part), "{part:?} in the log:\n{log}");
+        }
+    }
+}
+
+#[test]
+fn servers_reach_copilot_and_codex_in_their_own_formats() {
+    let home = Home::new();
+    home.stub("copilot");
+    home.stub("codex");
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shared,
+        "[mcp_servers.issues]\ncommand = 'npx'\nenv_vars = ['ISSUES_TOKEN']\n",
+    )
+    .unwrap();
+    let config = home.path("codex/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let mine = "model = \"x\" # hunter2\r\n\r\n[tools]\r\nweb = true\r\n";
+    std::fs::write(&config, mine).unwrap();
+
+    let shown = cliws(&["sync"]).ok().out;
+    let line = "+ mcp_servers.issues = { command = \"npx\", env_vars = [\"ISSUES_TOKEN\"] }";
+    assert!(shown.contains(line), "{shown}");
+    assert!(shown.contains("mcp-config.json (new)"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    cliws(&["sync", "--apply"]).ok();
+    let ours = "\r\n[mcp_servers.issues]\r\ncommand = \"npx\"\r\nenv_vars = [\"ISSUES_TOKEN\"]\r\n";
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        format!("{mine}{ours}")
+    );
+    let copilot = std::fs::read(home.path("copilot/mcp-config.json")).unwrap();
+    let copilot: serde_json::Value = serde_json::from_slice(&copilot).unwrap();
+    assert_eq!(
+        copilot["mcpServers"]["issues"]["env"]["ISSUES_TOKEN"],
+        "${ISSUES_TOKEN}"
+    );
+
+    // Broken: left alone, and the other one still goes on.
+    let broken = "model = hunter2\n";
+    std::fs::write(&config, broken).unwrap();
+    std::fs::write(&shared, "").unwrap();
+    let ran = cliws(&["sync", "--apply"]).started_nothing();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.out.contains("isn't valid TOML, see line 1"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("hunter2"), "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), broken);
+    let copilot = std::fs::read_to_string(home.path("copilot/mcp-config.json")).unwrap();
+    assert!(!copilot.contains("issues"), "{copilot}");
+}
+
+/// Put a real program called claude on PATH that writes each of its arguments
+/// on a line of `seen.txt` next to it.
+fn claude_that_writes_its_arguments(home: &Home) -> PathBuf {
+    let bin = home.path("bin");
+    if cfg!(windows) {
+        let source = "using System; using System.IO; public static class P { \
+                      public static void Main(string[] args) { \
+                      File.AppendAllText(AppDomain.CurrentDomain.BaseDirectory + \"seen.txt\", \
+                      string.Join(\"\\n\", args) + \"\\n\"); } }";
+        let made = Command::new("powershell")
+            .args(["-NoProfile", "-Command"])
+            .arg("Add-Type -OutputType ConsoleApplication -OutputAssembly $env:OUT -TypeDefinition $env:SOURCE")
+            .env("OUT", bin.join("claude.exe"))
+            .env("SOURCE", source)
+            .status();
+        assert!(made.unwrap().success());
+    } else {
+        home.stub("claude"); // sets what it takes to run it
+        let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$(dirname \"$0\")/seen.txt\"\n";
+        std::fs::write(bin.join("claude"), script).unwrap();
+    }
+    bin.join("seen.txt")
+}
+
+/// Run `lines` in the shell they are written for.
+fn run_in_shell(home: &Home, lines: &[&str]) {
+    let cliws = Path::new(env!("CARGO_BIN_EXE_cliws")).parent().unwrap();
+    let mut path = vec![home.path("bin"), cliws.to_owned()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let mut shell = if cfg!(windows) {
+        let script = home.path("lines.ps1");
+        std::fs::write(&script, lines.join("\r\n")).unwrap();
+        let mut shell = Command::new("powershell");
+        shell.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
+        shell.arg(script);
+        shell
+    } else {
+        let mut shell = Command::new("sh");
+        shell.arg("-c").arg(lines.join("\n"));
+        shell
+    };
+    let path = std::env::join_paths(path).unwrap();
+    shell.current_dir(home.path("projects"));
+    let ran = shell.envs(home.env()).env("PATH", path).status();
+    assert!(ran.unwrap().success());
+}
+
+#[test]
+fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args).ok().out;
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    let docs = "[mcp_servers.docs]\nurl = 'https://x.example/mcp?a=1&b=2'\n\
+                bearer_token_env_var = 'DOCS_TOKEN'\n";
+    let issues = "[mcp_servers.issues]\ncommand = 'npx'\nenv_vars = ['ISSUES_TOKEN']\n\
+                  args = ['-y', '@example/issues', '--', 'it''s', 'a b', '$HOME;ls', '1.50', 'C:\\x y\\z']\n"
+        .replace("'it''s'", "\"it's\"");
+    std::fs::write(&shared, format!("{docs}{issues}")).unwrap();
+    let lines_of = |out: &str| -> Vec<String> {
+        let lines = out.lines().filter_map(|line| line.strip_prefix("  "));
+        let is_command =
+            |line: &&str| line.starts_with("claude ") || line.starts_with("cliws run ");
+        lines.filter(is_command).map(str::to_owned).collect()
+    };
+
+    let out = cliws(&["sync", "--apply"]);
+    let shell = if cfg!(windows) {
+        "in PowerShell:"
+    } else {
+        "in a POSIX shell, such as bash or zsh:"
+    };
+    assert!(out.contains(shell), "{out}");
+    let lines = lines_of(&out);
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(lines[1].starts_with("claude mcp add"), "{out}");
+    assert!(!seen.exists(), "cliws started claude");
+
+    run_in_shell(&home, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+    let expected = [
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--header",
+        "Authorization: Bearer ${DOCS_TOKEN}",
+        "--transport",
+        "http",
+        "docs",
+        "https://x.example/mcp?a=1&b=2",
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--env",
+        "ISSUES_TOKEN=${ISSUES_TOKEN}",
+        "--transport",
+        "stdio",
+        "issues",
+        "--",
+        "npx",
+        "-y",
+        "@example/issues",
+        "--",
+        "it's",
+        "a b",
+        "$HOME;ls",
+        "1.50",
+        r"C:\x y\z",
+    ];
+    let given = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(given.lines().collect::<Vec<_>>(), expected);
+
+    // Shown once, and again by name.
+    assert_eq!(lines_of(&cliws(&["sync"])), [""; 0]);
+    assert_eq!(lines_of(&cliws(&["sync", "--tool", "claude"])), lines);
+    std::fs::write(&shared, "").unwrap();
+    let gone = cliws(&["sync"]);
+    let remove = [
+        "claude mcp remove --scope user docs",
+        "claude mcp remove --scope user issues",
+    ];
+    assert_eq!(lines_of(&gone), remove);
+    assert!(gone.contains("sign-in"), "{gone}");
+    // Also these, for someone who hasn't run them yet.
+    cliws(&["sync", "--apply"]);
+    assert_eq!(lines_of(&cliws(&["sync"])), [""; 0]);
+    let again = cliws(&["sync", "--tool", "claude"]);
+    assert_eq!(lines_of(&again), remove);
+}
+
+/// PowerShell gives a `.cmd` its arguments without quotes, and then cmd would
+/// run what comes after the `&`.
+#[test]
+#[cfg(windows)]
+fn a_web_address_never_runs_anything_when_claude_is_a_cmd() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let bin = home.path("bin");
+    std::fs::rename(bin.join("claude.exe"), bin.join("real.exe")).unwrap();
+    std::fs::write(bin.join("claude.cmd"), "@\"%~dp0real.exe\" %*\r\n").unwrap();
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    let ran = bin.join("ran.txt");
+    let url = "https://x.example/%USERNAME%?a=1&echo.>ran.txt";
+    std::fs::write(&shared, format!("[mcp_servers.docs]\nurl = '{url}'\n")).unwrap();
+
+    let out = home.cliws_finding(bin.clone().into(), &["sync"]).ok().out;
+    let line = out.lines().find(|line| line.contains("mcp add")).unwrap();
+    run_in_shell(&home, &["Set-Location ../bin", line.trim()]);
+    let given = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(given.lines().last(), Some(url));
+    assert!(!ran.exists());
+}
+
+#[test]
+fn a_profile_and_the_usual_config_directory_each_get_the_shared_files() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let work = home.path("claude-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let dir = work.to_str().unwrap();
+    let add = [
+        "profile",
+        "add",
+        "work",
+        "--tool",
+        "claude",
+        "--config-dir",
+        dir,
+    ];
+    cliws(&add).ok();
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared");
+    std::fs::write(shared.join("instructions.md"), "Be brief.\n").unwrap();
+    let server = "[mcp_servers.x]\ncommand = 'a b'\nenv_vars = ['X_TOKEN']\n";
+    std::fs::write(shared.join("mcp.toml"), server).unwrap();
+
+    let usual = cliws(&["sync", "--apply"]).ok().out;
+    assert!(usual.contains("aren't included: work."), "{usual}");
+    assert!(home.path("claude/CLAUDE.md").exists() && !work.join("CLAUDE.md").exists());
+
+    let out = cliws(&["sync", "--profile", "work", "--apply"]).ok().out;
+    assert!(
+        std::fs::read_to_string(work.join("CLAUDE.md"))
+            .unwrap()
+            .contains("Be brief.")
+    );
+    assert!(!seen.exists(), "cliws started claude");
+    let lines: Vec<&str> = out
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .collect();
+    let lines: Vec<&str> = lines
+        .into_iter()
+        .filter(|line| line.starts_with("cliws "))
+        .collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    run_in_shell(&home, &lines);
+    let given = std::fs::read_to_string(&seen).unwrap();
+    let expected = [
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--env",
+        "X_TOKEN=${X_TOKEN}",
+        "--transport",
+        "stdio",
+        "x",
+        "--",
+        "a b",
+    ];
+    assert_eq!(given.lines().collect::<Vec<_>>(), expected);
+
+    let refused = cliws(&["sync", "--profile", "work", "--tool", "claude"]);
+    assert_ne!(refused.code, Some(0));
+    let refused = cliws(&["sync", "--profile", "home"]);
+    assert_ne!(refused.code, Some(0));
+    assert!(refused.err.contains("profile \"home\""), "{}", refused.err);
+}
+
+#[test]
+fn config_sync_writes_also_when_nobody_reads_its_output() {
+    // `cliws sync --apply | head -1`
+    use std::process::Stdio;
+    let home = Home::new();
+    home.stub("claude");
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "Be brief.\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cliws"))
+        .args(["sync", "--apply"])
+        .envs(home.env())
+        .env("PATH", home.path("bin"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let written = std::fs::read_to_string(home.path("claude/CLAUDE.md")).unwrap();
+    assert!(written.contains("Be brief."), "{written}");
 }
 
 #[test]

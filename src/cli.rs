@@ -1,5 +1,4 @@
-//! Command-line interface. Only commands that actually work are listed here;
-//! a later milestone adds `sync`.
+//! Command-line interface. Only commands that actually work are listed here.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -52,6 +51,9 @@ pub enum Command {
     /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
     /// and with its profile (not GitHub Copilot CLI's yet)
     Resume(ResumeArgs),
+    /// Config sync: write your instructions and MCP servers once, for every project and CLI.
+    /// Shows what would change in the CLIs' own files, and writes only with --apply
+    Sync(SyncArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -80,6 +82,22 @@ pub struct HistoryArgs {
 pub struct ResumeArgs {
     /// Its id, or the start of it, as `cliws history` shows it
     pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    /// Make the shared files you write in, those that aren't there yet
+    #[arg(long, conflicts_with = "apply")]
+    pub init: bool,
+    /// Only this CLI, also when it isn't installed
+    #[arg(long, value_enum, conflicts_with = "init")]
+    pub tool: Option<ToolId>,
+    /// Only this profile's CLI, in the config folder that the profile gives it
+    #[arg(short, long, conflicts_with_all = ["init", "tool"])]
+    pub profile: Option<String>,
+    /// Write the changes, after a backup of each file
+    #[arg(long)]
+    pub apply: bool,
 }
 
 #[derive(Debug, Args)]

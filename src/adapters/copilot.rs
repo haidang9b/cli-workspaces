@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use serde::Deserialize;
+use serde_json::{Value, json};
 
-use super::{Adapter, KnownPath, ToolId, entries, seconds};
+use super::{Adapter, KnownPath, ServersFile, Syntax, ToolId, entries, seconds, with_filled};
 use crate::history::{Ends, SavedSession, read_all};
 use crate::paths::Paths;
+use crate::sync::{Server, ServerKind};
 
 /// GitHub Copilot CLI (`copilot`). Data dir `~/.copilot` verified on this machine;
 /// sessions are `session-state/<uuid>/events.jsonl` + `workspace.yaml`.
@@ -48,6 +50,21 @@ impl Adapter for Copilot {
         ".copilot"
     }
 
+    /// By its docs; not tried.
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("copilot-instructions.md")
+    }
+
+    /// By its docs; not tried.
+    fn servers_file(&self) -> Option<ServersFile> {
+        Some(ServersFile {
+            name: "mcp-config.json",
+            syntax: Syntax::Json,
+            key: "mcpServers",
+            entry: server_entry,
+        })
+    }
+
     /// Without a keychain, Copilot CLI keeps its token in `config.json`.
     fn login_files(&self) -> &'static [&'static str] {
         &["config.json", "session-store.db"]
@@ -69,6 +86,28 @@ impl Adapter for Copilot {
 
     // `resume_spec` is left out: that `copilot --resume <id>` goes on with one,
     // also when VS Code made it, couldn't be checked yet.
+}
+
+/// In its docs: "Configuration values support shell-style environment variable
+/// expansion". `tools` says which of the server's it may use.
+fn server_entry(server: &Server) -> Value {
+    let variable = |name: &str| format!("${{{name}}}");
+    match &server.kind {
+        ServerKind::Program { command, args, .. } => with_filled(
+            json!({"type": "local", "command": command, "args": args}),
+            [
+                ("env", Value::from_iter(server.env_with(variable))),
+                ("tools", json!(["*"])),
+            ],
+        ),
+        ServerKind::Address { url, .. } => with_filled(
+            json!({"type": "http", "url": url}),
+            [
+                ("headers", Value::from_iter(server.headers_with(variable))),
+                ("tools", json!(["*"])),
+            ],
+        ),
+    }
 }
 
 /// What every event has. What is in its `data` depends on its type.

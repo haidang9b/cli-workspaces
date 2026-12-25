@@ -6,10 +6,12 @@ use std::{fs, io};
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde_json::{Value, json};
 
-use super::{Adapter, KnownPath, ToolId, entries, seconds};
+use super::{Adapter, KnownPath, ServersFile, Syntax, ToolId, entries, seconds, with_filled};
 use crate::history::{Ends, SavedSession, read_all};
 use crate::paths::Paths;
+use crate::sync::{Server, ServerKind};
 
 /// Gemini CLI (`gemini`). Verified on 0.32.1: npm shim `gemini.cmd` on Windows,
 /// `projects.json` maps a project dir to a slug under `tmp/`. How it saves, lists
@@ -48,6 +50,19 @@ impl Adapter for Gemini {
 
     fn config_dir_name(&self) -> &'static str {
         ".gemini"
+    }
+
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("GEMINI.md")
+    }
+
+    fn servers_file(&self) -> Option<ServersFile> {
+        Some(ServersFile {
+            name: "settings.json",
+            syntax: Syntax::Json,
+            key: "mcpServers",
+            entry: server_entry,
+        })
     }
 
     fn login_files(&self) -> &'static [&'static str] {
@@ -92,6 +107,26 @@ impl Adapter for Gemini {
         let id = &session.id;
         let ambiguous = id == "latest" || id.bytes().all(|byte| byte.is_ascii_digit());
         (!ambiguous).then(|| vec!["--resume".into(), id.into()])
+    }
+}
+
+/// In its docs a server at an `httpUrl` speaks streamable HTTP, and `$NAME`
+/// stands for a variable anywhere in the file. A program gets variables with
+/// names such as `*TOKEN*` only when its `env` lists them.
+fn server_entry(server: &Server) -> Value {
+    let variable = |name: &str| format!("${name}");
+    match &server.kind {
+        ServerKind::Program { command, args, .. } => with_filled(
+            json!({"command": command}),
+            [
+                ("args", json!(args)),
+                ("env", Value::from_iter(server.env_with(variable))),
+            ],
+        ),
+        ServerKind::Address { url, .. } => with_filled(
+            json!({"httpUrl": url}),
+            [("headers", Value::from_iter(server.headers_with(variable)))],
+        ),
     }
 }
 

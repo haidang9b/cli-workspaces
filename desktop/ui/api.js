@@ -297,6 +297,21 @@ export const api = {
   checkSavedSession: (tool, label, id) => invoke('check_saved_session', { tool, label, id }),
 
   /**
+   * Config sync: compare the shared files with each CLI's own, or with one profile's in its own config directory. Writes
+   * nothing. { id, comparison }: null without shared files, else { tools: [{ name, skipped, files: [{ path, isNew,
+   * lines: [[sign, text]] }], commands, allCommands, notes, left }], profiles, shell, canApply }. `commands` are those
+   * that weren't shown before, { lines, notes }. Rejects when a shared file can't be used, such as one with a key in it.
+   */
+  syncCompare: (profile = null) => invoke('sync_compare', { profile }),
+  /**
+   * Write the comparison `id`, as far as nothing changed since, and remember that its commands were shown. They are
+   * never run. { written, left, backup }: `left` says what wasn't written and why. Rejects when nothing was.
+   */
+  syncApply: (id) => invoke('sync_apply', { id }),
+  /** Make the shared files that aren't there yet. Resolves to their directory. */
+  syncSharedFiles: () => invoke('sync_shared_files'),
+
+  /**
    * Start a session. `launch` is {kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}.
    * With `resume`, the id of a saved session of that tool, it goes on with that one, in its own directory: ask
    * `checkSavedSession` first whether it may still be running.

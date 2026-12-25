@@ -40,13 +40,9 @@ pub(super) fn places(paths: &Paths, config: &Config, adapter: &dyn Adapter) -> V
         if profile.tool != adapter.id() {
             continue;
         }
-        let Some(dir) = profile.own_tool_dir() else {
+        let Some(dir) = paths.profile_config_dir(profile) else {
             continue; // it uses the usual one, as without a profile
         };
-        // A relative one is another directory each time: take the one that
-        // `cliws run` would give it from here.
-        let started_in = profile.cwd.as_deref().unwrap_or(Path::new(""));
-        let dir = paths.cwd.join(started_in).join(dir);
         let start = Start {
             profile: Some((name.clone(), profile.clone())),
             config_dir: Some(dir.clone()),
@@ -65,18 +61,11 @@ pub(super) fn places(paths: &Paths, config: &Config, adapter: &dyn Adapter) -> V
 
 /// The one it uses when it's started without a profile.
 fn usual(paths: &Paths, adapter: &dyn Adapter) -> Place {
-    let own = paths
-        .tool_dirs
-        .iter()
-        .find(|(tool, _)| *tool == adapter.id())
-        .map(|(_, dir)| dir.clone());
     Place {
-        dir: own
-            .clone()
-            .unwrap_or_else(|| paths.in_home(adapter.config_dir_name())),
+        dir: paths.tool_config_dir(adapter),
         starts: vec![Start {
             profile: None,
-            config_dir: own,
+            config_dir: paths.tool_dir_from_env(adapter.id()).map(Path::to_owned),
         }],
     }
 }

@@ -31,7 +31,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 - **Taskbar:** the window's taskbar button shows **how many tabs are waiting** (the ones with a ●, `9+` above nine), also while the window is minimized or covered. When a session starts waiting while you're in another program, the button flashes: once per session, until you've looked at it. Nothing a session says is shown there. Windows can hide both for every program: Settings > Personalization > Taskbar > Taskbar behaviors, "Show badges on taskbar apps" and "Show flashing on taskbar apps".
 
   ![The window's taskbar button three times: as usual, flashing with a 1 on it, and with a 2](images/taskbar-button.png)
-- **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](configuration.md). **Taskbar button** turns its flashing off (see above); the window remembers that by itself, not in `config.toml`.
+- **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](configuration.md). **Taskbar button** turns its flashing off (see above); the window remembers that by itself, not in `config.toml`. **Config sync…** gives your [shared instructions and MCP servers](config-sync.md#in-the-window) to every CLI.
 
 ## Keys
 
@@ -43,7 +43,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+Shift+T | New session: pick a folder (the current one or a workspace), then a shell or a CLI; or **Resume…** |
 | Ctrl+Shift+N | New workspace |
 | Ctrl+Shift+O | Open a folder without saving it as a workspace |
-| Ctrl+, | Settings: backdrop, opacity, default folder color, taskbar flash |
+| Ctrl+, | Settings: backdrop, opacity, default folder color, taskbar flash, config sync |
 | Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
 | Ctrl+Shift+Z | [Bring back the tab you closed last](#bringing-back-a-tab-you-closed) (while you type in a text field or a document, it's redo) |
 | Ctrl+Shift+B | Show / hide the workspaces |

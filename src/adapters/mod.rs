@@ -14,11 +14,29 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::history::SavedSession;
 use crate::paths::Paths;
+use crate::sync::Server;
+
+/// `entry` with those of `more` that have something in them.
+fn with_filled<const N: usize>(mut entry: Value, more: [(&str, Value); N]) -> Value {
+    for (key, value) in more {
+        let empty = match &value {
+            Value::Array(all) => all.is_empty(),
+            Value::Object(all) => all.is_empty(),
+            Value::Null => true,
+            _ => false,
+        };
+        if !empty {
+            entry[key] = value;
+        }
+    }
+    entry
+}
 
 #[derive(
     Debug,
@@ -91,6 +109,32 @@ impl KnownPath {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    Json,
+    Toml,
+}
+
+/// A settings file of a tool with the user's MCP servers.
+pub struct ServersFile {
+    /// In its config dir.
+    pub name: &'static str,
+    pub syntax: Syntax,
+    /// What they are under.
+    pub key: &'static str,
+    /// How the tool wants one written.
+    pub entry: fn(&Server) -> Value,
+}
+
+/// A tool's own commands for its MCP servers, without its name.
+pub struct ServerCommands {
+    pub add: fn(&Server) -> Vec<String>,
+    /// By the server's name.
+    pub remove: fn(&str) -> Vec<String>,
+    /// Taking out a server at an address also forgets the sign-in there.
+    pub remove_forgets_sign_in: bool,
+}
+
 pub trait Adapter: Send + Sync {
     fn id(&self) -> ToolId;
 
@@ -150,6 +194,34 @@ pub trait Adapter: Send + Sync {
 
     /// The name of its config dir in the home dir, e.g. `.claude`.
     fn config_dir_name(&self) -> &'static str;
+
+    /// The file in its config dir with the user's instructions for all projects.
+    /// Config sync writes its shared part there.
+    fn instructions_file(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The file next to it that this tool reads instead, when it isn't empty.
+    fn instructions_override(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Where it keeps the user's MCP servers. Config sync writes the shared
+    /// ones there.
+    fn servers_file(&self) -> Option<ServersFile> {
+        None
+    }
+
+    /// For a tool that keeps them next to the state of the user's account, in a
+    /// file we never open. Only shown: the user runs them.
+    fn server_commands(&self) -> Option<ServerCommands> {
+        None
+    }
+
+    /// Names of MCP servers that this tool keeps for itself.
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &[]
+    }
 
     /// Files that hold, or may hold, its login: how their names start, in
     /// lower case. Known only to be refused: nothing here ever reads one.
@@ -236,6 +308,124 @@ mod tests {
                 assert_eq!(*name, name.to_lowercase(), "names are compared that way");
             }
         }
+    }
+
+    #[test]
+    fn config_sync_never_writes_a_file_that_may_hold_a_login() {
+        let written: Vec<_> = all()
+            .iter()
+            .filter_map(|adapter| {
+                let settings = adapter.servers_file().map(|file| file.name);
+                let files: Vec<_> = adapter
+                    .instructions_file()
+                    .into_iter()
+                    .chain(settings)
+                    .collect();
+                for file in &files {
+                    let is_login = |login: &&str| file.to_lowercase().starts_with(*login);
+                    assert!(!adapter.login_files().iter().any(is_login), "{file}");
+                }
+                (!files.is_empty()).then_some((adapter.id(), files))
+            })
+            .collect();
+        assert_eq!(
+            written,
+            [
+                (ToolId::Claude, vec!["CLAUDE.md"]),
+                (
+                    ToolId::Copilot,
+                    vec!["copilot-instructions.md", "mcp-config.json"]
+                ),
+                (ToolId::Gemini, vec!["GEMINI.md", "settings.json"]),
+                (ToolId::Codex, vec!["AGENTS.md", "config.toml"]),
+            ]
+        );
+    }
+
+    /// How `id` wants the servers in `text` written, by name.
+    fn entries_for(id: ToolId, text: &str) -> Vec<String> {
+        let kind = get(id).servers_file().unwrap();
+        crate::sync::servers_in(text)
+            .iter()
+            .map(|server| (kind.entry)(server).to_string())
+            .collect()
+    }
+
+    const TWO_SERVERS: &str = r#"
+        [mcp_servers.docs]
+        url = "https://x.example/mcp"
+        bearer_token_env_var = "DOCS_TOKEN"
+        env_http_headers = { X-Team = "TEAM" }
+        [mcp_servers.issues]
+        command = "npx"
+        args = ["-y", "issues"]
+        env = { LEVEL = "info" }
+        env_vars = ["ISSUES_TOKEN"]
+    "#;
+
+    #[test]
+    fn gemini_gets_a_server_with_its_variables_as_references() {
+        assert_eq!(
+            entries_for(ToolId::Gemini, TWO_SERVERS),
+            [
+                r#"{"httpUrl":"https://x.example/mcp","headers":{"Authorization":"Bearer $DOCS_TOKEN","X-Team":"$TEAM"}}"#,
+                r#"{"command":"npx","args":["-y","issues"],"env":{"LEVEL":"info","ISSUES_TOKEN":"$ISSUES_TOKEN"}}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Gemini, "[mcp_servers.a]\ncommand = 'a'"),
+            [r#"{"command":"a"}"#]
+        );
+    }
+
+    #[test]
+    fn copilot_gets_a_server_with_its_kind_and_all_of_its_tools() {
+        assert_eq!(
+            entries_for(ToolId::Copilot, TWO_SERVERS),
+            [
+                r#"{"type":"http","url":"https://x.example/mcp","headers":{"Authorization":"Bearer ${DOCS_TOKEN}","X-Team":"${TEAM}"},"tools":["*"]}"#,
+                r#"{"type":"local","command":"npx","args":["-y","issues"],"env":{"LEVEL":"info","ISSUES_TOKEN":"${ISSUES_TOKEN}"},"tools":["*"]}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Copilot, "[mcp_servers.a]\ncommand = 'a'"),
+            [r#"{"type":"local","command":"a","args":[],"tools":["*"]}"#]
+        );
+    }
+
+    #[test]
+    fn codex_gets_a_server_as_it_is_shared() {
+        assert_eq!(
+            entries_for(ToolId::Codex, TWO_SERVERS),
+            [
+                r#"{"url":"https://x.example/mcp","bearer_token_env_var":"DOCS_TOKEN","env_http_headers":{"X-Team":"TEAM"}}"#,
+                r#"{"command":"npx","args":["-y","issues"],"env":{"LEVEL":"info"},"env_vars":["ISSUES_TOKEN"]}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Codex, "[mcp_servers.a]\nurl = 'http://a'"),
+            [r#"{"url":"http://a"}"#]
+        );
+    }
+
+    #[test]
+    fn claude_gets_a_command_with_its_variables_as_references() {
+        let kind = get(ToolId::Claude).server_commands().unwrap();
+        let add: Vec<String> = crate::sync::servers_in(TWO_SERVERS)
+            .iter()
+            .map(|server| (kind.add)(server).join("|"))
+            .collect();
+        assert_eq!(
+            add,
+            [
+                "mcp|add|--scope|user|--header|Authorization: Bearer ${DOCS_TOKEN}|--header|\
+                 X-Team: ${TEAM}|--transport|http|docs|https://x.example/mcp",
+                "mcp|add|--scope|user|--env|LEVEL=info|--env|ISSUES_TOKEN=${ISSUES_TOKEN}|\
+                 --transport|stdio|issues|--|npx|-y|issues",
+            ]
+        );
+        let remove = (kind.remove)("docs").join("|");
+        assert_eq!(remove, "mcp|remove|--scope|user|docs");
     }
 
     #[test]

@@ -20,7 +20,9 @@ import { createJump } from './jump.js';
 import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
+import { choiceDialog } from './prompts.js';
 import { pickSavedSession } from './resume.js';
+import { configSyncDialog } from './sync.js';
 import { initTooltips, setTip } from './tooltip.js';
 import { showWebAddress } from './webaddress.js';
 
@@ -1130,6 +1132,7 @@ async function openSettings() {
   let previewed = savedBackdrop;
   state.previewing = true;
   let ok = false;
+  let editShared = null; // the shared files open once Settings is closed: 'save' or 'close'
   try {
     ok = await settingsDialog({
       overview,
@@ -1140,6 +1143,20 @@ async function openSettings() {
           previewed = backdrop;
           api.previewBackdrop(backdrop).catch((err) => showMessage(`Couldn't show ${backdrop}: ${errorText(err)}`, 'bad'));
         }
+      },
+      openSync: async (unsaved) => {
+        editShared = null;
+        if (!(await configSyncDialog({ api }))) return null;
+        if (!unsaved) return (editShared = 'close');
+        editShared = await choiceDialog({
+          title: 'Settings',
+          message: 'You changed something in Settings that is not saved yet.',
+          choices: [
+            { label: 'Save', title: 'Save the settings, then open the shared files', value: 'save' },
+            { label: "Don't save", title: 'Put the old settings back, then open the shared files', value: 'close' },
+          ],
+        });
+        return editShared;
       },
       save: async ({ flash, ...appearance }) => {
         await api.saveAppearance(appearance);
@@ -1156,10 +1173,21 @@ async function openSettings() {
     if (previewed !== savedBackdrop) {
       api.previewBackdrop(savedBackdrop).catch((err) => console.warn('backdrop', err));
     }
-    return;
+  } else {
+    await refreshOverview();
+    showMessage('Saved settings.', 'good');
   }
-  await refreshOverview();
-  showMessage('Saved settings.', 'good');
+  // Not after Cancel, when the settings couldn't be saved first.
+  if (editShared === 'close' || (editShared === 'save' && ok)) await editSharedFiles();
+}
+
+/** The shared files of config sync in Files: in the tab that is open in their folder, or in a new one. */
+async function editSharedFiles() {
+  const dir = await api.syncSharedFiles();
+  const open = state.tabs.findIndex((tab) => samePath(tab.target.dir) === samePath(dir));
+  if (open >= 0) activateTab(open);
+  else await openTab(targetForDir(dir), SHELL);
+  review.show('files');
 }
 
 // ---------------------------------------------------------------------------

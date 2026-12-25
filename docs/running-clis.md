@@ -28,7 +28,7 @@ cliws profile show work
 cliws profile rm home
 ```
 
-**Separate accounts with `--config-dir`** (Claude Code and Codex only, through their official `CLAUDE_CONFIG_DIR` / `CODEX_HOME`): the profile gets its own config folder, and the first `cliws run -p work` asks you to log in through the CLI's **own** login. CLI Workspaces never sees or stores that login. For GitHub Copilot CLI it's refused: it has such a variable (`COPILOT_HOME`), but we couldn't check that its login moves along, and then two profiles that look like two accounts would be the same one.
+**Separate accounts with `--config-dir`** (Claude Code and Codex only, through their official `CLAUDE_CONFIG_DIR` / `CODEX_HOME`): the profile gets its own config folder, and the first `cliws run -p work` asks you to log in through the CLI's **own** login. CLI Workspaces never sees or stores that login. To give it your shared instructions and MCP servers, run [`cliws sync --profile work`](config-sync.md#profiles). For GitHub Copilot CLI it's refused: it has such a variable (`COPILOT_HOME`), but we couldn't check that its login moves along, and then two profiles that look like two accounts would be the same one.
 
 **Profiles never hold secrets.** These are refused, and nothing is saved:
 

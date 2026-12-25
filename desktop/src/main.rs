@@ -16,6 +16,7 @@ mod gitops;
 mod review;
 mod saved;
 mod sessions;
+mod sync;
 mod taskbar;
 mod web;
 
@@ -68,6 +69,7 @@ fn main() {
             unsaved: AtomicUsize::new(0),
         })
         .manage(saved::Listed::default())
+        .manage(sync::Shown::default())
         .invoke_handler(tauri::generate_handler![
             api::about,
             api::overview,
@@ -163,6 +165,9 @@ fn main() {
             saved::saved_sessions,
             saved::check_saved_session,
             saved::resume_session,
+            sync::sync_compare,
+            sync::sync_apply,
+            sync::sync_shared_files,
             web::web_links,
             web::web_address,
             web::open_web_address,
