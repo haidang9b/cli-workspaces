@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { withProject } from './project.mjs';
 import { openWindow, tempHome } from './window.mjs';
 
 const DIALOG = 'form.dialog-workspace';
@@ -79,4 +80,28 @@ test('a workspace whose directory does not exist is refused, and the form stays 
     await window?.stop();
     await home.remove();
   }
+});
+
+test('a terminal that is still starting leaves the keys where the user went', async () => {
+  await withProject({ files: {}, repo: false }, async (window) => {
+    const prompt = (pane) =>
+      window.waitFor(`a prompt in pane ${pane}`, (pane) => /[>$#%]$/.test(window.cliws.tabs()[0].panes[pane]?.screen.trim() ?? ''), pane);
+    const searched = () => window.look(() => [document.activeElement.id, document.querySelector('#ws-search').value]);
+    await window.type('exit');
+    await window.press('Enter');
+    await window.click('.exit-bar button', 'Restart');
+    await window.click('#ws-search'); // before the shell is there
+    await prompt(0);
+    await window.type('de');
+    assert.deepEqual(await searched(), ['ws-search', 'de']);
+
+    // The same for a pane that was empty.
+    await window.press('l', { ctrl: true, shift: true });
+    await window.click('.menu-item', '2 side by side');
+    await window.click('.pane-choice', 'Shell');
+    await window.click('#ws-search');
+    await prompt(1);
+    await window.type('mo');
+    assert.deepEqual(await searched(), ['ws-search', 'demo']);
+  });
 });

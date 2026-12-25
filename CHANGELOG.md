@@ -15,6 +15,13 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.4 (unreleased)
 
+- **What you type stays where you clicked.** A file or terminal that was still
+  opening took the keyboard when it was ready, also when you had clicked
+  somewhere else by then. What you typed into the search box could end up in
+  the file, which saves itself, or in the program running in the terminal. The
+  same happened when you named a new file and then clicked elsewhere.
+- **The buttons on a changed file or a stash** (stage, discard, apply and so
+  on) no longer miss a click that comes just as the list updates.
 - **The review panel keeps the CLIs' logins closed too.** In a repository that
   has a CLI's own folder in it, such as a home folder kept in git, it showed
   what's in a login file like `.codex/auth.json`: uncommitted, staged or in an

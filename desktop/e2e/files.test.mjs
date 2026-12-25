@@ -310,6 +310,56 @@ describe('Files', { concurrency: 5 }, () => {
     });
   });
 
+  const editorShows = (window) => window.waitFor('the editor', () => document.querySelector('.code-view:not([hidden]) .view-line'));
+
+  test('a file that is still loading leaves the keys where the user went', async () => {
+    await withProject({ files: FILES, shell: false }, async (window, project) => {
+      await window.click('#toggle-files');
+      await window.click('.files-find');
+      await window.type('math');
+      await window.waitFor('math.js', () => document.querySelector('.file-results .found-name')?.textContent.includes('math.js'));
+      await window.press('Enter');
+      await window.click('.files-find'); // before the editor is there
+      await editorShows(window);
+      await sleep(500);
+      await window.type('s');
+      assert.equal(await window.look(() => document.querySelector('.files-find').value), 'maths');
+      await project.stays('src/main/math.js', FILES['src/main/math.js']);
+
+      // Whoever stays gets the editor.
+      await window.fill('.files-find', 'file2');
+      await window.waitFor('file2.txt', () => document.querySelector('.file-results .found-name')?.textContent.includes('file2.txt'));
+      await window.press('Enter');
+      await window.waitFor('the keys in the editor', () => document.activeElement.closest('.code-view'));
+    });
+  });
+
+  test('a file that opens never takes the keys from the terminal', async () => {
+    await withProject({ files: FILES, uncommitted: { 'notes.txt': 'one\r\n2\r\n' } }, async (window, project) => {
+      const inTerminal = () => window.look(() => Boolean(document.activeElement.closest('.terminal-host')));
+      await window.click('#toggle-review');
+      await window.click('.file-row', 'notes.txt');
+      await window.click('.diff-head button', 'Open file');
+      await window.click('.xterm'); // Files and the editor are still loading
+      await editorShows(window);
+      await sleep(500);
+      assert.ok(await inTerminal(), 'after Open file');
+
+      // Clicking elsewhere keeps the name that was typed, and opens the new file.
+      await window.click('.files-view button[aria-label="New file"], button[aria-label="New file"]');
+      await window.waitFor('the name', () => document.activeElement.matches('.tree-input'));
+      await window.type('ideas.txt');
+      await window.click('.xterm');
+      await waitForDocument(window, 'ideas.txt');
+      await sleep(500);
+      assert.ok(await inTerminal(), 'after naming a new file');
+      await window.type('echo typed> here.txt');
+      await window.press('Enter');
+      await waitForRow(window, 'here.txt');
+      await project.stays('ideas.txt', '');
+    });
+  });
+
   test('Files works outside a repository, and stays out of the terminal', async () => {
     await withProject({ files: { 'a.json': '{\n  "a": 1\n}\n', 'latin.txt': Buffer.from([0x63, 0x61, 0x66, 0xe9]) }, repo: false }, async (window, project) => {
       // The panel makes the terminal narrower, which wraps its lines.

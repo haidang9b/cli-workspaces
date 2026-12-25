@@ -208,10 +208,12 @@ class Window {
 
   /**
    * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click.
+   * `aimed`: what happens when the pointer is there, just before the button goes down.
    * `holding`: what happens while the button is down.
    */
-  async click(selector, text = '', { button = 'left', count = 1, holding = null } = {}) {
+  async click(selector, text = '', { button = 'left', count = 1, aimed = null, holding = null } = {}) {
     const at = await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    await aimed?.();
     for (let clickCount = 1; clickCount <= count; clickCount++) {
       await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount });
       await holding?.();

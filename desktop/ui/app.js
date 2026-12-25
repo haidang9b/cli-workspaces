@@ -11,6 +11,7 @@
 
 import { api } from './api.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
+import { askFocus } from './focus.js';
 import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
@@ -2145,12 +2146,13 @@ function failPane(pane, launch, err) {
 async function startPaneFromPicker(pane, launch) {
   const tab = pane.tab;
   if (!state.tabs.includes(tab) || folderMissing(tab.target)) return;
+  const mayFocus = askFocus();
   try {
     await startPane(pane, launch);
   } catch {
     return; // the pane shows why
   }
-  if (activeTab() === tab && tab.panes[tab.focus] === pane && !isDialogOpen()) quietly(() => pane.session?.focus());
+  if (activeTab() === tab && tab.panes[tab.focus] === pane && !isDialogOpen() && mayFocus()) quietly(() => pane.session?.focus());
   if (tab.target.workspace) run(refreshOverview);
 }
 

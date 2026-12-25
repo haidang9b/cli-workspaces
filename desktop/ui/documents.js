@@ -7,6 +7,7 @@
 import { CodeView, colorize } from './codeview.js';
 import { createDiagram } from './diagram.js';
 import { confirmDialog, showMenu } from './dialogs.js';
+import { askFocus } from './focus.js';
 import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
@@ -291,6 +292,7 @@ export class Documents {
 
   /** Open a file, or show it if it's open. `line`: as text, at that line. `anchor`: a heading of a page. */
   async open(path, { line = null, anchor = '', changes = false, focus = true } = {}) {
+    const mayFocus = askFocus();
     const dir = this.#dir;
     const set = this.#set();
     const find = () => set.open.find((doc) => doc.path === path);
@@ -320,7 +322,7 @@ export class Documents {
       doc.anchor = anchor;
     }
     if (changes) doc.changes = true;
-    if (dir === this.#dir) this.#activate(doc, { focus });
+    if (dir === this.#dir) this.#activate(doc, { focus: focus && mayFocus() });
     else set.active = doc;
   }
 
@@ -852,6 +854,7 @@ export class Documents {
 
   /** `again`: the same view, but what it compares with may have changed. */
   async #paintBody({ focus = false, again = false } = {}) {
+    const mayFocus = askFocus();
     const seq = ++this.#paintSeq;
     const doc = this.active;
     if (!doc) {
@@ -879,7 +882,7 @@ export class Documents {
       if (!(await this.#code.show(doc, { original, line }))) return;
       doc.goTo = null;
       if (doc.mixed) this.#paintBanner(); // now it's known what they'd become
-      if (focus && !again) this.#code.focus();
+      if (focus && !again && mayFocus()) this.#code.focus();
       return;
     }
     if (doc.mode === 'page' && doc.type && (doc.isText || doc.type.reads)) {
@@ -894,7 +897,7 @@ export class Documents {
       if (seq !== this.#paintSeq) return;
       this.#show(viewer.element, viewer.tools);
       if (viewer.seen !== doc.version) this.#updateViewer(doc);
-      if (focus && !again) viewer.focus();
+      if (focus && !again && mayFocus()) viewer.focus();
       if (doc.anchor) viewer.goTo?.(doc.anchor);
       doc.anchor = '';
       return;
@@ -954,13 +957,14 @@ export class Documents {
   async #setMode(mode) {
     const doc = this.active;
     if (!doc || doc.mode === mode) return;
+    const mayFocus = askFocus();
     if (!(await doc.commit()) || doc.closed || this.active !== doc) return;
     doc.mode = mode;
     doc.wasPage = false; // chosen by hand now
     if (doc.conflict) doc.conflict.comparing = false;
     if (doc.type?.name === 'markdown') remember('markdown', mode);
     if (mode === 'page') doc.changes &&= Boolean(doc.type.compare);
-    this.#paint({ focus: true });
+    this.#paint({ focus: mayFocus() });
   }
 
   /** Ctrl+Shift+M: a page as text, and back. */
@@ -970,6 +974,7 @@ export class Documents {
 
   async #toggleChanges() {
     const doc = this.active;
+    const mayFocus = askFocus();
     if (!(await doc.commit()) || doc.closed || this.active !== doc) return;
     doc.changes = !doc.changes;
     // Text is compared as text; going back shows the page again.
@@ -980,7 +985,7 @@ export class Documents {
       doc.mode = 'page';
       doc.wasPage = false;
     }
-    this.#paint({ focus: true });
+    this.#paint({ focus: mayFocus() });
   }
 
   toggleWordWrap() {

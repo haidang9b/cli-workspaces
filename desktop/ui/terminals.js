@@ -7,6 +7,8 @@
 // to terminal queries (ConPTY asks for the cursor position at startup and waits
 // for the answer, so onData is wired before any output can arrive).
 
+import { askFocus } from './focus.js';
+
 /** Output newer than this many ms counts as "busy"; older unseen output as "waiting". */
 export const QUIET_MS = 1500;
 
@@ -228,6 +230,7 @@ export class TerminalSession {
    */
   async restart() {
     if (this._state !== 'exited' || !this._term) return;
+    const mayFocus = askFocus();
     const term = this._term;
     const previousCode = this._exitCode;
     const oldId = this._id;
@@ -261,7 +264,7 @@ export class TerminalSession {
       this._showExitBar(`Couldn't restart: ${err.message}`);
       throw err;
     }
-    if (gen === this._gen && this._isVisible()) this.focus();
+    if (gen === this._gen && this._isVisible() && mayFocus()) this.focus();
   }
 
   /** Follow the window's see-through setting (see setSeeThrough). */

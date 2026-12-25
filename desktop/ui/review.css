@@ -417,6 +417,7 @@ body.review-wide #main {
 }
 
 .file-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -529,13 +530,17 @@ body.review-wide #main {
   color: #f87171;
 }
 
-/* The buttons take the place of the counts under the pointer. */
+/* The buttons take the place of the counts under the pointer. They're in that place all the time: a row that
+   was just drawn doesn't know yet that the pointer is on it, and a press then would miss them. */
 .file-row .file-actions {
-  display: none;
+  position: absolute;
+  right: 20px; /* the row's padding, the dot and the gap before it */
+  opacity: 0;
 }
 
 .file-row:hover .file-actions {
-  display: flex;
+  position: static;
+  opacity: 1;
 }
 
 .file-row:hover:has(.file-actions) .file-counts {
@@ -544,6 +549,7 @@ body.review-wide #main {
 
 /* Stashes, under the changes. */
 .stash-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -579,20 +585,18 @@ body.review-wide #main {
 }
 
 .stash-row .file-actions {
-  display: none;
-  margin-left: 0;
+  position: absolute; /* as in .file-row */
+  right: 6px;
+  opacity: 0;
 }
 
 .stash-row:hover .file-actions {
-  display: flex;
+  position: static;
+  opacity: 1;
 }
 
 .stash-row:hover .stash-age {
   display: none;
-}
-
-.stash-row:hover .file-actions {
-  margin-left: auto;
 }
 
 .file-row.in-stash {

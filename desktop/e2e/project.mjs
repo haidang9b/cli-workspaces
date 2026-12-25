@@ -136,3 +136,32 @@ export async function openText(window, name) {
   // In its first few frames Monaco takes a click but doesn't move the cursor. Nobody clicks that fast.
   await sleep(250);
 }
+
+/**
+ * For `aimed` of `window.click`: `change` makes the list that `row` is in draw itself anew, and the button goes
+ * down before the next frame. The pointer hasn't moved, and what is under it now doesn't know yet that it's there.
+ */
+export function justDrawn(window, row, change) {
+  return async () => {
+    const drawn = window.look(
+      (row) =>
+        new Promise((resolve, reject) => {
+          setTimeout(() => reject(new Error(`the list with ${row} wasn't drawn anew`)), 10_000);
+          new MutationObserver((_, observer) => {
+            observer.disconnect();
+            resolve();
+            // The answer goes out first. Then the page is busy until the press is waiting for it.
+            let turns = 20;
+            const hold = () => {
+              if (turns--) return queueMicrotask(hold);
+              for (const until = performance.now() + 400; performance.now() < until; );
+            };
+            hold();
+          }).observe(document.querySelector(row).parentElement, { childList: true });
+        }),
+      row,
+    );
+    await change();
+    await drawn;
+  };
+}
