@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use super::{Result, io, refuse};
 use crate::adapters;
 use crate::config::Config;
+use crate::git::Git;
 use crate::paths::{self, Paths, comparable};
 
 /// Words that give away a file with a login, in a CLI's config directory.
@@ -68,6 +69,15 @@ impl Root {
         &self.dir
     }
 
+    /// The same rules for the whole repository the directory is in: paths then
+    /// start at its top, as git's do.
+    pub(super) fn repository(&self, git: &Git) -> Self {
+        Self {
+            dir: git.root().to_owned(),
+            tools: self.tools.clone(),
+        }
+    }
+
     /// Where `path` is on disk, whether it exists or not. Refuses what isn't
     /// inside the directory, also when a link on the way leads out of it.
     pub(super) fn resolve(&self, path: &str) -> Result<PathBuf> {
@@ -102,12 +112,19 @@ impl Root {
     /// Where to read `path` from.
     pub(super) fn readable(&self, path: &str) -> Result<PathBuf> {
         let full = self.resolve(path)?;
-        if let Some(tool) = self.login_of(&full) {
-            return refuse(format!(
-                "{path} can hold {tool}'s login, and CLI Workspaces never reads those"
-            ));
+        if let Some(why) = self.closed(path) {
+            return refuse(why);
         }
         Ok(full)
+    }
+
+    /// Why what's in `path` is never read, or `None`. Also for a file that is
+    /// gone by now and only git still has.
+    pub(super) fn closed(&self, path: &str) -> Option<String> {
+        let tool = self.login_of(&self.dir.join(path))?;
+        Some(format!(
+            "{path} can hold {tool}'s login, and CLI Workspaces never reads those"
+        ))
     }
 
     /// Where to write `path`, or make it.

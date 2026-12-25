@@ -15,6 +15,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.4 (unreleased)
 
+- **The review panel keeps the CLIs' logins closed too.** In a repository that
+  has a CLI's own folder in it, such as a home folder kept in git, it showed
+  what's in a login file like `.codex/auth.json`: uncommitted, staged or in an
+  old commit. Now it says why there's nothing to see. **Discard** leaves a
+  CLI's own folder alone, as Files already did: if one of the files is in
+  there, nothing is discarded, and it says which one.
 - **Files keeps Codex's login closed** when a profile sets its config folder
   with `--env CODEX_HOME=...`. Before, only `--config-dir` was recognized, so
   `auth.json` in such a folder could be opened and found by a search. The rest

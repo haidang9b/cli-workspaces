@@ -1,6 +1,7 @@
 //! Commands of the review panel: what changed, diffs, history, and the git
-//! actions behind its buttons. All of it is `cli_workspaces::git`; this file
-//! only runs it off the main thread and turns errors into text.
+//! actions behind its buttons. All of it is `cli_workspaces::git`, and
+//! `cli_workspaces::files` for what shows or changes a file; this file only
+//! runs it off the main thread and turns errors into text.
 //!
 //! Every command that changes something runs because the user clicked it.
 //! Nothing here touches a session.
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use cli_workspaces::config::{Config, validate_workspace_name};
 use cli_workspaces::detect;
+use cli_workspaces::files::{self, FilesError, Root};
 use cli_workspaces::git::{
     Bases, Changes, CommitDetail, Committed, FileChange, FileDiff, Git, GitError, History,
     NewWorktree, Source, Worktrees,
@@ -37,6 +39,26 @@ async fn in_repo<T: Send + 'static>(
     .map_err(fail)
 }
 
+/// The same for what shows a file's lines or throws them away, which has to
+/// know the CLIs' own files. Without the config we wouldn't know them all, so
+/// then it does nothing.
+async fn in_guarded_repo<T: Send + 'static>(
+    desk: State<'_, Desktop>,
+    dir: String,
+    work: impl FnOnce(&Root, &Git) -> Result<T, FilesError> + Send + 'static,
+) -> Reply<T> {
+    let paths = desk.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = detect::find_binary("git", &paths).ok_or_else(|| fail(GitError::NotInstalled))?;
+        let config = Config::load(&paths.config_file()).map_err(fail)?;
+        let root = Root::open(Path::new(&dir), &paths, &config).map_err(fail)?;
+        let git = Git::open(&bin, Path::new(&dir)).map_err(fail)?;
+        work(&root, &git).map_err(fail)
+    })
+    .await
+    .map_err(fail)?
+}
+
 /// What isn't committed yet.
 #[tauri::command]
 pub async fn git_changes(desk: State<'_, Desktop>, dir: String) -> Reply<Changes> {
@@ -59,7 +81,7 @@ pub async fn git_bases(desk: State<'_, Desktop>, dir: String) -> Reply<Bases> {
     in_repo(desk, dir, Git::bases).await
 }
 
-/// One file's changes, line by line.
+/// One file's changes, line by line. Never a CLI's login.
 #[tauri::command]
 pub async fn git_diff(
     desk: State<'_, Desktop>,
@@ -68,8 +90,8 @@ pub async fn git_diff(
     path: String,
     old_path: Option<String>,
 ) -> Reply<FileDiff> {
-    in_repo(desk, dir, move |git| {
-        git.file_diff(&source, &path, old_path.as_deref())
+    in_guarded_repo(desk, dir, move |root, git| {
+        files::diff(root, git, &source, &path, old_path.as_deref())
     })
     .await
 }
@@ -113,7 +135,10 @@ pub async fn git_unstage(desk: State<'_, Desktop>, dir: String, paths: Vec<Strin
 #[tauri::command]
 pub async fn git_discard(desk: State<'_, Desktop>, dir: String, paths: Vec<String>) -> Reply<()> {
     tracing::info!(files = paths.len(), dir, "discarding changes");
-    in_repo(desk, dir, move |git| git.discard(&paths)).await
+    in_guarded_repo(desk, dir, move |root, git| {
+        files::discard_all(root, git, &paths)
+    })
+    .await
 }
 
 /// Commit what's staged, with the message the user wrote.

@@ -15,6 +15,7 @@ It follows you from tab to tab and refreshes every 3 seconds, so you see changes
 - **A dot** marks files you haven't looked at yet, and files that changed since you did. *Mark all as looked at* clears them.
 - **Open file** shows the whole file in [Files](files.md), where you can edit it.
 - **Uncommitted changes** is the usual view. CLIs often commit as they go, so you can also pick **Whole branch, since …** to see everything since the branch left another one.
+- The CLIs' **login files** are listed, but what's in them is never shown.
 - Letters say what happened: **M**odified, **A**dded, **D**eleted, **R**enamed, **U**ntracked (new), **!** conflicts, **G** a folder with a git repository of its own.
 
 ## Comment, and hand it back to the CLI
@@ -38,7 +39,7 @@ Comments follow their lines when the file changes. When the lines themselves are
 
 ## Commit, push, pull
 
-- **+** stages a file, **−** unstages it, and the arrow discards its changes. The same buttons on a heading do it for all files. **Discarding can't be undone**, so it asks first.
+- **+** stages a file, **−** unstages it, and the arrow discards its changes. The same buttons on a heading do it for all files. **Discarding can't be undone**, so it asks first. Files in a CLI's own folder (`~/.claude` and the like) aren't discarded: do that in a terminal.
 - Write a message and press **Commit** (Ctrl+Enter). Only staged files are committed, and your hooks run as usual.
 - **Push** sends your commits. The first time, it puts the branch on the remote. It never forces.
 - **Pull** gets new commits and moves your branch forward. If both sides have new commits it says so and changes nothing: merge or rebase in a terminal.

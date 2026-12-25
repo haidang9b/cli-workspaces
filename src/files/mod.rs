@@ -24,7 +24,7 @@ pub use tree::{
 
 use std::io::Read;
 
-use crate::git::GitError;
+use crate::git::{FileDiff, Git, GitError, Source};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
@@ -65,10 +65,45 @@ pub fn readable_pdf(root: &Root, path: &str) -> Result<std::path::PathBuf> {
 }
 
 /// Throw away what changed in `path` since it was staged or committed.
-pub fn discard(root: &Root, git: &crate::git::Git, path: &str) -> Result<()> {
+pub fn discard(root: &Root, git: &Git, path: &str) -> Result<()> {
     root.writable(path)?;
     let path = prefix(root, git)? + path;
     Ok(git.discard(&[path])?)
+}
+
+/// One file's changes, for the review panel. Its paths start at the top of the
+/// repository `root` is in. Of a CLI's login it says only why there's nothing
+/// to see, also when someone committed it by mistake.
+pub fn diff(
+    root: &Root,
+    git: &Git,
+    source: &Source,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<FileDiff> {
+    let repository = root.repository(git);
+    let mut paths = std::iter::once(path).chain(old_path);
+    if let Some(why) = paths.find_map(|path| repository.closed(path)) {
+        return Ok(FileDiff {
+            notes: vec![why],
+            ..FileDiff::default()
+        });
+    }
+    Ok(git.file_diff(source, path, old_path)?)
+}
+
+/// Throw away unstaged changes, for the review panel. `paths` are like in
+/// [`diff`]. Nothing happens if one of them is a CLI's own.
+pub fn discard_all(root: &Root, git: &Git, paths: &[String]) -> Result<()> {
+    let repository = root.repository(git);
+    for path in paths {
+        let own = repository.read_only(&repository.dir().join(path));
+        let why = own.map(|why| format!("{path}: {why}"));
+        if let Some(why) = why.or_else(|| repository.closed(path)) {
+            return refuse(why);
+        }
+    }
+    Ok(git.discard(paths)?)
 }
 
 /// `bytes` as text without the byte order mark, or `None` when they aren't text.
@@ -77,7 +112,7 @@ pub fn as_text(bytes: &[u8]) -> Option<String> {
 }
 
 /// Where the root is in git's repository: `` or `sub/dir/`.
-pub fn prefix(root: &Root, git: &crate::git::Git) -> Result<String> {
+pub fn prefix(root: &Root, git: &Git) -> Result<String> {
     tree::prefix(root, git)
 }
 
@@ -171,8 +206,10 @@ mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::Dir;
+    use super::testing::{Dir, link_dir};
     use super::*;
+    use crate::adapters::ToolId;
+    use crate::config::Profile;
     use crate::git::testing::Repo;
 
     /// The web view decides by the content what it shows, and falls back to a web page.
@@ -207,5 +244,95 @@ mod tests {
         assert_eq!(repo.read("notes.txt").unwrap(), "old\n");
         assert!(discard(&root, &git, ".claude/settings.json").is_err());
         assert_eq!(repo.read(".claude/settings.json").unwrap(), "new\n");
+    }
+
+    #[test]
+    fn a_diff_never_shows_a_login() {
+        let Some(repo) = Repo::new() else { return };
+        let mut dir = Dir::new();
+        dir.paths.home = repo.path();
+        repo.file("code/main.rs", "old\n");
+        repo.file(".codex/config.toml", "old\n");
+        repo.file(".codex/auth.json", "sesame\n");
+        repo.commit("with a login, by mistake");
+        let first = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        repo.git(&["mv", ".codex/auth.json", "moved.json"]);
+        repo.commit("the login under another name");
+        let second = repo.git(&["rev-parse", "HEAD"]);
+        repo.file(".codex/auth.json", "sesame\n");
+        repo.file(".codex/config.toml", "new\n");
+        repo.file("code/main.rs", "new\n");
+        let git = repo.open();
+        // The tab may be in a directory of the repository. git's paths start at the top.
+        let root = Root::open(&repo.path().join("code"), &dir.paths, &dir.config).unwrap();
+        let closed = |source: Source, path: &str, old_path: Option<&str>| {
+            let diff = diff(&root, &git, &source, path, old_path).unwrap();
+            assert!(diff.hunks.is_empty(), "{source:?} shows {path}");
+            assert!(diff.notes[0].contains("Codex CLI's login"), "{diff:?}");
+        };
+        let login = ".codex/auth.json";
+        closed(Source::Untracked, login, None);
+        closed(Source::Commit { id: first }, login, None);
+        // It isn't on disk under that name in this commit, but its lines are the login's.
+        closed(Source::Commit { id: second }, "moved.json", Some(login));
+        let base = "main".to_owned();
+        closed(Source::Branch { base }, login, None);
+        repo.git(&["add", login]);
+        closed(Source::Staged, login, None);
+        repo.file(login, "sesame 2\n");
+        closed(Source::Unstaged, login, None);
+
+        // Everything else is shown, the CLI's settings too.
+        for path in ["code/main.rs", ".codex/config.toml"] {
+            let diff = diff(&root, &git, &Source::Unstaged, path, None).unwrap();
+            assert_eq!(diff.hunks[0].lines.len(), 2, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_link_out_of_the_repository_still_shows_where_it_leads() {
+        let Some(repo) = Repo::new() else { return };
+        let outside = repo.outside().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        if !link_dir(&outside, &repo.path().join("link")) {
+            eprintln!("can't make links here; skipping");
+            return;
+        }
+        let dir = Dir::new();
+        let root = Root::open(&repo.path(), &dir.paths, &dir.config).unwrap();
+        let diff = diff(&root, &repo.open(), &Source::Untracked, "link", None).unwrap();
+        assert!(diff.hunks.is_empty() && !diff.notes[0].contains("login"));
+    }
+
+    #[test]
+    fn discarding_several_files_does_nothing_when_one_is_a_clis_own() {
+        let Some(repo) = Repo::new() else { return };
+        // This profile's directory is written as seen from where the tab is.
+        let mut dir = Dir::new();
+        let mut profile = Profile::new(ToolId::Codex);
+        let var = ("CODEX_HOME".to_owned(), "codex-work".to_owned());
+        profile.env.extend([var]);
+        dir.config.profiles.insert("work".to_owned(), profile);
+        for file in ["notes.txt", "code/codex-work/config.toml"] {
+            repo.file(file, "old\n");
+        }
+        repo.commit("start");
+        let changed = ["notes.txt", "code/codex-work/config.toml"];
+        let new = ["code/codex-work/auth.json", ".gemini/oauth_creds.json"];
+        for file in changed.iter().chain(&new) {
+            repo.file(file, "new\n");
+        }
+        let git = repo.open();
+        let root = Root::open(&repo.path().join("code"), &dir.paths, &dir.config).unwrap();
+        for own in [changed[1], new[0], new[1]] {
+            let both = ["notes.txt".to_owned(), own.to_owned()];
+            let err = discard_all(&root, &git, &both).unwrap_err().to_string();
+            assert!(err.contains(own), "{err}");
+            assert_eq!(repo.read(own).as_deref(), Some("new\n"));
+            assert_eq!(repo.read("notes.txt").as_deref(), Some("new\n"));
+        }
+        discard_all(&root, &git, &["notes.txt".to_owned()]).unwrap();
+        assert_eq!(repo.read("notes.txt").as_deref(), Some("old\n"));
     }
 }
