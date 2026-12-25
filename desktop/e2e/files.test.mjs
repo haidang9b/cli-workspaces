@@ -22,6 +22,20 @@ const FILES = {
   'out/built.txt': 'built\n',
 };
 
+/**
+ * Do `edit`, and wait until the document in front was marked as not saved. It's saved a second after the last key, so
+ * on a busy computer looking for the dot afterwards can be too late.
+ */
+async function showsDot(window, edit) {
+  await window.look(() => {
+    globalThis.dotShown = false;
+    const look = () => (globalThis.dotShown ||= Boolean(document.querySelector('.doc-tab[aria-selected="true"] .doc-dot:not([hidden])')));
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributeFilter: ['hidden'] });
+  });
+  await edit();
+  await window.waitFor('the dot', () => globalThis.dotShown);
+}
+
 // Each has its own window and directory, so they can run at the same time.
 describe('Files', { concurrency: 5 }, () => {
   test('the tree shows the directory, keeps up with it, and organizes it', async () => {
@@ -150,8 +164,7 @@ describe('Files', { concurrency: 5 }, () => {
       // By itself, a moment after the last key; only the edit changes.
       await window.click('.view-line', 'two');
       await window.press('End');
-      await window.type(' and a half');
-      await window.waitFor('the dot', () => document.querySelector('.doc-dot:not([hidden])'));
+      await showsDot(window, () => window.type(' and a half'));
       await waitForDocument(window, 'notes.txt', { dirty: false });
       assert.equal(await project.read('notes.txt'), 'one\r\ntwo and a half\r\nthree\r\n');
 
@@ -447,8 +460,7 @@ describe('Files', { concurrency: 5 }, () => {
       await openText(window, 'notes.txt');
       await openText(window, '.gitignore');
       await window.click('.view-line');
-      await window.type('X');
-      await window.waitFor('the dot', () => document.querySelector('.doc-tab[aria-selected="true"] .doc-dot:not([hidden])'));
+      await showsDot(window, () => window.type('X'));
       await window.click('.doc-tab', 'notes.txt', meanwhile(() => project.becomes('.gitignore', 'out/X\n'), 300));
       await waitForDocument(window, 'notes.txt');
       await window.waitFor('no dot', () => !document.querySelector('.doc-tab .doc-dot:not([hidden])'));
