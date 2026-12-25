@@ -86,6 +86,11 @@ impl Paths {
         self.config_dir.join("shared")
     }
 
+    /// Which MCP servers config sync wrote.
+    pub fn sync_file(&self) -> PathBuf {
+        self.data_dir.join("sync.json")
+    }
+
     /// Copies of the files config sync changed, as they were before.
     pub fn backups_dir(&self) -> PathBuf {
         self.data_dir.join("backups")

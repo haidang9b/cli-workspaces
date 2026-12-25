@@ -14,11 +14,28 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::history::SavedSession;
 use crate::paths::Paths;
+use crate::sync::Server;
+
+/// `entry` with those of `more` that have something in them.
+fn with_filled<const N: usize>(mut entry: Value, more: [(&str, Value); N]) -> Value {
+    for (key, value) in more {
+        let empty = match &value {
+            Value::Array(all) => all.is_empty(),
+            Value::Object(all) => all.is_empty(),
+            _ => false,
+        };
+        if !empty {
+            entry[key] = value;
+        }
+    }
+    entry
+}
 
 #[derive(
     Debug,
@@ -91,6 +108,16 @@ impl KnownPath {
     }
 }
 
+/// A settings file of a tool with the user's MCP servers.
+pub struct ServersFile {
+    /// In its config dir.
+    pub name: &'static str,
+    /// What they are under.
+    pub key: &'static str,
+    /// How the tool wants one written.
+    pub entry: fn(&Server) -> Value,
+}
+
 pub trait Adapter: Send + Sync {
     fn id(&self) -> ToolId;
 
@@ -160,6 +187,17 @@ pub trait Adapter: Send + Sync {
     /// The file next to it that this tool reads instead, when it isn't empty.
     fn instructions_override(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Where it keeps the user's MCP servers. Config sync writes the shared
+    /// ones there.
+    fn servers_file(&self) -> Option<ServersFile> {
+        None
+    }
+
+    /// Names of MCP servers that this tool keeps for itself.
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &[]
     }
 
     /// Files that hold, or may hold, its login: how their names start, in
@@ -254,21 +292,63 @@ mod tests {
         let written: Vec<_> = all()
             .iter()
             .filter_map(|adapter| {
-                let file = adapter.instructions_file()?;
-                let is_login = |login: &&str| file.to_lowercase().starts_with(*login);
-                assert!(!adapter.login_files().iter().any(is_login), "{file}");
-                assert!(file.ends_with(".md"), "{file}");
-                Some((adapter.id(), file))
+                let settings = adapter.servers_file().map(|file| file.name);
+                let files: Vec<_> = adapter
+                    .instructions_file()
+                    .into_iter()
+                    .chain(settings)
+                    .collect();
+                for file in &files {
+                    let is_login = |login: &&str| file.to_lowercase().starts_with(*login);
+                    assert!(!adapter.login_files().iter().any(is_login), "{file}");
+                }
+                (!files.is_empty()).then_some((adapter.id(), files))
             })
             .collect();
         assert_eq!(
             written,
             [
-                (ToolId::Claude, "CLAUDE.md"),
-                (ToolId::Copilot, "copilot-instructions.md"),
-                (ToolId::Gemini, "GEMINI.md"),
-                (ToolId::Codex, "AGENTS.md"),
+                (ToolId::Claude, vec!["CLAUDE.md"]),
+                (ToolId::Copilot, vec!["copilot-instructions.md"]),
+                (ToolId::Gemini, vec!["GEMINI.md", "settings.json"]),
+                (ToolId::Codex, vec!["AGENTS.md"]),
             ]
+        );
+    }
+
+    /// How `id` wants the servers in `text` written, by name.
+    fn entries_for(id: ToolId, text: &str) -> Vec<String> {
+        let kind = get(id).servers_file().unwrap();
+        crate::sync::servers_in(text)
+            .iter()
+            .map(|server| (kind.entry)(server).to_string())
+            .collect()
+    }
+
+    const TWO_SERVERS: &str = r#"
+        [mcp_servers.docs]
+        url = "https://x.example/mcp"
+        bearer_token_env_var = "DOCS_TOKEN"
+        env_http_headers = { X-Team = "TEAM" }
+        [mcp_servers.issues]
+        command = "npx"
+        args = ["-y", "issues"]
+        env = { LEVEL = "info" }
+        env_vars = ["ISSUES_TOKEN"]
+    "#;
+
+    #[test]
+    fn gemini_gets_a_server_with_its_variables_as_references() {
+        assert_eq!(
+            entries_for(ToolId::Gemini, TWO_SERVERS),
+            [
+                r#"{"httpUrl":"https://x.example/mcp","headers":{"Authorization":"Bearer $DOCS_TOKEN","X-Team":"$TEAM"}}"#,
+                r#"{"command":"npx","args":["-y","issues"],"env":{"LEVEL":"info","ISSUES_TOKEN":"$ISSUES_TOKEN"}}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Gemini, "[mcp_servers.a]\ncommand = 'a'"),
+            [r#"{"command":"a"}"#]
         );
     }
 

@@ -1231,6 +1231,97 @@ fn instructions_reach_every_installed_cli_and_a_broken_file_stays_as_it_is() {
 }
 
 #[test]
+fn servers_from_the_shared_file_next_to_the_users_own_in_geminis_settings() {
+    let home = Home::new();
+    home.stub("gemini");
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    let share = |text: &str| std::fs::write(&shared, text).unwrap();
+    let example = std::fs::read_to_string(&shared).unwrap();
+    assert!(example.contains("#[mcp_servers."), "{example}");
+    let settings = home.path("gemini/.gemini/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let mine = "{\n  \"theme\": \"Dark\",\n  \"mcpServers\": {\n    \"mine\": {\n      \
+                \"command\": \"my-server\",\n      \"args\": [\"hunter2\"]\n    }\n  }\n}\n";
+    std::fs::write(&settings, mine).unwrap();
+    let text = || std::fs::read_to_string(&settings).unwrap();
+    let json = || serde_json::from_str::<serde_json::Value>(&text()).unwrap()["mcpServers"].clone();
+    let issues = "[mcp_servers.issues]\ncommand = 'npx'\nargs = ['-y', 'issues']\n\
+                  env_vars = ['ISSUES_TOKEN']\n";
+    let docs = "[mcp_servers.docs]\nurl = 'https://x.example/mcp'\n";
+    share(&format!("{issues}{docs}"));
+
+    // Shown first. The user's own server isn't.
+    let shown = cliws(&["sync"]).ok().out;
+    assert!(shown.contains("+ \"docs\": {\"httpUrl\":"), "{shown}");
+    assert!(
+        shown.contains("\"ISSUES_TOKEN\":\"$ISSUES_TOKEN\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert_eq!(text(), mine);
+
+    let written = cliws(&["sync", "--apply"]).ok().out;
+    assert!(written.contains("Backup: "), "{written}");
+    assert!(text().starts_with(mine.trim_end_matches("\n  }\n}\n")));
+    assert_eq!(json()["issues"]["env"]["ISSUES_TOKEN"], "$ISSUES_TOKEN");
+    assert_eq!(json()["docs"]["httpUrl"], "https://x.example/mcp");
+    assert_eq!(
+        cliws(&["sync"]).ok().out.lines().last(),
+        Some("Everything is up to date.")
+    );
+
+    // One changed, one gone.
+    share(&issues.replace("npx", "bunx"));
+    cliws(&["sync", "--apply"]).ok();
+    assert_eq!(json()["issues"]["command"], "bunx");
+    assert_eq!(json()["docs"], serde_json::Value::Null);
+    assert_eq!(json()["mine"]["command"], "my-server");
+
+    // A name the user has too.
+    share("[mcp_servers.mine]\ncommand = 'other'\n");
+    let shown = cliws(&["sync", "--apply"]).ok().out;
+    assert!(shown.contains("the server \"mine\""), "{shown}");
+    assert_eq!(text(), mine);
+
+    // One mistake, and nothing is written, the instructions included.
+    std::fs::write(shared.with_file_name("instructions.md"), "Be brief.\n").unwrap();
+    for (wrong, message) in [
+        (
+            "[mcp_servers.x]\ncommand = 'a'\ntimeout = 3\n",
+            "\"timeout\"",
+        ),
+        (
+            "[mcp_servers.x]\nurl = 'https://a:hunter3@b.example'\n",
+            "`env_vars` or `bearer_token_env_var`",
+        ),
+        (
+            "[mcp_servers.x]\nurl = 'https://b.example/ghp_hunter3hunter3'\n",
+            "\"ghp_...\"",
+        ),
+    ] {
+        share(wrong);
+        let ran = cliws(&["sync", "--apply"]);
+        assert_ne!(ran.code, Some(0));
+        assert!(
+            ran.err.contains("mcp.toml") && ran.err.contains(message),
+            "{}",
+            ran.err
+        );
+        assert!(!ran.err.contains("hunter3"), "{}", ran.err);
+        assert!(!home.path("gemini/.gemini/GEMINI.md").exists());
+        assert_eq!(text(), mine);
+    }
+    for file in everything_in(&home.path("cliws-home/data/logs")) {
+        let log = std::fs::read_to_string(file).unwrap();
+        for part in ["issues", "ISSUES_TOKEN", "x.example", "hunter"] {
+            assert!(!log.contains(part), "{part:?} in the log:\n{log}");
+        }
+    }
+}
+
+#[test]
 fn config_sync_writes_also_when_nobody_reads_its_output() {
     // `cliws sync --apply | head -1`
     use std::process::Stdio;

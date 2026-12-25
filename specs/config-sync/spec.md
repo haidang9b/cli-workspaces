@@ -20,7 +20,7 @@ It is for the files that count in **all your projects**. Inside a project, `AGEN
 
 - **B1.** They are `instructions.md` and `mcp.toml`, in `shared/` in CLI Workspaces' own config directory. `cliws sync --init` makes the ones that aren't there: an empty `instructions.md`, and an `mcp.toml` with an example in comments. It never changes one that is, and prints where they are. With neither there, `cliws sync` says so and names `--init`.
 - **B2.** A shared file that is **missing** leaves that half alone everywhere. One that is there but **empty** takes out what config sync wrote before.
-- **B3.** A server in `mcp.toml` has either a `command` (with `args`, `env`, `env_vars`) or a `url` (with `bearer_token_env_var`, `env_http_headers`). Its name has only letters, digits and `-`, and isn't one that a CLI keeps for itself. Anything else, also an unknown key, is refused with the server and the key named, and nothing is written anywhere.
+- **B3.** A server in `mcp.toml`, `[mcp_servers.<name>]`, has either a `command` (with `args`, `env`, `env_vars`) or a `url` (with `bearer_token_env_var`, `env_http_headers`). Its name has only letters, digits and `-`, doesn't start with `-`, and isn't one that a CLI keeps for itself. Anything else, also an unknown key, is refused with the server and the key named, and nothing is written anywhere.
 - **B4.** Anything that looks like a key, token or password, in either file, is refused: nothing is written anywhere, at most 4 characters of it are shown, and the message says to name an environment variable instead.
 
 ### What each CLI gets
@@ -36,7 +36,7 @@ A CLI's own environment variable for its config directory, such as `CODEX_HOME`,
 
 - **B5.** The instructions go into the **shared part** of each file, between `<!-- cliws:begin -->` and `<!-- cliws:end -->`. A new shared part goes at the top, so the user's own text comes after it; one that is there already stays where it is. A file that doesn't exist is made. Everything outside the shared part stays byte for byte, also the kind of line endings.
 - **B6.** Each MCP server is written the way that CLI wants it. A variable stays a reference (`$NAME`, `${NAME}`, or its name), never its value. Everything else in the file stays byte for byte.
-- **B7.** A server with the same name that config sync didn't write, or that was changed since it did, is left as it is. The output says so, and that config sync takes over once the user removes it there.
+- **B7.** A server with the same name that config sync didn't write, or that was changed since it did, is left as it is, also when it was taken out of `mcp.toml`. The output says so, and that config sync takes over once the user removes it there.
 - **B8.** A server taken out of `mcp.toml` is taken out of the CLIs' files too, if it is still as config sync wrote it.
 - **B9.** For Claude Code, sync shows the commands that do it: `claude mcp add --scope user ...` for a new server, `claude mcp remove` and then `add` for a changed one, `remove` for one that is gone. The user runs them. They are written for PowerShell on Windows and for a POSIX shell elsewhere, and the output says which. `--apply` remembers which were shown, so later runs show only what changed since; `--tool claude` shows them all again. Where a command removes a server at an address, the output says that Claude Code then also forgets its sign-in there.
 - **B10.** `~/.claude.json` is never opened, and neither is any CLI's login file.
@@ -44,7 +44,7 @@ A CLI's own environment variable for its config directory, such as `CODEX_HOME`,
 
 ### `cliws sync`
 
-- **B12.** `cliws sync` shows, for each CLI and file, the lines that would be added and taken out, and writes nothing. It shows only what is or was config sync's own. Other lines of those files, which may hold a key, are never shown. Neither is a line of the shared part that goes away and looks like it has a key: the user may have typed it there.
+- **B12.** `cliws sync` shows, for each CLI and file, the lines that would be added and taken out, and writes nothing. A server is one line, whatever it looks like in the file. It shows only what is or was config sync's own. Other lines of those files, which may hold a key, are never shown. Neither is a line of the shared part that goes away and looks like it has a key: the user may have typed it there.
 - **B13.** `cliws sync --apply` first copies each file it will change to `backups/<time>/<tool>/` in the data directory, then writes it, and says where the backup is. If the copy fails, that file isn't written. If the writing itself fails, the message says where the copy is. The backups of the last 10 runs are kept.
 - **B14.** A file that changed after it was compared isn't written; the output says to run it again. A file that is a link stays one, and what it leads to is changed.
 - **B15.** A CLI that isn't installed is skipped, in one line. `--tool <cli>` does only that one, also when it isn't installed.

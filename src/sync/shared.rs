@@ -1,9 +1,10 @@
 //! The shared files: what the user writes once for every CLI.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use super::servers::{self, Server};
 use super::{Result, SyncError, io_at, markdown, secrets};
 use crate::config;
 use crate::paths::Paths;
@@ -12,26 +13,52 @@ pub(super) fn instructions_file(paths: &Paths) -> PathBuf {
     paths.shared_dir().join("instructions.md")
 }
 
-/// The user's instructions, or `None` when that file isn't there. One with a
-/// key in it is refused.
+fn servers_file(paths: &Paths) -> PathBuf {
+    paths.shared_dir().join("mcp.toml")
+}
+
+/// The user's instructions, or `None` when that file isn't there.
 pub(super) fn instructions(paths: &Paths) -> Result<Option<String>> {
     let file = instructions_file(paths);
-    let text = super::read(&file).map_err(|reason| SyncError::Unusable {
-        path: file.clone(),
+    let Some(text) = read(&file, "")? else {
+        return Ok(None);
+    };
+    match markdown::marker_line(&text) {
+        Some(line) => Err(SyncError::Marker { path: file, line }),
+        None => Ok(Some(text)),
+    }
+}
+
+/// The user's MCP servers, or `None` when that file isn't there.
+pub(super) fn servers(paths: &Paths) -> Result<Option<Vec<Server>>> {
+    let file = servers_file(paths);
+    let Some(text) = read(&file, " in `env_vars` or `bearer_token_env_var`")? else {
+        return Ok(None);
+    };
+    servers::parse(&text).map(Some).map_err(|problem| {
+        let server = problem.server.map(|name| format!("the server {name:?}: "));
+        SyncError::Unusable {
+            path: file,
+            reason: server.unwrap_or_default() + &problem.reason,
+        }
+    })
+}
+
+/// The text of a shared file. One with a key in it is refused. `instead`:
+/// where a variable goes in it.
+fn read(file: &Path, instead: &'static str) -> Result<Option<String>> {
+    let text = super::read(file).map_err(|reason| SyncError::Unusable {
+        path: file.to_owned(),
         reason,
     })?;
     let Some(text) = text else {
         return Ok(None);
     };
-    refuse_secrets(&file, &text)?;
-    let text = text.trim_start_matches('\u{feff}');
-    match markdown::marker_line(text) {
-        Some(line) => Err(SyncError::Marker { path: file, line }),
-        None => Ok(Some(text.to_owned())),
-    }
+    refuse_secrets(file, &text, instead)?;
+    Ok(Some(text.trim_start_matches('\u{feff}').to_owned()))
 }
 
-fn refuse_secrets(file: &Path, text: &str) -> Result<()> {
+fn refuse_secrets(file: &Path, text: &str, instead: &'static str) -> Result<()> {
     let found = text
         .lines()
         .zip(1..)
@@ -41,6 +68,7 @@ fn refuse_secrets(file: &Path, text: &str) -> Result<()> {
             path: file.to_owned(),
             line,
             shown: config::redact(secret),
+            instead,
         }),
         None => Ok(()),
     }
@@ -50,14 +78,22 @@ fn refuse_secrets(file: &Path, text: &str) -> Result<()> {
 pub fn init(paths: &Paths) -> Result<Vec<(PathBuf, bool)>> {
     let dir = paths.shared_dir();
     fs::create_dir_all(&dir).map_err(io_at(&dir))?;
-    let file = instructions_file(paths);
-    // Never one that is there, also when it was made just now.
-    let new = match fs::File::create_new(&file) {
-        Ok(_) => true,
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => false,
-        Err(err) => return Err(io_at(&file)(err)),
+    let make = |(file, text): (PathBuf, &str)| {
+        // Never one that is there, also when it was made just now.
+        let made = fs::File::create_new(&file).and_then(|mut new| new.write_all(text.as_bytes()));
+        match made {
+            Ok(()) => Ok((file, true)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok((file, false)),
+            Err(err) => Err(io_at(&file)(err)),
+        }
     };
-    Ok(vec![(file, new)])
+    [
+        (instructions_file(paths), ""),
+        (servers_file(paths), servers::TEMPLATE),
+    ]
+    .into_iter()
+    .map(make)
+    .collect()
 }
 
 #[cfg(test)]
@@ -78,15 +114,45 @@ mod tests {
     }
 
     #[test]
-    fn init_makes_an_empty_file_once_and_never_changes_it() {
+    fn init_makes_the_missing_files_and_never_changes_one() {
         let (_tmp, paths) = paths();
-        let file = paths.config_dir.join("shared").join("instructions.md");
-        assert_eq!(init(&paths).unwrap(), [(file.clone(), true)]);
+        let shared = paths.config_dir.join("shared");
+        let (file, mcp) = (shared.join("instructions.md"), shared.join("mcp.toml"));
+        let made = init(&paths).unwrap();
+        assert_eq!(made, [(file.clone(), true), (mcp.clone(), true)]);
         assert_eq!(fs::read(&file).unwrap(), b"");
+        assert!(fs::read_to_string(&mcp).unwrap().contains("#[mcp_servers."));
+        assert_eq!(servers(&paths).unwrap(), Some(Vec::new()));
+        // Its example has nothing that is taken for a key.
+        let example = fs::read_to_string(&mcp).unwrap().replace("\n#", "\n");
+        let example = example.replace("\n ", "\n# ");
+        fs::write(&mcp, example).unwrap();
+        assert_eq!(servers(&paths).unwrap().unwrap().len(), 2);
 
         fs::write(&file, "Be brief.").unwrap();
-        assert_eq!(init(&paths).unwrap(), [(file.clone(), false)]);
+        fs::remove_file(&mcp).unwrap();
+        let made = init(&paths).unwrap();
+        assert_eq!(made, [(file.clone(), false), (mcp, true)]);
         assert_eq!(fs::read(&file).unwrap(), b"Be brief.");
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_used_is_named_with_the_file() {
+        let (_tmp, paths) = paths();
+        assert_eq!(servers(&paths).unwrap(), None);
+        let file = write(&paths, "").with_file_name("mcp.toml");
+        fs::write(&file, "[mcp_servers.x]\n").unwrap();
+        let message = servers(&paths).unwrap_err().to_string();
+        assert!(
+            message.contains("mcp.toml: the server \"x\": it needs"),
+            "{message}"
+        );
+        fs::write(&file, "[mcp_servers.x]\nurl = 'ghp_hunter2hunter2'\n").unwrap();
+        let message = servers(&paths).unwrap_err().to_string();
+        assert!(
+            message.contains("mcp.toml, line 2: \"ghp_...\""),
+            "{message}"
+        );
     }
 
     #[test]

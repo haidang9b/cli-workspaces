@@ -2,7 +2,7 @@
 //! command, it may talk about them: `--api-key`, `API_KEY=$KEY`, "the password
 //! is in the vault". So a name alone is fine, and a value has to look like one.
 
-use crate::config::looks_like_token;
+use crate::config::{looks_like_secret_name, looks_like_token};
 
 /// What looks like a key, token or password in `line`: it, or its name.
 pub(super) fn find(line: &str) -> Option<&str> {
@@ -44,10 +44,7 @@ fn named(line: &str) -> Option<&str> {
         let before = line[..at].trim_end_matches(quotes);
         let name = before.rsplit(|c: char| !is_name(c)).next()?;
         let after = line[at + sign.len()..].trim_start_matches(quotes);
-        let value = ["Bearer ", "Basic "]
-            .iter()
-            .find_map(|scheme| after.strip_prefix(scheme))
-            .unwrap_or(after);
+        let value = without_scheme(after);
         let end = |c: char| c.is_whitespace() || "\"'`,;)}".contains(c);
         let value = value.split(end).next()?;
         // A password of words only, as in a settings file: nothing around the `=`.
@@ -66,6 +63,116 @@ fn says_password(name: &str) -> bool {
     ["PASSWORD", "PASSWD", "SECRET"]
         .iter()
         .any(|word| upper.contains(word))
+}
+
+/// `https://user:password@host` with any password. For a text that is an
+/// address or a value, not one that talks about them.
+pub(super) fn has_login(text: &str) -> bool {
+    text.match_indices("://").any(|(at, _)| {
+        let host = text[at + 3..].split(['/', '?', '#']).next();
+        let login = host.and_then(|host| Some(host.rsplit_once('@')?.0));
+        login.is_some_and(|login| {
+            let password = login.split_once(':').map_or("", |(_, password)| password);
+            !names_variable(password)
+        })
+    })
+}
+
+/// `?token=x` in an address.
+pub(super) fn in_query(url: &str) -> bool {
+    let query = url.split_once('?').map_or("", |(_, query)| query);
+    let mut values = query
+        .split(['&', '#'])
+        .filter_map(|one| one.split_once('='));
+    values.any(|(name, value)| takes_secret(name) && !names_variable(value))
+}
+
+/// `--api-key x`, `--api-key=x`, `API_KEY=x` or `Authorization: Bearer x`.
+pub(super) fn in_args(args: &[String]) -> bool {
+    let next = args.iter().skip(1).map(String::as_str).chain([""]);
+    let mut options = args.iter().zip(next);
+    let mut assigned = args.iter().flat_map(|arg| {
+        arg.match_indices(['=', ':']).map(|(at, sign)| {
+            let name = arg[..at].rsplit(|c: char| !is_name(c)).next();
+            let value = arg[at + sign.len()..].trim_start();
+            (sign, name.unwrap_or(""), without_scheme(value))
+        })
+    });
+    let is_value = |value: &str| !names_variable(value) && !is_path(value);
+    options.any(|(arg, next)| {
+        let is_option = arg.starts_with('-') && takes_secret(arg);
+        is_option && !next.starts_with('-') && is_value(next)
+    }) || assigned.any(|(sign, name, value)| {
+        // `key=` in small letters is a word like any other: `--sort key=id`.
+        let is_name = match sign {
+            _ if name.starts_with('-') => takes_secret(name),
+            "=" => in_variable(name, value) && !["key", "auth"].contains(&name),
+            _ => says_secret(name),
+        };
+        is_name && is_value(value)
+    })
+}
+
+/// Whether the variable `name` with this value holds a secret. A name that
+/// only has to do with one is fine with a number, a switch or an address.
+pub(super) fn in_variable(name: &str, value: &str) -> bool {
+    let harmless = value.chars().all(|c| c.is_ascii_digit())
+        || ["true", "false"].contains(&value)
+        || (value.contains("://") && !has_login(value) && !in_query(value));
+    !value.is_empty() && looks_like_secret_name(name) && (says_secret(name) || !harmless)
+}
+
+/// `./a`, `C:\a` or `certs/a.pem`.
+fn is_path(value: &str) -> bool {
+    let end = value.rsplit(['/', '\\']).next().unwrap_or("");
+    value.starts_with(['.', '~', '/'])
+        || value.contains(":\\")
+        || (value.len() > end.len() && end.contains('.'))
+}
+
+/// `a1b2c3d4` where the name of a variable is expected.
+fn is_key_itself(name: &str) -> bool {
+    let has = |what: fn(&char) -> bool| name.contains(|c: char| what(&c));
+    let mixed = has(char::is_ascii_digit) && has(char::is_ascii_alphabetic);
+    let long = if has(char::is_ascii_lowercase) { 7 } else { 20 };
+    looks_like_token(name) || (mixed && !name.contains('_') && name.len() >= long)
+}
+
+/// The value after `Bearer` or `Basic`.
+fn without_scheme(value: &str) -> &str {
+    ["Bearer ", "Basic "]
+        .iter()
+        .find_map(|scheme| value.strip_prefix(scheme))
+        .unwrap_or(value)
+}
+
+/// The name of an option or of a part of an address.
+fn takes_secret(name: &str) -> bool {
+    let bare = name.trim_start_matches('-');
+    says_secret(bare) || ["key", "auth"].contains(&&*bare.to_ascii_lowercase())
+}
+
+/// `$KEY`, `${KEY}`, `%KEY%`, or nothing at all.
+fn names_variable(value: &str) -> bool {
+    let braced = value
+        .strip_prefix("${")
+        .and_then(|rest| rest.split_once('}'));
+    let percent = value
+        .strip_prefix('%')
+        .and_then(|rest| rest.split_once('%'));
+    let name = match (braced, percent) {
+        (Some((name, _)), _) => name.split(':').next(),
+        (None, Some((name, _))) => Some(name),
+        (None, None) => value.strip_prefix('$'),
+    };
+    value.is_empty() || name.is_some_and(is_variable)
+}
+
+/// Whether `name` can be the name of a variable, and isn't rather a key itself.
+pub(super) fn is_variable(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let starts = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    starts && name.chars().all(plain) && !is_key_itself(name)
 }
 
 /// Stricter than for a variable of a profile: `Author`, `TOKEN_COUNTER` and
@@ -93,9 +200,19 @@ fn starts_plain(value: &str) -> bool {
     value.starts_with(|c: char| c.is_ascii_alphanumeric()) && !value.contains("://")
 }
 
-/// Letters and digits together: not a number, and hardly a word.
+/// Letters and digits together: not a number, and hardly a word. Nor the name
+/// of a variable, such as `STAGING_KEY_2`.
 fn looks_random(value: &str) -> bool {
+    let is_word = |word: &str| {
+        word.chars().all(|c| c.is_ascii_uppercase()) || word.chars().all(|c| c.is_ascii_digit())
+    };
+    let is_name = value.contains('_') && value.split('_').all(is_word)
+        || value.ends_with("KEY")
+            && value
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     value.len() >= 7
+        && !is_name
         && starts_plain(value)
         && value.contains(|c: char| c.is_ascii_digit())
         && value.contains(|c: char| c.is_ascii_alphabetic())
@@ -123,6 +240,7 @@ mod tests {
             "API_KEY='p@ssw0rd123'",
             "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             "DB_PASSWORD=correct-horse-battery",
+            "DEPLOY_TOKEN=AB12_CD34_EF56",
             "https://bob:hunter2hunter2@git.example/x",
             "-----BEGIN RSA PRIVATE KEY-----",
         ] {
@@ -140,6 +258,8 @@ mod tests {
             "Start it with --auth-provider=oauth2-proxy and TOKEN_COUNTER=cl100k_base.",
             "Author: john2026. Auth: OAuth2.1. Tokenizer: cl100k_base.",
             "The kernel calls it sk_buff_head.",
+            "env_http_headers = { X-Api-Key = \"DOCS_KEY_2\" }",
+            "env_http_headers = { X-Api-Key = \"CONTEXT7KEY\" }",
             "type Login = { password: string, token: string }",
             "password: ${DB_PASSWORD_2}, token: %TOKEN_2026%, API_KEY=your-key-here",
             "The token: see docs/auth2.md. The password is in STAGING_PASSWORD.",

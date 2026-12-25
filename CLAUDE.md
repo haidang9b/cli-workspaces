@@ -16,7 +16,7 @@ Guidance for Claude Code when working in this repository.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, a CLI with a profile, or a saved command), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (in progress: `cliws history` lists Claude Code's, Gemini CLI's and Copilot CLI's; `cliws resume`, or **Resume…** in the desktop window, goes on with one, not with Copilot's yet): list the **saved sessions** of every CLI, search them, and resume one from a single place.
-5. **Config sync** (in progress: `cliws sync` writes the instructions): the user's shared files, one for instructions and one for MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
+5. **Config sync** (in progress: `cliws sync` writes the instructions, and the MCP servers of Gemini CLI): the user's shared files, one for instructions and one for MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
 CLI Workspaces **manages** the real CLIs. It does **not** re-implement or replace any of them.
@@ -117,9 +117,9 @@ cliws tui                             # the terminal manager inside this termina
 cliws                                 # (no command) opens the desktop window, cliws-app
 cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; all but Codex CLI's so far
 cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
-cliws sync [--init] [--tool T] [--apply]   # config sync: the shared instructions into each CLI's own file. Shows the changes, writes only with --apply
+cliws sync [--init] [--tool T] [--apply]   # config sync: the shared instructions and MCP servers into each CLI's own files. Shows the changes, writes only with --apply
 # planned
-cliws sync [--profile P]              # M4: a profile's config directory; and MCP servers
+cliws sync [--profile P]              # M4: a profile's config directory; MCP servers for the other CLIs
 ```
 
 ## Architecture
@@ -186,8 +186,10 @@ src/
                  #   page.rs: what a Resume… list shows, in the window and the TUI
                  #   (`resume_session_spec` for a tab)
   sync/          # config sync. mod.rs: plan (compare, write nothing) and apply. report.rs: `cliws sync`. shared.rs: the user's shared
-                 #   files, refused with a key in them (secrets.rs). markdown.rs: the shared part of an instructions file.
-                 #   compare.rs: which lines to show. backup.rs: a copy of each file first, the last 10 runs kept
+                 #   files, refused with a key in them (secrets.rs). servers.rs: what mcp.toml may say. markdown.rs: the shared part
+                 #   of an instructions file. settings.rs: the servers in a CLI's settings file; json.rs changes them there and
+                 #   keeps every other byte. memory.rs: sync.json, which servers are ours. compare.rs: which lines to show.
+                 #   backup.rs: a copy of each file first, the last 10 runs kept
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
                          #   workspaces, files, review, running-clis, history, config-sync, configuration, safety, troubleshooting).
@@ -247,8 +249,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
 ```
 
 The app's own files (via `directories::BaseDirs`):
-- Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). `shared\instructions.md` next to it is what config sync writes into the tools' own files.
-- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `logs/` and `backups/` (what config sync changed, as it was before).
+- Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). `shared\instructions.md` and `shared\mcp.toml` next to it are what config sync writes into the tools' own files.
+- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `sync.json` (which MCP servers config sync wrote), `logs/` and `backups/` (what config sync changed, as it was before).
 - `CLIWS_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
 
 ### The Adapter trait
@@ -261,7 +263,7 @@ pub trait Adapter {
     fn detect(&self, paths: &Paths) -> Option<Installed>;          // resolved binary + version
     fn launch_spec(&self, profile: &Profile) -> LaunchSpec;         // program, args, env, cwd
     fn instructions_file(&self) -> Option<&'static str>;           // in its config dir; config sync writes its part there
-    fn render_mcp(&self, servers: &[McpServer]) -> FileEdit;        // for sync
+    fn servers_file(&self) -> Option<ServersFile>;                 // its settings file with MCP servers, and how it wants one written
     fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>>;  // arguments; None: it can't
     fn idle_hint(&self, screen: &vt100::Screen) -> bool;           // "waiting for input?"
@@ -287,7 +289,7 @@ These are undocumented internals that change between releases. Keep them inside 
 | Instructions file | ✅ `CLAUDE.md` (from 2.1.277 also a project's `AGENTS.md` when it has no `CLAUDE.md`: its docs) | ❓ `AGENTS.md`, `.github/copilot-instructions.md` | ✅ `GEMINI.md` | ❓ `AGENTS.md` |
 | User-wide instructions (by their docs, not tried) | `CLAUDE.md` in its config dir. HTML comments are taken out before the model sees it | ❓ `~/.copilot/copilot-instructions.md` | `~/.gemini/GEMINI.md`, which Gemini may add to itself | ❓ `~/.codex/AGENTS.md`; a non-empty `AGENTS.override.md` next to it is read instead |
 | User settings | ✅ `~/.claude/settings.json` | ✅ `~/.copilot/settings.json`, `~/.copilot/config.json` (not plain JSON: may have comments) | ❓ `~/.gemini/settings.json` | ❓ `~/.codex/config.toml` |
-| User MCP servers | ❓ `~/.claude.json` `mcpServers`; project `.mcp.json` | ❓ `~/.copilot/mcp-config.json` | ❓ `mcpServers` in settings.json | ❓ `[mcp_servers.<name>]` in config.toml |
+| User MCP servers | ❓ `~/.claude.json` `mcpServers`; project `.mcp.json` | ❓ `~/.copilot/mcp-config.json` | ❓ `mcpServers` in settings.json (its docs, 0.73.0: `httpUrl` for streamable HTTP; `$NAME` is filled in for text anywhere in the file, empty when it isn't set; a server gets `*TOKEN*`, `*KEY*` and the like only when its `env` lists them; no `_` in a name) | ❓ `[mcp_servers.<name>]` in config.toml |
 | Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ `COPILOT_HOME`, in place of `~/.copilot`: sessions, config and all (its SDK). Not known whether its login moves too, so `config_dir` is refused | ❓ `GEMINI_CLI_HOME`, another home dir with `.gemini` in it (0.73.0: its docs and source; a profile sets it with `--env`) | ❓ `CODEX_HOME` |
 | API-key env (refused in profiles, never stored) | ❓ `ANTHROPIC_API_KEY` | ❓ `GH_TOKEN` / `GITHUB_TOKEN` | ❓ `GEMINI_API_KEY` | ❓ `OPENAI_API_KEY` |
 | Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` (one JSON event a line: `type`, `data`, `timestamp`; `user.message` has what was typed in `data.content`) + `workspace.yaml` (`key: value` lines: `cwd`, `name` is the title, `client_name` says who made it, `vscode-agent-host` for VS Code); many directories have only a `*.lock`; also `~/.copilot/session-store.db`. ❓ From its SDK: `data.source` `skill-...` / `agent-...` is a message that isn't the user's, `detachedFromSpawningParentSessionId` in `session.start` marks one Copilot runs by itself | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time>-<first 8 of the id>.jsonl` there, one JSON record a line (seen). ❓ From the source of 0.73.0: `.project_root` next to `chats/` has the directory too (on Windows in lower case), changes are `$set`, `$patch` and `$rewindTo` records, `$set.summary` is the title, `kind: "subagent"` is a subagent's, and an older `.json` is all in one record | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |

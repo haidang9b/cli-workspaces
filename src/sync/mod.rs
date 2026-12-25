@@ -5,10 +5,16 @@
 
 mod backup;
 mod compare;
+mod json;
 mod markdown;
+mod memory;
 mod report;
 mod secrets;
+mod servers;
+mod settings;
 mod shared;
+#[cfg(test)]
+mod testing;
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -17,7 +23,13 @@ use crate::adapters::{self, Adapter, ToolId};
 use crate::detect;
 use crate::paths::Paths;
 
+use memory::{Memory, Servers};
 pub use report::{cmd, init_cmd};
+pub use servers::{Server, ServerKind};
+#[cfg(test)]
+pub(crate) fn servers_in(text: &str) -> Vec<Server> {
+    servers::parse(text).unwrap()
+}
 pub use shared::init;
 
 /// Why nothing at all can be done.
@@ -32,16 +44,17 @@ pub enum SyncError {
         path.display()
     )]
     Marker { path: PathBuf, line: usize },
-    /// `shown` is only the start of it.
+    /// `shown` is only the start of it. `instead`: where a variable goes.
     #[error(
         "{}, line {line}: {shown:?} looks like a key, token or password, and CLI Workspaces never \
-         stores one. Take it out, and name an environment variable instead",
+         stores one. Take it out, and name an environment variable{instead} instead",
         path.display()
     )]
     Secret {
         path: PathBuf,
         line: usize,
         shown: String,
+        instead: &'static str,
     },
 }
 
@@ -70,6 +83,9 @@ pub struct ToolPlan {
     /// What the user should know besides.
     pub notes: Vec<String>,
     pub changes: Vec<Change>,
+    /// Its settings file, and the servers there that are ours once it's done,
+    /// if those are others than before.
+    ours: Option<(PathBuf, Servers)>,
     /// Files that can't be changed safely.
     pub left: Vec<Left>,
 }
@@ -81,6 +97,7 @@ impl ToolPlan {
             skipped,
             notes: Vec::new(),
             changes: Vec::new(),
+            ours: None,
             left: Vec::new(),
         }
     }
@@ -149,16 +166,21 @@ pub struct Applied {
 /// Compare the shared files with every CLI's own. `None` when the user has no
 /// shared file yet.
 pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
-    let Some(instructions) = shared::instructions(paths)? else {
-        return Ok(None);
+    let shared = Shared {
+        instructions: shared::instructions(paths)?,
+        servers: shared::servers(paths)?,
+        memory: Memory::load(paths).map_err(io_at(&paths.sync_file()))?,
     };
+    if shared.instructions.is_none() && shared.servers.is_none() {
+        return Ok(None);
+    }
     let tools = adapters::all()
         .iter()
         .filter(|adapter| options.tool.is_none_or(|only| only == adapter.id()))
         .map(|adapter| {
             let installed = || detect::find_binary(adapter.binary_name(), paths).is_some();
             if options.tool.is_some() || installed() {
-                plan_tool(paths, adapter.as_ref(), &instructions)
+                plan_tool(paths, adapter.as_ref(), &shared)
             } else {
                 ToolPlan::new(adapter.id(), true)
             }
@@ -167,10 +189,20 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
     Ok(Some(Plan { tools }))
 }
 
-fn plan_tool(paths: &Paths, adapter: &dyn Adapter, instructions: &str) -> ToolPlan {
+/// What the user wrote, each `None` when that file isn't there, and which
+/// servers are ours.
+struct Shared {
+    instructions: Option<String>,
+    servers: Option<Vec<Server>>,
+    memory: Memory,
+}
+
+fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared) -> ToolPlan {
     let mut plan = ToolPlan::new(adapter.id(), false);
     let dir = paths.tool_config_dir(adapter);
-    if let Some(name) = adapter.instructions_file() {
+    if let Some(instructions) = &shared.instructions
+        && let Some(name) = adapter.instructions_file()
+    {
         let file = dir.join(name);
         let change = match leads_to(&file, &shared::instructions_file(paths)) {
             true => Err("it is a link to the shared file itself".to_owned()),
@@ -178,6 +210,28 @@ fn plan_tool(paths: &Paths, adapter: &dyn Adapter, instructions: &str) -> ToolPl
         };
         match change {
             Ok(change) => plan.changes.extend(change),
+            Err(reason) => plan.left.push(Left {
+                file,
+                why: Why::Untouched(reason),
+            }),
+        }
+    }
+    if let Some(servers) = &shared.servers
+        && let Some(kind) = adapter.servers_file()
+    {
+        let file = dir.join(kind.name);
+        let none = Servers::new();
+        let ours = shared.memory.servers.get(&memory::place(&file));
+        let ours = ours.unwrap_or(&none);
+        match settings::compare(&file, &kind, servers, ours) {
+            Ok(settings) => {
+                plan.changes.extend(settings.change);
+                plan.notes.extend(settings.notes);
+                // Only what is news, so that another run's isn't put back.
+                if settings.ours != *ours {
+                    plan.ours = Some((file, settings.ours));
+                }
+            }
             Err(reason) => plan.left.push(Left {
                 file,
                 why: Why::Untouched(reason),
@@ -254,12 +308,35 @@ fn apply_with(
         }
     }
     applied.backup = backup.finish();
+    if let Err(err) = remember(paths, plan, &applied.left) {
+        applied.left.push(Left {
+            file: paths.sync_file(),
+            why: Why::Untouched(err.to_string()),
+        });
+    }
     tracing::info!(
         written = applied.written.len(),
         left = applied.left.len(),
         "config sync"
     );
     applied
+}
+
+/// Which servers are ours now, in the files that are as planned.
+fn remember(paths: &Paths, plan: &Plan, left: &[Left]) -> io::Result<()> {
+    let before = Memory::load(paths)?;
+    let mut now = before.clone();
+    for (file, ours) in plan.tools.iter().filter_map(|tool| tool.ours.as_ref()) {
+        if left.iter().any(|left| left.file == *file) {
+            continue;
+        }
+        now.servers.insert(memory::place(file), ours.clone());
+    }
+    now.servers.retain(|_, servers| !servers.is_empty());
+    if now == before {
+        return Ok(());
+    }
+    now.save(paths)
 }
 
 fn apply_change(
@@ -338,105 +415,8 @@ fn read(file: &Path) -> std::result::Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{Home, added, put, removed, text_of};
     use super::*;
-
-    struct Home {
-        _tmp: tempfile::TempDir,
-        paths: Paths,
-    }
-
-    impl Home {
-        fn new() -> Self {
-            let tmp = tempfile::tempdir().unwrap();
-            let paths = Paths::under(tmp.path());
-            let home = Self { _tmp: tmp, paths };
-            home.install("claude");
-            home
-        }
-
-        /// Make a symlink, if that's possible here: on Windows it takes a
-        /// right that not everyone has.
-        fn link(&self, to: &Path, link: &Path) -> bool {
-            fs::create_dir_all(link.parent().unwrap()).unwrap();
-            #[cfg(windows)]
-            let made = std::os::windows::fs::symlink_file(to, link);
-            #[cfg(unix)]
-            let made = std::os::unix::fs::symlink(to, link);
-            if let Err(err) = &made {
-                eprintln!("not tested with a symlink, none can be made here: {err}");
-            }
-            made.is_ok()
-        }
-
-        /// Put a program called `name` on the search path. Nothing starts it.
-        fn install(&self, name: &str) {
-            let file = if cfg!(windows) {
-                format!("{name}.cmd")
-            } else {
-                name.to_owned()
-            };
-            let file = self.paths.cwd.join("bin").join(file);
-            put(&file, "");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-            }
-        }
-
-        fn share(&self, instructions: &str) {
-            put(
-                &self.paths.shared_dir().join("instructions.md"),
-                instructions,
-            );
-        }
-
-        fn claude_md(&self) -> PathBuf {
-            self.paths.in_home(".claude/CLAUDE.md")
-        }
-
-        fn plan(&self) -> Plan {
-            plan(&self.paths, &Options::default()).unwrap().unwrap()
-        }
-
-        /// The changes of a new plan.
-        fn changes(&self) -> Vec<Change> {
-            let tools = self.plan().tools.into_iter();
-            tools.flat_map(|tool| tool.changes).collect()
-        }
-
-        fn apply(&self) -> Applied {
-            apply(&self.paths, &self.plan())
-        }
-
-        /// The names in the backups directory, in order.
-        fn backups(&self) -> Vec<String> {
-            let mut names: Vec<_> = fs::read_dir(self.paths.backups_dir())
-                .into_iter()
-                .flatten()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        }
-    }
-
-    fn put(file: &Path, text: &str) {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
-    }
-
-    fn text_of(file: &Path) -> String {
-        fs::read_to_string(file).unwrap()
-    }
-
-    fn added(text: &str) -> Line {
-        Line::Added(text.to_owned())
-    }
-
-    fn removed(text: &str) -> Line {
-        Line::Removed(text.to_owned())
-    }
 
     #[test]
     fn without_a_shared_file_there_is_nothing_to_plan() {

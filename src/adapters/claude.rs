@@ -44,6 +44,11 @@ impl Adapter for Claude {
         Some("CLAUDE.md")
     }
 
+    /// By its docs. Two more have a space in them, which no shared one can have.
+    fn reserved_server_names(&self) -> &'static [&'static str] {
+        &["workspace", "claude-in-chrome", "computer-use"]
+    }
+
     /// `.claude.json` can hold an API key, and so can its backups.
     fn login_files(&self) -> &'static [&'static str] {
         &[".credentials.json", ".claude.json"]

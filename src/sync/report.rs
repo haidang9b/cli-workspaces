@@ -16,7 +16,10 @@ pub fn init_cmd(paths: &Paths) -> Result<()> {
             println!("Already there: {file}");
         }
     }
-    println!("Write in it what your CLIs should know in every project, then run `cliws sync`.");
+    println!(
+        "Write in instructions.md what your CLIs should know in every project, and in mcp.toml \
+         which MCP servers they should have. Then run `cliws sync`."
+    );
     Ok(())
 }
 
@@ -24,7 +27,7 @@ pub fn init_cmd(paths: &Paths) -> Result<()> {
 /// 1 when a file had to be left as it is.
 pub fn cmd(paths: &Paths, options: &Options, write: bool) -> Result<i32> {
     let Some(plan) = plan(paths, options)? else {
-        println!("There is no shared file yet. `cliws sync --init` makes it.");
+        println!("There are no shared files yet. `cliws sync --init` makes them.");
         return Ok(0);
     };
     // Before any output: that ends the program when nobody reads it anymore.
@@ -104,8 +107,11 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
         _ if plan.tools.iter().all(|tool| tool.skipped) => {
             out += "None of the CLIs is installed. `cliws sync --tool <cli>` does one anyway.\n";
         }
-        _ if left.is_empty() => out += "Everything is up to date.\n",
-        _ => {}
+        _ if !left.is_empty() => {}
+        _ if plan.tools.iter().any(|tool| !tool.notes.is_empty()) => {
+            out += "Everything else is up to date.\n";
+        }
+        _ => out += "Everything is up to date.\n",
     }
     out
 }
@@ -135,11 +141,8 @@ mod tests {
 
     fn tool(tool: ToolId, changes: Vec<Change>) -> ToolPlan {
         ToolPlan {
-            tool,
-            skipped: false,
-            notes: Vec::new(),
             changes,
-            left: Vec::new(),
+            ..ToolPlan::new(tool, false)
         }
     }
 
@@ -241,6 +244,10 @@ mod tests {
             ],
         };
         assert_eq!(render(&plan, None, false), "Everything is up to date.\n");
+        plan.tools[0].notes = vec!["A server of yours stays.".to_owned()];
+        let output = "Claude Code: A server of yours stays.\n\nEverything else is up to date.\n";
+        assert_eq!(render(&plan, None, false), output);
+        plan.tools[0].notes.clear();
         plan.tools.iter_mut().for_each(|tool| tool.skipped = true);
         let nothing = render(&plan, None, false);
         assert!(

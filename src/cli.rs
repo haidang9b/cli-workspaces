@@ -51,7 +51,7 @@ pub enum Command {
     /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
     /// and with its profile (not GitHub Copilot CLI's yet)
     Resume(ResumeArgs),
-    /// Config sync: write your instructions once, for every project and CLI.
+    /// Config sync: write your instructions and MCP servers once, for every project and CLI.
     /// Shows what would change in the CLIs' own files, and writes only with --apply
     Sync(SyncArgs),
     /// Your CLI Workspaces config file

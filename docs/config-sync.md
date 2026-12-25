@@ -2,17 +2,17 @@
 
 # Config sync
 
-Write your instructions once, and let CLI Workspaces put them into the file each of your CLIs reads in **every project**. Your MCP servers come next.
+Write your instructions and your MCP servers once, and let CLI Workspaces put them into the files each of your CLIs reads in **every project**.
 
 ```cmd
-cliws sync --init     :: makes the file you write them in
+cliws sync --init     :: makes the two files you write them in
 cliws sync            :: shows what would change, and writes nothing
 cliws sync --apply    :: writes it, after a backup
 cliws sync --tool codex --apply   :: only this CLI
 ```
 
-1. `cliws sync --init` makes an empty `instructions.md` in `%APPDATA%\cli-workspaces\shared\` and prints where it is. If it's there already, it stays as it is.
-2. Write in it what your CLIs should know wherever you work, such as "Answer in simple English" or "Write the test first".
+1. `cliws sync --init` makes the **shared files** in `%APPDATA%\cli-workspaces\shared\` and prints where they are. One that is there already stays as it is.
+2. Write in `instructions.md` what your CLIs should know wherever you work, such as "Answer in simple English" or "Write the test first". Write in `mcp.toml` [which MCP servers](#mcp-servers) they should have.
 3. `cliws sync` shows the lines that would be added (`+`) and taken out (`-`):
 
 ```
@@ -23,18 +23,18 @@ Claude Code: C:\Users\you\.claude\CLAUDE.md
 Nothing is written yet. `cliws sync --apply` writes it, after a backup.
 ```
 
-Run it again whenever you change `instructions.md`. It never runs by itself. If you empty that file, the next `--apply` takes out what config sync wrote before.
+Run it again whenever you change a shared file. It never runs by itself. If you **empty** one, the next `--apply` takes out what config sync wrote from it before. If you **delete** one, nothing changes: do that if you only want the other half.
 
-For instructions that belong to **one project**, use that project's own `CLAUDE.md` or `AGENTS.md`. Config sync leaves those alone.
+For what belongs to **one project**, use that project's own files, such as `CLAUDE.md`, `AGENTS.md` or `.mcp.json`. Config sync leaves those alone.
 
 ## Which files
 
-| CLI | File |
-|---|---|
-| Claude Code | `~/.claude/CLAUDE.md` |
-| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` |
-| Gemini CLI | `~/.gemini/GEMINI.md` |
-| Codex CLI | `~/.codex/AGENTS.md` |
+| CLI | Instructions | MCP servers |
+|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` | not yet |
+| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | not yet |
+| Gemini CLI | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
+| Codex CLI | `~/.codex/AGENTS.md` | not yet |
 
 - **A CLI that isn't installed is skipped.** `--tool <cli>` (`claude`, `copilot`, `gemini`, `codex`) does just that one, also when it isn't installed.
 - **If a CLI keeps its files somewhere else** because of its own variable (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `CODEX_HOME`), its file there is used.
@@ -53,9 +53,43 @@ Use spaces.
 
 - **Everything around them stays exactly as it is.** Write there what only this CLI should know. You can move the shared part, with its two lines, to another place in the file; it stays where you put it.
 - **Change the shared part in `instructions.md`**, not here: the next `--apply` replaces what is between the two lines. `cliws sync` shows that first.
-- **A shared file with a key in it, or with one of the two lines, stops everything**, and the message says which line.
+- **A shared file with a key in it, or with one of the two lines, stops everything**, and the message says where.
 - **A file that can't be changed safely stays as it is**: when one of the two lines is missing or there twice, when it isn't written in UTF-8, or when it changed since it was compared. `cliws sync` says why, goes on with the other files, and ends with exit code 1.
 - **Lines outside the shared part are never shown** by `cliws sync`, because one of them might hold a key. A line inside it that looks like it has a key isn't shown either when it goes away.
+
+## MCP servers
+
+`mcp.toml` has one table for each server. Its name has only letters, digits and `-`.
+
+```toml
+# A program on this computer
+[mcp_servers.issues]
+command = "npx"
+args = ["-y", "@example/issues-mcp"]
+env = { LOG_LEVEL = "info" }
+env_vars = ["ISSUES_TOKEN"]
+
+# A server at an address
+[mcp_servers.docs]
+url = "https://mcp.example.com/mcp"
+bearer_token_env_var = "DOCS_TOKEN"
+env_http_headers = { X-Team = "DOCS_TEAM" }
+```
+
+These are the names Codex CLI uses, so an example from its docs often works as it is. Something else in a table, such as a time limit, is refused: put it in that CLI's own file.
+
+**A key stays in your environment.** Write only the **name** of the variable that has it:
+
+- `env_vars`: variables of yours that the program gets.
+- `bearer_token_env_var`: the variable with the token for `Authorization: Bearer`.
+- `env_http_headers`: other headers, each with the variable that has its value.
+
+Every CLI gets the name in its own way, such as `$ISSUES_TOKEN`, and looks the value up when it starts.
+
+- **Your own servers stay exactly as they are**, and so does everything else in the settings file. Config sync remembers which servers it wrote, and changes or takes out only those.
+- **If a server with the same name is there already**, or you changed one of ours there, it stays, and `cliws sync` says so. Take it out in the CLI's file if config sync should write it.
+- **A settings file with comments** (`// …`) is left alone, and `cliws sync` says so.
+- A `$NAME` in `args`, `env` or `url` is passed on as it is. Some CLIs put the variable's value there, others don't.
 
 ## Backups
 
@@ -65,6 +99,6 @@ A backup is a full copy. If you had typed a key into that file, it's in the back
 
 ## No keys
 
-CLI Workspaces never stores a key, so `instructions.md` can't have one: if a line has something that looks like a key, a token or a password, nothing is written, and the message names the line and shows at most 4 characters of it. Write the name of an environment variable instead, such as "the key is in `STAGING_KEY`".
+CLI Workspaces never stores a key, so the shared files can't have one: if a line has something that looks like a key, a token or a password, nothing is written, and the message names the line or the server and shows at most 4 characters of it. Write the name of an environment variable instead, such as "the key is in `STAGING_KEY`", or `env_vars` for [a server](#mcp-servers).
 
 It knows the usual ways to write one, such as `ghp_…`, `API_KEY=…`, `password: …` or `https://name:password@…`. It can't know every password, so don't rely on it alone.
