@@ -20,7 +20,7 @@ All in the **window**.
 
 - **B1.** The window remembers its open tabs: their order, directory, workspace, layout, what each pane ran, the names the user gave, and which tab was in front.
 - **B2.** On start, nothing is opened or started by itself. If tabs are remembered, the start screen lists them with **Reopen N tabs** and a button to forget them.
-- **B3.** Reopening brings the tabs back in their order. Shells start. A pane that ran a CLI comes back empty, with that CLI first in its list.
+- **B3.** Reopening brings the tabs back in their order. Shells start. A pane that ran a CLI comes back empty, with that CLI first in its list. **Save as the layout of …** saves such a pane with that CLI, not as a shell.
 - **B4.** What a program said it was doing (its title) is never saved, because it can quote a conversation.
 - **B5.** A tab whose directory is gone isn't opened, and a pane whose profile is gone comes back empty. A message says which.
 - **B6.** The remembered tabs are kept until the user reopens or forgets them, or closes the window with other tabs open.

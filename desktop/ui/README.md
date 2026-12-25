@@ -538,8 +538,9 @@ files, and going to one. What is listed, in which order and what matches is deci
   Resume… for only that CLI's saved sessions (`pane.resumeFrom`, from `returning` in `src/tabs.rs`), if it is installed.
   The first output of reopened tabs counts as seen.
 - Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
-  <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
-  A smaller layout drops empty panes first, then ended ones, then the last ones, asking before ending any.
+  <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; a reopened pane that waits
+  saves as the CLI or command that ran there, any other empty pane as a shell). A smaller layout drops empty
+  panes first, then ended ones, then the last ones, asking before ending any.
 - Focus: one focused pane per tab (focusin / click on its header); Alt+Arrow moves between panes of a split tab.
   Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
   (in its header, and on the tab).
