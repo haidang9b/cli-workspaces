@@ -98,7 +98,7 @@ These come from the project's CLAUDE.md and are not optional.
   `{ kind: 'command', name: 'dev' }` (one of the workspace's `commands`; the backend looks its line up). A tool's with
   `resume: '<id>'` too goes on with that saved session of it, also on every restart. It's only ever in a pane: a
   saved layout and a remembered tab keep the CLI and its profile, never the id (`savedLaunch`).
-- `api.readSavedSessions()` reads the CLIs' files when the list opens; `api.savedSessions(query, dir | null)` →
+- `api.readSavedSessions()` reads the CLIs' files when the list opens; `api.savedSessions(query, dir | null, tool | null)` →
   `{ items: [{ tool, label, id, title, dir, used }], more }`; `api.checkSavedSession(tool, label, id)` →
   `{ launch, dir, mayBeRunning }`, or rejects with what is missing. `label` is `claude`, or with the profile it belongs
   to, `claude:work`: a copy with the same id can be in another profile's config directory, and that is another account.
@@ -501,10 +501,11 @@ files, and going to one. What is listed, in which order and what matches is deci
   pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
   workspace (with icon) → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
-- **Resume…** (`resumeSaved(target, pane = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
+- **Resume…** (`resumeSaved(target, pane = null, only = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
   It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
   directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
-  that empty pane moves along.
+  that empty pane moves along. `only`, `{ id, name }` of a CLI: the list starts with that one's, and the switch shows
+  every CLI's in every directory.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
   left to right, top to bottom, `main-side` pane 1 = the big one). Each tab has a `.tab-view` in
   `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
@@ -519,8 +520,9 @@ files, and going to one. What is listed, in which order and what matches is deci
   ×); × ends that pane's session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close
   pane" there. A saved command's title doesn't count while it is only the path of its shell.
 - Reopening tabs (`reopenTabs`): all of them are built in one go, before anything is waited for, so none flashes
-  by. A pane gets a shell, or a picker with `pane.before`, the CLI that ran there, on top. The first output of
-  reopened tabs counts as seen.
+  by. A pane gets a shell, or a picker with `pane.before`, the CLI that ran there, on top. Before that comes
+  Resume… for only that CLI's saved sessions (`pane.resumeFrom`, from `returning` in `src/tabs.rs`), if it is installed.
+  The first output of reopened tabs counts as seen.
 - Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
   <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
   A smaller layout drops empty panes first, then ended ones, then the last ones, asking before ending any.

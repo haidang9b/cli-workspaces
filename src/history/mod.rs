@@ -191,6 +191,7 @@ pub struct Filter {
     /// Only those of this directory, or of one inside it: as it was given, and
     /// resolved. A tool may have saved either.
     project: Option<[PathBuf; 2]>,
+    tool: Option<ToolId>,
 }
 
 impl Filter {
@@ -198,7 +199,13 @@ impl Filter {
         Self {
             words: query.split_whitespace().map(fold).collect(),
             project: project.map(|dir| [comparable_as_is(dir), comparable(dir)]),
+            tool: None,
         }
+    }
+
+    /// Only those of `tool`, whatever its profile. `None`: of every one.
+    pub fn of_tool(self, tool: Option<ToolId>) -> Self {
+        Self { tool, ..self }
     }
 
     pub fn matches(&self, session: &SavedSession) -> bool {
@@ -208,6 +215,7 @@ impl Filter {
             dir.is_some_and(|dir| project.iter().any(|project| dir.starts_with(project)))
         });
         in_project
+            && self.tool.is_none_or(|tool| tool == session.tool)
             && (self.words.is_empty() || {
                 let text = fold(&format!(
                     "{}\n{}\n{}",
@@ -373,6 +381,7 @@ fn render(shown: &[SavedSession], total: usize, now: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Profile;
 
     fn session(id: &str, name: &str, prompt: &str, dir: &str) -> SavedSession {
         SavedSession {
@@ -442,6 +451,33 @@ mod tests {
             ..session("1", "", "hi", "/")
         };
         assert!(!shop.matches(&nowhere));
+    }
+
+    #[test]
+    fn a_filter_can_be_for_one_cli_with_whichever_profile() {
+        let own = session("own", "", "hi", "/code/shop");
+        let start = Start {
+            profile: Some(("work".to_owned(), Profile::new(ToolId::Claude))),
+            config_dir: Some("/claude-work".into()),
+        };
+        let at_work = SavedSession {
+            starts: vec![start],
+            ..session("at-work", "", "hi", "/code/shop")
+        };
+        let other = SavedSession {
+            tool: ToolId::Gemini,
+            ..session("other", "", "hi", "/code/shop")
+        };
+        let elsewhere = session("elsewhere", "", "hi", "/code/docs");
+        let found = |tool: Option<ToolId>| -> Vec<&str> {
+            let filter = Filter::new("hi", Some(Path::new("/code/shop"))).of_tool(tool);
+            let all = [&own, &at_work, &other, &elsewhere];
+            let found = all.into_iter().filter(|one| filter.matches(one));
+            found.map(|one| one.id.as_str()).collect()
+        };
+        assert_eq!(found(Some(ToolId::Claude)), ["own", "at-work"]);
+        assert_eq!(found(Some(ToolId::Gemini)), ["other"]);
+        assert_eq!(found(None), ["own", "at-work", "other"]);
     }
 
     #[test]

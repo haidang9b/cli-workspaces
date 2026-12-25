@@ -112,6 +112,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   Enter and Shift+Enter go to the next and the previous, **Aa** minds upper and
   lower case, and Esc puts you back. The program keeps running and hears nothing
   of it. Outside a terminal, the key still searches the sidebar.
+- **Go on with the conversation in a tab you brought back.** A pane that ran
+  Claude Code or Gemini CLI now offers **Resume…** first, before starting it
+  anew: press 1, and pick from what that CLI saved in this folder on disk, the
+  latest on top. It never picks one for you, and with several profiles it says
+  which one each conversation belongs to.
 
 ## 0.2.4 (2026-12-25)
 

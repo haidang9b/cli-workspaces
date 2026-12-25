@@ -48,9 +48,10 @@ export const api = {
 
   /**
    * What can come back of remembered tabs, as things are now; it opens nothing. { tabs, missing }:
-   * tabs: [{ dir, workspace, name, layout, front, panes: [{ name, start, first, gone }] }], with for each pane the
-   * launch to start (only ever a shell), or for one that comes back empty the launch to list first, or the profile
-   * that is gone. missing: the tabs whose directory is gone, as they were given.
+   * tabs: [{ dir, workspace, name, layout, front, panes: [{ name, start, first, gone, resume }] }], with for each pane
+   * the launch to start (only ever a shell), or for one that comes back empty the launch to list first, or the profile
+   * that is gone. resume: the CLI that ran there, if it can resume its saved sessions. missing: the tabs whose
+   * directory is gone, as they were given.
    */
   returningTabs: (tabs) => invoke('returning_tabs', { tabs }),
 
@@ -264,9 +265,9 @@ export const api = {
   /**
    * Those that `query` finds in what was read, latest first: { items: [{ tool, label, id, title, dir, used }], more }.
    * `label`: "claude", or with the profiles it belongs to: "claude:work". `dir`: only those of this directory and what
-   * is inside it; null: of every one.
+   * is inside it; null: of every one. `tool`: only that CLI's, with any profile; null: every one's.
    */
-  savedSessions: (query, dir = null) => invoke('saved_sessions', { query, dir }),
+  savedSessions: (query, dir = null, tool = null) => invoke('saved_sessions', { query, dir, tool }),
   /**
    * { launch, dir, mayBeRunning } of one as it is now. Rejects when something it needs is missing, and when several
    * profiles share it: then the message has a line with a command for each. Starts nothing.

@@ -52,10 +52,8 @@ impl From<&SavedSession> for Item {
     }
 }
 
-/// Those that `query` finds, in `dir` and what is inside it or everywhere, the
-/// most recently used first.
-pub fn page(all: &[SavedSession], query: &str, dir: Option<&Path>) -> Page {
-    let filter = Filter::new(query, dir);
+/// Those that `filter` finds, the most recently used first.
+pub fn page(all: &[SavedSession], filter: &Filter) -> Page {
     let found: Vec<&SavedSession> = all.iter().filter(|one| filter.matches(one)).collect();
     let shown = &found[..found.len().min(SHOWN)];
     Page {
@@ -88,7 +86,7 @@ mod tests {
             session(2, "Write the guide", "/code/docs"),
         ];
         let ids = |query: &str, dir: Option<&str>| -> Vec<String> {
-            let found = page(&all, query, dir.map(Path::new));
+            let found = page(&all, &Filter::new(query, dir.map(Path::new)));
             found.items.into_iter().map(|item| item.id).collect()
         };
         assert_eq!(ids("", None), ["1", "2"]);
@@ -97,7 +95,7 @@ mod tests {
         assert_eq!(ids("SIGN-IN docs", None), ["2"]);
         assert!(ids("guide", Some("/code/shop")).is_empty());
 
-        let first = page(&all, "", None).items.remove(0);
+        let first = page(&all, &Filter::default()).items.remove(0);
         assert_eq!(first.label, "claude");
         assert_eq!(first.title, "Sửa trang Đà Nẵng");
         assert_eq!(first.used, "5m");
@@ -107,7 +105,7 @@ mod tests {
     #[test]
     fn a_first_prompt_of_a_page_is_cut_to_a_title() {
         let all = [session(1, &"long ".repeat(5_000), "/code")];
-        let title = &page(&all, "", None).items[0].title;
+        let title = &page(&all, &Filter::default()).items[0].title;
         assert_eq!(title.chars().count(), 200);
         assert!(title.ends_with('…'), "{title}");
     }
@@ -115,7 +113,7 @@ mod tests {
     #[test]
     fn a_long_list_says_how_many_more_there_are() {
         let all: Vec<_> = (0..SHOWN + 7).map(|n| session(n, "x", "/code")).collect();
-        let found = page(&all, "", None);
+        let found = page(&all, &Filter::default());
         assert_eq!((found.items.len(), found.more), (SHOWN, 7));
         assert_eq!(found.items[0].id, "0");
     }
@@ -123,7 +121,7 @@ mod tests {
     #[test]
     fn nothing_in_a_list_can_control_the_terminal() {
         let all = [session(1, "a\u{1b}[2Jb", "/code/\u{9b}31m\u{7}docs")];
-        let item = page(&all, "", None).items.remove(0);
+        let item = page(&all, &Filter::default()).items.remove(0);
         assert_eq!(item.title, "a[2Jb");
         assert_eq!(Path::new(&item.dir), Path::new("/code/31mdocs"));
     }

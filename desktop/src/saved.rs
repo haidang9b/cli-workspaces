@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cli_workspaces::adapters::ToolId;
 use cli_workspaces::config::Config;
-use cli_workspaces::history::{self, Page, SavedSession};
+use cli_workspaces::history::{self, Filter, Page, SavedSession};
 use cli_workspaces::launcher::{self, Launch};
 use cli_workspaces::pty::Size;
 use serde::Serialize;
@@ -43,15 +43,20 @@ pub async fn read_saved_sessions(desk: State<'_, Desktop>, listed: State<'_, Lis
 }
 
 /// Those of `dir` and what is inside it (`None`: of every directory) that
-/// `query` finds, from what was read last.
+/// `query` finds, from what was read last. `tool`: only that CLI's.
 #[tauri::command]
 pub async fn saved_sessions(
     listed: State<'_, Listed>,
     query: String,
     dir: Option<String>,
+    tool: Option<ToolId>,
 ) -> Reply<Page> {
     let all = Arc::clone(&listed.0.lock().unwrap_or_else(PoisonError::into_inner));
-    off_main(move || Ok(history::page(&all, &query, dir.as_deref().map(Path::new)))).await
+    off_main(move || {
+        let filter = Filter::new(&query, dir.as_deref().map(Path::new)).of_tool(tool);
+        Ok(history::page(&all, &filter))
+    })
+    .await
 }
 
 #[derive(Serialize)]

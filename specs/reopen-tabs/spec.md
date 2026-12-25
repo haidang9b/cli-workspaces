@@ -1,6 +1,6 @@
 # Reopen tabs: get the last tabs back
 
-Status: agreed
+Status: shipped
 Milestone: M3.1 (after M3)
 Written: 2026-12-25
 
@@ -45,6 +45,9 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 
 - **No background process that keeps programs alive**, which is how Orca does it. It would be a second program to update and debug, with CLIs running where nobody sees them.
 - **A pane that ran a CLI comes back empty with a choice** (B3), and doesn't start a new conversation right away: that is rarely what you want back.
+- **Resume… comes above the CLI that ran there** (B3, B7): after a restart, going on is more likely what you want than a new conversation. Its list has only that CLI's saved sessions; the switch shows every CLI's, in every directory.
+- **After a CLI with a profile, the list still has every profile's**, each marked with its own (B7). The pick decides which account goes on. A profile without a config directory of its own saves in the CLI's usual place, where nothing says which profile it was, so a list of only "its" saved sessions could miss the one you want. For the same reason a pane whose profile is gone offers Resume… too.
+- **Resume… isn't first where it could only say no** (B7): the CLI isn't installed, or we don't know how it resumes (Copilot CLI). Then it stays at the end, for every CLI's saved sessions.
 - **The key for Reopen closed tab is Ctrl+Shift+Z**, and it's in a tab's menu (B8). Ctrl+Shift+T, the usual one, opens a new session here. In a text field or a document, where the same key is redo, it stays redo.
 - **Closed tabs are only in memory** (B8), so closing the window forgets them. One whose directory is gone goes behind the other closed ones: they aren't stuck behind it, and it's tried again after them.
 - **Paths in `state.json` are fine for tabs too**: workspace names and recent directories are there already.
@@ -57,6 +60,7 @@ It also keeps "CLI Workspaces never picks or starts a layout on its own": the cl
 - `src/state.rs`: a `tabs` list in `state.json`, next to `workspace_used`. An older cliws ignores it and drops it when it next saves; only the offer is lost.
 - `src/tabs.rs`: what is remembered of a tab, and what can come back of it (B3, B5). It starts nothing.
 - `desktop/src/api.rs`: save and load it. `desktop/ui/lasttabs.js`: remembering, the offer and the closed tabs. `desktop/ui/app.js`: reopening.
+- `src/history/`: the filter for one CLI's saved sessions (B7).
 
 ## Test seams
 

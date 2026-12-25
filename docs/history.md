@@ -67,6 +67,7 @@ A [profile](running-clis.md#profiles) with its own config folder keeps its conve
 
 - **Type** to find one, in the same places as `cliws history`: the title, your first prompt and the path, without regard to case and accents. ↑/↓ choose, Enter or a click resumes, Esc closes.
 - **Every folder on disk** (click it, or Tab and then Space) shows all of them, wherever they are.
+- **In a pane that ran a CLI**, when you [reopened its tab](desktop-window.md#going-on-with-the-conversation), Resume… comes first and starts with that CLI's saved sessions only. There, the switch shows those of every CLI too.
 - **Where it opens**: in a new tab, or in the pane you picked it from. It always runs in the folder on disk it belongs to, and the tab goes under the workspace of that folder if you have one. In a split tab, a pane can run in another folder than the rest; Files and the review panel then still follow the tab.
 - **One of a [profile](#profiles)** is marked with it, such as `claude:work`, and goes on with that profile. When several share it, the window starts nothing either: it shows the command for each, to copy into a terminal. A copy with the same id in another profile's config folder is a line of its own here, and goes on with the profile on that line.
 - **When it ends, press Enter** to go on with the same conversation, with the same profile. It doesn't start a new one.

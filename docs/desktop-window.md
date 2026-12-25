@@ -59,7 +59,7 @@ Right-click in a terminal also copies the selection. In the workspace list: ↑/
 
 **Ctrl+Shift+Z** brings back the tab you closed last, also one whose program had ended: in its place among the other tabs, with its layout and the names you gave. Press it again for the one closed before that, up to ten. **Reopen closed tab** in a tab's right-click menu does the same.
 
-It's the same tab, but not the same programs: those ended when it closed. A shell starts again. A pane that ran a CLI or a saved command comes back empty, with that first in its list, so nothing starts that you didn't choose. When the tab's folder on disk is gone, the status bar says so, and the next press brings back the one before it.
+It's the same tab, but not the same programs: those ended when it closed. A shell starts again. A pane that ran a CLI or a saved command comes back empty, with that on top of its list, so nothing starts that you didn't choose. For a CLI, **Resume…** comes before it, to [go on with the conversation](#going-on-with-the-conversation). When the tab's folder on disk is gone, the status bar says so, and the next press brings back the one before it.
 
 Closed tabs are only kept while the window is open.
 
@@ -67,7 +67,7 @@ Closed tabs are only kept while the window is open.
 
 Closing the window ends the programs in its tabs, so it asks first while any are still running. The tabs themselves are remembered, also when the window crashed or the computer restarted. The next time the window opens, the start screen lists them:
 
-- **Reopen 4 tabs** brings them back in the same order, with their layouts and the names you gave them, and the tab you were in in front. Shells start again. A pane that ran a CLI comes back empty, with that CLI first in its list: press **1** to start it. That's a new conversation; **[Resume…](history.md#in-the-window)** in the same list brings the old one back.
+- **Reopen 4 tabs** brings them back in the same order, with their layouts and the names you gave them, and the tab you were in in front. Shells start again. A pane that ran a CLI comes back empty, and its list starts with **Resume…**, to [go on with the conversation](#going-on-with-the-conversation), and then that CLI, for a new one.
 - **Forget them** removes the offer.
 
 Nothing opens or starts until you click. If you open something else first, the offer is still there when you close it, unless you close the window with other tabs open: then those are remembered instead. With two windows open, it's mostly the one you close last.
@@ -75,3 +75,13 @@ Nothing opens or starts until you click. If you open something else first, the o
 A tab whose folder on disk is gone isn't opened, and stays on offer until you forget it, in case the folder is on a drive that isn't connected. A pane that ran a CLI with a profile that is gone comes back empty. The status bar says which.
 
 What is remembered: each tab's folder and workspace, its layout, what each pane ran, and names you gave. Never what was on the screen, what a program said it was doing, or which conversation it was. It's in `state.json`, see [Files and settings](configuration.md).
+
+### Going on with the conversation
+
+In a pane that ran a CLI, press **1** for **Resume…**. It lists the conversations that CLI saved in the tab's folder on disk, the most recent first, and the one you pick goes on in that pane. CLI Workspaces doesn't know which one ran there, so it never picks for you, also when there is only one.
+
+- **After a CLI with a profile**, the list has that CLI's conversations of every profile, each marked with its own, such as `claude:work`. The one you pick goes on with the profile it is marked with, whatever ran in the pane before.
+- **The switch** at the top shows what every CLI saved, in every folder on disk.
+- **Resume…** is at the end of the list instead, for the conversations of every CLI, when the one that ran there can't resume from here yet (GitHub Copilot CLI) or isn't installed.
+
+More about this list: [Saved sessions](history.md#in-the-window).

@@ -645,10 +645,11 @@ function hereTarget(overview) {
 
 /**
  * Resume…: the user picks a saved session of `target`'s directory, or of another one, and it goes on in a new tab or
- * in the empty `pane`. Resolves to true when something was opened.
+ * in the empty `pane`. `only`: the CLI whose saved sessions the list starts with. Resolves to true when something was
+ * opened.
  */
-async function resumeSaved(target, pane = null) {
-  const picked = await pickSavedSession({ api, dir: target.dir, name: target.name });
+async function resumeSaved(target, pane = null, only = null) {
+  const picked = await pickSavedSession({ api, dir: target.dir, name: target.name, only });
   if (!picked) return false;
   // Several workspaces can have one directory: then it stays with the one it was picked from.
   const where = samePath(picked.dir) === samePath(target.dir) ? target : targetForDir(picked.dir);
@@ -2013,6 +2014,8 @@ function createPane(tab) {
     launch: null,
     // In a reopened tab: the CLI that ran here, first in the list. Nothing starts it but the user.
     before: null,
+    // Also in a reopened tab: the CLI whose saved sessions come before that, as Resume….
+    resumeFrom: null,
     programTitle: '',
     // The name the user gave the pane ('' = none). It stays when what runs in the pane changes.
     name: '',
@@ -2141,7 +2144,7 @@ function showPicker(pane) {
       el('span', 'pane-choice-detail', item.detail ?? ''),
     );
     button.addEventListener('click', () =>
-      run(() => (item.value === RESUME ? resumeSaved(tab.target, pane) : startPaneFromPicker(pane, item.value))),
+      run(() => (item.value === RESUME ? resumeSaved(tab.target, pane, item.only) : startPaneFromPicker(pane, item.value))),
     );
     list.append(button);
   });
@@ -2152,7 +2155,10 @@ function showPicker(pane) {
   paintPaneHeader(pane);
 }
 
-/** What an empty pane offers: the Open menu's items, with the CLI or command that ran in a reopened pane first. */
+/**
+ * What an empty pane offers: the Open menu's items, with the CLI or command that ran in a reopened pane first. Before
+ * a CLI comes Resume…, for its own saved sessions.
+ */
 function pickerItems(pane) {
   const { workspace } = pane.tab.target;
   const items = launchItems(state.overview ?? normalizeOverview({}), workspace ? findWorkspace(workspace) : null);
@@ -2162,6 +2168,12 @@ function pickerItems(pane) {
     if (ran.separatorBefore && items[at]) items[at].separatorBefore = true;
     items[0].separatorBefore = true;
     items.unshift({ ...ran, separatorBefore: false, detail: ran.detail || 'ran here' });
+  }
+  const tool = pane.resumeFrom ? state.overview?.tools.find(({ id }) => id === pane.resumeFrom) : null;
+  if (tool?.installed) {
+    items.splice(items.findIndex((item) => item.value === RESUME), 1);
+    if (at < 0) items[0].separatorBefore = true;
+    items.unshift({ ...resumeItem(), separatorBefore: false, detail: `saved by ${tool.name}`, only: tool });
   }
   return items;
 }
@@ -2287,6 +2299,7 @@ async function closePane(pane, { ask = true } = {}) {
   }
   pane.error = '';
   pane.before = null;
+  pane.resumeFrom = null;
   showPicker(pane);
   renderTabs();
   if (activeTab() === tab && tab.panes[tab.focus] === pane) focusPane(tab, tab.focus);
@@ -2881,7 +2894,7 @@ async function reopenTabs(returning, mayFocus, place = null) {
     const ws = saved.workspace ? findWorkspace(saved.workspace) : null;
     const tab = addTab(ws ? workspaceTarget(ws) : folderTarget(saved.dir), saved.layout, place);
     tab.name = cleanName(saved.name);
-    saved.panes.forEach(({ name, start, first, gone }, i) => {
+    saved.panes.forEach(({ name, start, first, gone, resume }, i) => {
       const pane = tab.panes[i];
       if (!pane) return;
       pane.name = cleanName(name);
@@ -2890,6 +2903,7 @@ async function reopenTabs(returning, mayFocus, place = null) {
         return;
       }
       pane.before = first;
+      pane.resumeFrom = resume;
       if (gone) pane.error = `A CLI ran here with the profile ${gone}, which is gone.`;
       showPicker(pane);
     });

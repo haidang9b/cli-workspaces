@@ -1,7 +1,7 @@
 // End to end: Resume… in the real window. The saved sessions are made up, and the CLIs are stubs.
 
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -84,8 +84,9 @@ const THREE = [
 /**
  * A window with the workspaces demo (everything), shop, twin (also shop), docs and empty, and nothing open yet.
  * `project.savedIn`: the files of `sessions`. `by` says which CLI saved it, if not Claude Code.
+ * `ready(project)`: what else has to be there when the window opens.
  */
-function withSaved(sessions, check, profiles = []) {
+function withSaved(sessions, check, profiles = [], ready = null) {
   return withProject(
     {
       files: { 'shop/a.txt': '', 'docs/a.txt': '', 'empty/a.txt': '', 'loose/a.txt': '' },
@@ -98,6 +99,7 @@ function withSaved(sessions, check, profiles = []) {
         for (const name of ['claude', 'gemini', 'copilot']) await project.home.stub(name, TITLE);
         project.savedIn = [];
         for (const { by = savedSession, ...session } of sessions) project.savedIn.push(await by(project, session));
+        await ready?.(project);
       },
     },
     check,
@@ -153,6 +155,22 @@ async function remembered(window, home) {
   }
   throw new Error(`the tabs aren't remembered: ${text}`);
 }
+
+/** What the empty pane `pane` of the tab in front offers, in order: [[label, detail], ...]. */
+function offered(window, pane = 0) {
+  return window.waitFor(
+    `the list in pane ${pane}`,
+    (pane) => {
+      const boxes = [...document.querySelectorAll('.split-pane')].filter((box) => box.getClientRects().length);
+      const choices = [...(boxes[pane]?.querySelectorAll('.pane-choice') ?? [])];
+      const text = (choice, part) => choice.querySelector(`.pane-choice-${part}`).textContent;
+      return choices.length ? choices.map((choice) => [text(choice, 'label'), text(choice, 'detail')]) : null;
+    },
+    pane,
+  );
+}
+
+const pickerClosed = (window) => window.waitFor('the list to close', () => !document.querySelector('.picker'));
 
 const statusSays = (window, text) =>
   window.waitFor(`the message ${text}`, (text) => document.querySelector('#status-left').textContent.includes(text), text);
@@ -413,6 +431,141 @@ describe('resume', { concurrency: 2 }, () => {
         assert.deepEqual(window.problems, []);
       },
       profiles,
+    );
+  });
+
+  test('a pane that ran a CLI comes back with the saved sessions of that CLI to choose from', async () => {
+    const guide = { by: savedByGemini, id: DANANG, inside: 'shop', prompt: 'Translate the guide', minutes: 1 };
+    await withSaved([THREE[0], THREE[2], guide], async (first, { home, dir, restart }) => {
+      await first.click('#workspace-list li', 'shop');
+      await first.click('.menu-item', 'Claude Code');
+      assert.equal((await started(first)).args, '');
+      await remembered(first, home);
+
+      const window = await restart();
+      await window.click('#last-tabs button', 'Reopen 1 tab');
+      const choices = await offered(window);
+      assert.deepEqual(choices.slice(0, 3).map(([label]) => label), ['Resume…', 'Claude Code', 'Shell']);
+      assert.deepEqual(choices.slice(0, 2).map(([, detail]) => detail), ['saved by Claude Code', 'ran here']);
+      assert.equal(choices.filter(([label]) => label === 'Resume…').length, 1);
+      await window.screenshot('resume-reopened-pane');
+
+      // Only one, and still it's for the user to pick.
+      await window.press('1');
+      await listed(window, 'Fix the login test');
+      await window.screenshot('resume-reopened-list');
+      await sleep(1000);
+      assert.equal((await window.tabs())[0].panes[0].launch, null, 'nothing starts by itself');
+      await window.press('Escape');
+      await pickerClosed(window);
+      assert.equal((await offered(window))[0][0], 'Resume…');
+
+      // The switch has everything: the other CLI's too.
+      await window.click('.pane-choice', 'Resume…');
+      await listed(window, 'Fix the login test');
+      await window.click('.picker-switch', 'Every CLI and every folder on disk');
+      await listed(window, 'Translate the guide', 'Fix the login test', 'Write <img src=x onerror="window.hacked = 1"> the guide');
+      await window.click('.picker-switch');
+      await listed(window, 'Fix the login test');
+      await window.press('Enter');
+      const resumed = { args: `--resume ${LOGIN}`, cwd: path.join(dir, 'shop'), workspace: 'shop' };
+      assert.deepEqual(await started(window), resumed);
+      assert.equal((await window.tabs()).length, 1, 'in the pane it was picked from');
+      const { text } = await remembered(window, home);
+      assert.ok(!text.includes(LOGIN) && !text.includes('login test'), text);
+
+      // The same for a tab that was only just closed.
+      await window.press('w', { ctrl: true, shift: true });
+      await window.click('.dialog-confirm button', 'End');
+      await window.waitFor('the tab to close', () => !window.cliws.tabs().length && !document.querySelector('.dialog'));
+      await window.press('z', { ctrl: true, shift: true });
+      assert.equal((await offered(window))[0][1], 'saved by Claude Code');
+      await window.press('1');
+      await listed(window, 'Fix the login test');
+      await window.press('Enter');
+      assert.deepEqual(await started(window), resumed);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('after one that ran with a profile, the list has every account, and the pick decides which', async () => {
+    const profiles = [{ name: 'work', tool: 'claude', env: { CLAUDE_CONFIG_DIR: 'claude-work' } }];
+    const sessions = [
+      { ...THREE[0], minutes: 5 },
+      { ...THREE[1], config: 'claude-work', minutes: 20 },
+      { by: savedByGemini, id: GUIDE, inside: 'shop', prompt: 'Translate the guide', minutes: 1 },
+    ];
+    await withSaved(
+      sessions,
+      async (window, { home, dir }) => {
+        const shop = path.join(dir, 'shop');
+        await window.click('#workspace-list li', 'shop');
+        await window.click('.menu-item', 'profile work');
+        assert.equal(await account(window, 0), path.join(dir, 'claude-work'));
+        await window.press('w', { ctrl: true, shift: true });
+        await window.click('.dialog-confirm button', 'End');
+        await window.waitFor('the tab to close', () => !window.cliws.tabs().length && !document.querySelector('.dialog'));
+
+        const again = async () => {
+          await window.press('z', { ctrl: true, shift: true });
+          const labels = (await offered(window)).map(([label]) => label);
+          assert.deepEqual(labels.slice(0, 2), ['Resume…', 'Claude Code · profile work']);
+          await window.click('.pane-choice', 'Resume…');
+          await listed(window, 'Fix the login test', 'Sửa trang Đà Nẵng');
+        };
+        await again();
+        const under = await window.look(() => [...document.querySelectorAll('.picker-under')].map((node) => node.textContent));
+        assert.deepEqual(under, [`claude · ${shop}`, `claude:work · ${shop}`]);
+        await window.screenshot('resume-reopened-profile');
+        await window.click('.picker-item', 'Đà Nẵng');
+        assert.equal((await started(window)).args, `--resume ${DANANG}`);
+        assert.equal(await account(window, 0), path.join(dir, 'claude-work'));
+
+        await window.press('w', { ctrl: true, shift: true });
+        await window.click('.dialog-confirm button', 'End');
+        await window.waitFor('the tab to close', () => !window.cliws.tabs().length && !document.querySelector('.dialog'));
+        await again();
+        await window.click('.picker-item', 'Fix the login test');
+        assert.equal((await started(window)).args, `--resume ${LOGIN}`);
+        assert.equal(await account(window, 0), home.claude, 'the account of the one that was picked');
+        assert.equal((await window.tabs())[0].panes[0].launch, 'claude');
+        assert.deepEqual(window.problems, []);
+      },
+      profiles,
+    );
+  });
+
+  test("Resume… isn't first in a pane where it could only say no", async () => {
+    // Copilot CLI is there, but can't resume yet. Claude Code could, but isn't installed.
+    const ready = async ({ home, dir }) => {
+      for (const file of ['claude.mjs', 'claude.cmd', 'claude']) await rm(path.join(home.root, 'bin', file), { force: true });
+      const windows = process.platform === 'win32';
+      const system = windows ? [path.join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'];
+      const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+      home.env[key] = [path.join(home.root, 'bin'), ...system].join(path.delimiter);
+      const ran = (tool) => ({ launch: { kind: 'tool', tool, profile: null } });
+      const tab = { dir: path.join(dir, 'shop'), workspace: 'shop', layout: 'columns', panes: [ran('copilot'), ran('claude')], front: true };
+      await mkdir(path.dirname(home.stateFile), { recursive: true });
+      await writeFile(home.stateFile, JSON.stringify({ workspace_used: {}, tabs: [tab] }));
+    };
+    await withSaved(
+      THREE,
+      async (window) => {
+        await window.click('#last-tabs button', 'Reopen 1 tab');
+        const [copilot, claude] = [await offered(window, 0), await offered(window, 1)];
+        assert.deepEqual(copilot.slice(0, 2).map(([label]) => label), ['GitHub Copilot CLI', 'Shell']);
+        assert.deepEqual(claude[0], ['Claude Code', 'not installed']);
+        // It's still in its usual place, for those of every CLI.
+        for (const choices of [copilot, claude]) assert.deepEqual(choices.at(-1), ['Resume…', 'a saved session']);
+        await window.screenshot('resume-reopened-not-first');
+        await window.click('.pane-choice', 'Resume…');
+        await listed(window, 'Sửa trang Đà Nẵng', 'Fix the login test');
+        await window.press('Escape');
+        await pickerClosed(window);
+        assert.deepEqual(window.problems, []);
+      },
+      [],
+      ready,
     );
   });
 

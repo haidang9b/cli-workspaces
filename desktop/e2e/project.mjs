@@ -60,6 +60,12 @@ export async function withProject(
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, content);
     },
+    /** End the window, whatever runs in it, and open it again. Resolves to the new one. */
+    async restart() {
+      await window.stop();
+      window = await openWindow(home);
+      return window;
+    },
   };
   let window;
   try {

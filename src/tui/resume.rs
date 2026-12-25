@@ -16,7 +16,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::adapters::ToolId;
 use crate::config::Config;
-use crate::history::{self, Page, Resumable};
+use crate::history::{self, Filter, Page, Resumable};
 use crate::paths::Paths;
 
 use super::app::Target;
@@ -225,7 +225,7 @@ fn answer(paths: &Paths, dir: &Path, questions: &Receiver<Ask>, tell: impl Fn(An
                 everywhere,
             } => Answer::Found {
                 number,
-                page: history::page(&all, &query, (!everywhere).then_some(dir)),
+                page: history::page(&all, &Filter::new(&query, (!everywhere).then_some(dir))),
             },
             Ask::Check { tool, label, id } => match history::check(paths, tool, &label, &id) {
                 Ok(found) => Answer::Ready(Box::new(found)),

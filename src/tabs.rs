@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::adapters::{self, ToolId};
 use crate::config::Config;
 use crate::launcher::Launch;
 use crate::layout::Layout;
@@ -94,6 +95,9 @@ pub struct ReturningPane {
     pub first: Option<Launch>,
     /// It ran a CLI with this profile, which is gone.
     pub gone: Option<String>,
+    /// It ran this CLI, so going on with one of its saved sessions is offered
+    /// before anything else. Not when it can't resume any.
+    pub resume: Option<ToolId>,
 }
 
 /// What can be brought back of `tabs`, as things are now. It starts nothing.
@@ -144,8 +148,15 @@ fn workspace_of(config: &Config, tab: &RememberedTab) -> Option<String> {
 /// A shell starts again. Anything else waits: starting a CLI begins a new conversation, and
 /// that is the user's to choose.
 fn returning_pane(config: &Config, pane: RememberedPane) -> ReturningPane {
+    let resume = match pane.launch {
+        Some(Launch::Tool { tool, .. }) => {
+            adapters::get(tool).resumes_saved_sessions().then_some(tool)
+        }
+        _ => None,
+    };
     let mut back = ReturningPane {
         name: pane.name,
+        resume,
         ..ReturningPane::default()
     };
     match pane.launch {
@@ -225,6 +236,31 @@ mod tests {
         );
         assert_eq!(tab.panes[1].name, "reviewer");
         assert!(tab.panes.iter().all(|pane| pane.gone.is_none()));
+    }
+
+    #[test]
+    fn a_pane_that_ran_a_cli_offers_its_saved_sessions_if_it_can_resume_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config("[profiles.work]\ntool = \"claude\"\n");
+        let offered = |launches: [&str; 4]| -> Vec<Option<ToolId>> {
+            let back = returning(&config, vec![tab(dir.path(), Layout::Grid, &launches)]);
+            back.tabs[0].panes.iter().map(|pane| pane.resume).collect()
+        };
+        // Copilot's are only listed.
+        assert_eq!(
+            offered(["claude", "claude:work", "gemini", "copilot"]),
+            [
+                Some(ToolId::Claude),
+                Some(ToolId::Claude),
+                Some(ToolId::Gemini),
+                None,
+            ]
+        );
+        // A profile that is gone may have used the CLI's usual place.
+        assert_eq!(
+            offered(["claude:gone", "shell", "run:dev", "(empty)"]),
+            [Some(ToolId::Claude), None, None, None]
+        );
     }
 
     #[test]

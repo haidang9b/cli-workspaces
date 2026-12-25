@@ -8,20 +8,23 @@ import { confirmDialog } from './dialogs.js';
 import { choiceDialog, pickDialog } from './prompts.js';
 
 /**
- * Let the user pick a saved session of the directory `dir` (`name` on screen), or of any other. Nothing is chosen for
- * them, and nothing is started. Resolves to null, or to { launch, dir }: the launch that resumes it, for `startPane`
- * or `openTab` in app.js, and the directory it runs in. Rejects with what is missing.
+ * Let the user pick a saved session of the directory `dir` (`name` on screen), or of any other. `only`: a CLI,
+ * { id, name }, to start with just its own. Nothing is chosen for them, and nothing is started. Resolves to null, or to
+ * { launch, dir }: the launch that resumes it, for `startPane` or `openTab` in app.js, and the directory it runs in.
+ * Rejects with what is missing.
  */
-export async function pickSavedSession({ api, dir, name }) {
+export async function pickSavedSession({ api, dir, name, only = null }) {
   const read = api.readSavedSessions();
   const picked = await pickDialog({
-    title: 'Resume a saved session',
+    title: only ? `Resume a saved session of ${only.name}` : 'Resume a saved session',
     placeholder: 'A word of the title, the first prompt or the path',
-    toggle: `Every folder on disk, not only ${name}`,
+    toggle: only
+      ? `Every CLI and every folder on disk, not only ${only.name} in ${name}`
+      : `Every folder on disk, not only ${name}`,
     async search(text, everywhere) {
       await read;
-      const { items, more } = await api.savedSessions(text, everywhere ? null : dir);
-      const where = everywhere ? '' : ` in ${name}`;
+      const { items, more } = await (everywhere ? api.savedSessions(text) : api.savedSessions(text, dir, only?.id));
+      const where = everywhere ? '' : `${only ? ` of ${only.name}` : ''} in ${name}`;
       return {
         items: items.map((one) => ({
           label: one.title,

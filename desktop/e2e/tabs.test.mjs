@@ -180,14 +180,23 @@ describe('The tabs of last time', { concurrency: 3 }, () => {
       await remembers(before); // the CLI too, although nobody has chosen yet
 
       await window.click('.tab', 'api');
-      const choices = await window.look(() =>
-        [...document.querySelectorAll('.pane-choice-label')].filter((n) => n.getClientRects().length).map((n) => n.textContent),
-      );
-      assert.deepEqual(choices.slice(0, 2), ['Claude Code', 'Shell']);
+      const listed = () =>
+        window.look(() =>
+          [...document.querySelectorAll('.pane-choice-label')].filter((n) => n.getClientRects().length).map((n) => n.textContent),
+        );
+      const choices = await listed();
+      assert.deepEqual(choices.slice(0, 3), ['Resume…', 'Claude Code', 'Shell']);
       assert.equal(new Set(choices).size, choices.length, 'and only once');
       await window.screenshot('reopen-tabs-pane');
-      await window.click('.pane-choice', 'Claude Code');
+      await window.click('.pane-choice-label', 'Claude Code');
       await window.waitFor('the CLI', () => window.cliws.tabs()[1].panes[0].screen.includes('stub claude'));
+
+      // Closed by hand, it's an empty pane like any other.
+      await window.click('.split-pane.focused .pane-close');
+      await window.click(SAY_YES);
+      await window.waitFor('the pane to be empty', () => !window.cliws.tabs()[1].panes[0].launch);
+      const usual = await listed();
+      assert.deepEqual([usual[0], usual.at(-1)], ['Shell', 'Resume…']);
       assert.deepEqual(window.problems, []);
     });
   });
@@ -219,11 +228,12 @@ describe('The tabs of last time', { concurrency: 3 }, () => {
       await prompt(window, 1, 1);
       const picker = await window.look(() => {
         const node = [...document.querySelectorAll('.pane-picker')].find((n) => n.getClientRects().length);
-        return { why: node.querySelector('.pane-picker-error').textContent, first: node.querySelector('.pane-choice-label').textContent };
+        const first = [...node.querySelectorAll('.pane-choice-label')].slice(0, 2).map((n) => n.textContent);
+        return { why: node.querySelector('.pane-picker-error').textContent, first };
       });
       assert.match(picker.why, /profile work/);
       await window.screenshot('reopen-tabs-gone');
-      assert.equal(picker.first, 'Shell');
+      assert.deepEqual(picker.first, ['Resume…', 'Shell'], 'no other account of that CLI is suggested');
 
       // Its directory may be back later, so that one is still offered, until it's forgotten.
       await closeTab(window);
@@ -356,8 +366,10 @@ describe('A closed tab', { concurrency: 3 }, () => {
         [[null, '', false], ['shell', 'tests', true]],
         'a CLI is not started again by itself',
       );
-      const first = await window.look(() => [...document.querySelectorAll('.pane-choice-label')].find((n) => n.getClientRects().length).textContent);
-      assert.equal(first, 'Claude Code');
+      const choices = await window.look(() =>
+        [...document.querySelectorAll('.pane-choice-label')].filter((n) => n.getClientRects().length).map((n) => n.textContent),
+      );
+      assert.deepEqual(choices.slice(0, 2), ['Resume…', 'Claude Code']);
       assert.equal(docs.screen, screen, 'the key is not for the program');
       await window.screenshot('reopen-closed-tab');
       assert.doesNotMatch(await state(), /login/, 'what a program says is not saved');
