@@ -184,6 +184,7 @@ fn real_main() -> Result<i32> {
             let options = sync::Options {
                 tool: args.tool,
                 profile: args.profile,
+                only_new_commands: false,
             };
             return Ok(sync::cmd(&paths, &options, args.apply)?);
         }

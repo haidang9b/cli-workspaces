@@ -298,14 +298,14 @@ export const api = {
 
   /**
    * Config sync: compare the shared files with each CLI's own, or with one profile's in its own config directory. Writes
-   * nothing. { id, page }: `page` is null without shared files, else { tools: [{ name, skipped, files: [{ path, isNew,
-   * lines: [[sign, text]] }], commands, notes, left }], profiles, shell, canApply }. Rejects when a shared file can't be
-   * used, such as one with a key in it.
+   * nothing. { id, comparison }: null without shared files, else { tools: [{ name, skipped, files: [{ path, isNew,
+   * lines: [[sign, text]] }], commands, allCommands, notes, left }], profiles, shell, canApply }. `commands` are those
+   * that weren't shown before, { lines, notes }. Rejects when a shared file can't be used, such as one with a key in it.
    */
   syncCompare: (profile = null) => invoke('sync_compare', { profile }),
   /**
-   * Write the comparison `id`, as far as nothing changed since. { outcome: { written, left, backup }, now }: `now` is
-   * the new comparison. The commands in it are never run.
+   * Write the comparison `id`, as far as nothing changed since, and remember that its commands were shown. They are
+   * never run. { written, left, backup }: `left` says what wasn't written and why. Rejects when nothing was.
    */
   syncApply: (id) => invoke('sync_apply', { id }),
   /** Make the shared files that aren't there yet. Resolves to their directory. */

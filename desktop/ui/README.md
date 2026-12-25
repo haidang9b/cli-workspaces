@@ -503,9 +503,10 @@ files, and going to one. What is listed, in which order and what matches is deci
   call `api.previewBackdrop`; Cancel puts the saved look back. `applyAppearance(overview.appearance)` runs on
   every overview refresh (not while previewing) and calls terminals.js `setSeeThrough`.
 - Config sync (sync.js): `configSyncDialog` → `api.syncCompare(profile)` when it opens and when a profile is picked,
-  never before. `api.syncApply(id)` writes only the comparison with that id, as far as nothing changed since, and
-  answers with the new one. Paths, lines, names and commands go in through `textContent`. **Copy** puts Claude Code's
-  commands on the clipboard; nothing runs them or types them. It resolves to true for **Edit shared files**: then
+  never before. `api.syncApply(id)` writes only the comparison with that id, as far as nothing changed since; then the
+  dialog compares again. Paths, lines, names and commands go in through `textContent`. **Copy** puts Claude Code's
+  commands on the clipboard; nothing runs them or types them. Those shown before are in a `details`, which starts open
+  when they were new in this dialog. It resolves to true for **Edit shared files**: then
   `editSharedFiles` in app.js makes them and shows Files in a tab in their directory.
 - Tabs: render the tab bar; click → activate; middle-click or × → close (`confirmDialog` "End api: claude? It's
   still running." when running). Title (`tabTitle`): the name the user gave the tab, else

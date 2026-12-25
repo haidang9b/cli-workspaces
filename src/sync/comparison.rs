@@ -3,14 +3,16 @@
 
 use serde::Serialize;
 
-use super::{Applied, Left, Line, Options, Plan, Shell, ToolPlan, Why, apply, plan};
+use super::{
+    Applied, Change, Commands, Left, Line, Options, Plan, Shell, ToolPlan, Why, apply, plan,
+};
 use crate::adapters;
 use crate::paths::Paths;
 
 /// What every CLI would get.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Page {
+pub struct Comparison {
     pub tools: Vec<Tool>,
     /// Profiles with a config dir of their own, which isn't in here.
     pub profiles: Vec<String>,
@@ -27,8 +29,10 @@ pub struct Tool {
     /// It isn't installed.
     pub skipped: bool,
     pub files: Vec<File>,
-    /// For the user to run.
-    pub commands: Vec<String>,
+    /// For the user to run: those that weren't shown before.
+    pub commands: Commands,
+    /// All of them, for a user who didn't run those from before.
+    pub all_commands: Commands,
     pub notes: Vec<String>,
     /// Files that stay as they are, and why.
     pub left: Vec<String>,
@@ -64,7 +68,7 @@ impl From<&Applied> for Outcome {
     }
 }
 
-pub fn page(plan: &Plan) -> Page {
+pub fn comparison(plan: &Plan) -> Comparison {
     let tool = |tool: &ToolPlan| Tool {
         name: adapters::get(tool.tool).display_name(),
         skipped: tool.skipped,
@@ -78,10 +82,11 @@ pub fn page(plan: &Plan) -> Page {
             })
             .collect(),
         commands: tool.commands.clone(),
+        all_commands: tool.all_commands.clone(),
         notes: tool.notes.clone(),
         left: tool.left.iter().map(Left::message).collect(),
     };
-    Page {
+    Comparison {
         tools: plan.tools.iter().map(tool).collect(),
         profiles: plan.other_profiles.clone(),
         shell: Shell::here().name(),
@@ -90,45 +95,41 @@ pub fn page(plan: &Plan) -> Page {
 }
 
 /// [`apply`] for a plan that the user has looked at for a while. Only what
-/// would still be the same now is written; the rest is in `left`. Also returns
-/// what there is to do afterwards.
-pub fn apply_shown(paths: &Paths, shown: &Plan) -> super::Result<(Applied, Option<Plan>)> {
+/// would still be the same now is written; the rest is in `left`.
+pub fn apply_shown(paths: &Paths, shown: &Plan) -> super::Result<Applied> {
     let mut agreed = plan(paths, &shown.options)?.unwrap_or_default();
     let mut stale = Vec::new();
     for before in &shown.tools {
-        let now = agreed.tools.iter_mut().find(|now| now.tool == before.tool);
-        let same = |file| {
-            let changes = now.as_ref().map(|now| &now.changes[..]).unwrap_or_default();
-            changes.contains(file)
-        };
-        stale.extend(before.changes.iter().filter(|change| !same(change)));
+        let now = agreed.tools.iter().find(|now| now.tool == before.tool);
+        let now = now.map(|now| &now.changes[..]).unwrap_or_default();
+        stale.extend(
+            before
+                .changes
+                .iter()
+                .filter(|&change| !now.contains(change)),
+        );
     }
-    let shown_as = |tool| shown.tools.iter().find(|shown| shown.tool == tool);
     for now in &mut agreed.tools {
-        let Some(before) = shown_as(now.tool) else {
-            continue;
+        let before = shown.tools.iter().find(|shown| shown.tool == now.tool);
+        let (changes, ours) = match before {
+            Some(before) => (&before.changes[..], &before.ours),
+            None => (&[][..], &None),
         };
-        let all = now.changes.len();
-        now.changes.retain(|change| before.changes.contains(change));
-        // What is remembered goes with the file it is about.
-        if now.changes.len() != all || now.ours != before.ours {
+        // What is remembered about a file goes with what is written there.
+        let remembered = now.ours.as_ref().map(|(file, _)| file);
+        let is_kept = |change: &Change| changes.contains(change);
+        let is_dropped = |change: &Change| Some(&change.file) == remembered && !is_kept(change);
+        if now.ours != *ours || now.changes.iter().any(is_dropped) {
             now.ours = None;
         }
+        now.changes.retain(is_kept);
     }
     let mut applied = apply(paths, &agreed);
     applied.left.extend(stale.into_iter().map(|change| Left {
         file: change.file.clone(),
         why: Why::Changed,
     }));
-    let mut next = plan(paths, &shown.options)?;
-    // Those that are remembered now are still to be run.
-    for now in next.iter_mut().flat_map(|next| &mut next.tools) {
-        let seen = agreed.tools.iter().find(|seen| seen.tool == now.tool);
-        if let Some(seen) = seen.filter(|seen| seen.ours.is_some() && !seen.commands.is_empty()) {
-            now.commands.clone_from(&seen.commands);
-        }
-    }
-    Ok((applied, next))
+    Ok(applied)
 }
 
 /// What the dialog starts with, or with one of its profiles.
@@ -136,6 +137,7 @@ pub fn options(profile: Option<String>) -> Options {
     Options {
         tool: None,
         profile,
+        only_new_commands: true,
     }
 }
 
@@ -150,16 +152,24 @@ mod tests {
         plan(&home.paths, &options(None)).unwrap().unwrap()
     }
 
+    fn now(home: &Home) -> Comparison {
+        comparison(&shown(home))
+    }
+
     #[test]
-    fn the_page_has_what_the_command_prints() {
+    fn it_has_everything_the_plan_has() {
         let home = Home::with(&["claude", "gemini"]);
         home.share("Be brief.\u{1b}[31m");
         home.share_servers(ISSUES);
         let settings = home.paths.in_home(".gemini/settings.json");
         put(&settings, "{ // mine\n}");
-        let page = page(&shown(&home));
-        assert!(page.can_apply);
-        let names: Vec<_> = page.tools.iter().map(|t| (t.name, t.skipped)).collect();
+        put(
+            &home.paths.config_file(),
+            "[profiles.work]\ntool = 'codex'\nconfig_dir = 'x'\n",
+        );
+        let all = now(&home);
+        assert!(all.can_apply);
+        let names: Vec<_> = all.tools.iter().map(|t| (t.name, t.skipped)).collect();
         assert_eq!(
             names,
             [
@@ -169,21 +179,30 @@ mod tests {
                 ("Codex CLI", true),
             ]
         );
-        let claude = &page.tools[0];
+        assert_eq!(all.profiles, ["work"]);
+        assert_eq!(all.shell, Shell::here().name());
+        let claude = &all.tools[0];
         assert_eq!(claude.files.len(), 1);
         assert_eq!(claude.files[0].path, home.claude_md().display().to_string());
         assert!(claude.files[0].is_new);
         let line = ('+', "Be brief.\u{fffd}[31m".to_owned());
         assert!(claude.files[0].lines.contains(&line), "{claude:?}");
-        assert_eq!(claude.commands.len(), 1);
-        let left = &page.tools[2].left;
+        let left = &all.tools[2].left;
         assert!(left[0].starts_with(&format!("Left as it is: {}", settings.display())));
 
         // In the names the page reads.
-        let json = serde_json::to_value(&page).unwrap();
+        let json = serde_json::to_value(&all).unwrap();
         assert_eq!(json["canApply"], true);
-        assert_eq!(json["tools"][0]["files"][0]["isNew"], true);
-        assert_eq!(json["tools"][0]["files"][0]["lines"][0][0], "+");
+        let claude = &json["tools"][0];
+        assert_eq!(claude["files"][0]["isNew"], true);
+        assert_eq!(claude["files"][0]["lines"][0][0], "+");
+        assert!(claude["commands"]["lines"][0].is_string());
+        assert_eq!(claude["allCommands"], claude["commands"]);
+
+        // The user's own server with the same name.
+        put(&settings, "{\"mcpServers\": {\"issues\": {}}}");
+        let notes = &now(&home).tools[2].notes;
+        assert!(notes[0].contains("isn't from config sync"), "{notes:?}");
     }
 
     #[test]
@@ -191,16 +210,32 @@ mod tests {
         let home = Home::with(&["claude", "gemini"]);
         home.share("Be brief.");
         home.share_servers(ISSUES);
-        let before = shown(&home);
-        let (applied, next) = apply_shown(&home.paths, &before).unwrap();
+        let applied = apply_shown(&home.paths, &shown(&home)).unwrap();
         assert_eq!(applied.written.len(), 3);
         assert_eq!(applied.left, []);
-        let next = page(&next.unwrap());
-        assert!(!next.can_apply);
-        assert!(next.tools.iter().all(|tool| tool.files.is_empty()));
-        // Applying ran no command, so they stay on screen.
-        assert_eq!(next.tools[0].commands, before.tools[0].commands);
-        assert_eq!(shown(&home).tools[0].commands, [""; 0]);
+        let after = now(&home);
+        assert!(!after.can_apply);
+        assert!(after.tools.iter().all(|tool| tool.files.is_empty()));
+    }
+
+    #[test]
+    fn commands_shown_before_can_still_be_seen_with_what_they_do_besides() {
+        let home = Home::new();
+        home.share_servers("[mcp_servers.docs]\nurl = 'https://x.example'\n");
+        let see = || {
+            let first = now(&home).tools.remove(0);
+            assert_eq!(first.commands.lines.len(), 1);
+            assert_eq!(first.all_commands, first.commands);
+            apply_shown(&home.paths, &shown(&home)).unwrap();
+            let after = now(&home);
+            assert!(!after.can_apply);
+            assert_eq!(after.tools[0].commands, Commands::default());
+            assert_eq!(after.tools[0].all_commands, first.commands);
+            first.commands
+        };
+        see();
+        home.share_servers("");
+        assert!(see().notes[0].contains("sign-in"));
     }
 
     #[test]
@@ -209,15 +244,12 @@ mod tests {
         home.share("Be brief.");
         let before = shown(&home);
         put(&home.claude_md(), "mine\n");
-        let (applied, next) = apply_shown(&home.paths, &before).unwrap();
+        let applied = apply_shown(&home.paths, &before).unwrap();
         assert_eq!(applied.written, [home.paths.in_home(".gemini/GEMINI.md")]);
         assert_eq!(applied.left.len(), 1);
         assert_eq!(applied.left[0].file, home.claude_md());
         assert_eq!(applied.left[0].why, Why::Changed);
         assert_eq!(text_of(&home.claude_md()), "mine\n");
-        // The new comparison is about the file as it is now.
-        let next = page(&next.unwrap());
-        assert!(next.can_apply && !next.tools[0].files[0].is_new);
     }
 
     #[test]
@@ -227,7 +259,7 @@ mod tests {
         home.share_servers(ISSUES);
         let before = shown(&home);
         home.share_servers("[mcp_servers.other]\ncommand = 'x'\n");
-        let (applied, next) = apply_shown(&home.paths, &before).unwrap();
+        let applied = apply_shown(&home.paths, &before).unwrap();
         // The instructions are still the same, the servers aren't.
         let settings = home.paths.in_home(".gemini/settings.json");
         assert_eq!(applied.written.len(), 2);
@@ -235,10 +267,8 @@ mod tests {
         assert_eq!(applied.left[0].file, settings);
         assert!(!settings.exists());
         // Nobody saw these commands, so they aren't remembered.
-        let next = page(&next.unwrap());
-        assert!(next.can_apply);
-        assert!(next.tools[0].commands[0].contains("other"));
-        assert_eq!(shown(&home).tools[0].commands, next.tools[0].commands);
+        let commands = now(&home).tools.remove(0).commands.lines;
+        assert!(commands[0].contains("other"), "{commands:?}");
         // With a key in it nothing is written at all.
         let before = shown(&home);
         home.share("Use ghp_hunter2hunter2.");
@@ -247,13 +277,34 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_is_written_is_also_remembered_when_another_file_is_not() {
+        let home = Home::with(&["gemini", "codex"]);
+        home.share("Be brief.");
+        home.share_servers(ISSUES);
+        let before = shown(&home);
+        home.share("Be nice.");
+        let applied = apply_shown(&home.paths, &before).unwrap();
+        let settings = home.paths.in_home(".gemini/settings.json");
+        let config = home.paths.in_home(".codex/config.toml");
+        assert_eq!(applied.written, [settings.clone(), config.clone()]);
+        assert_eq!(applied.left.len(), 2);
+        // So it's still ours to take out.
+        home.share_servers("");
+        apply_shown(&home.paths, &shown(&home)).unwrap();
+        for file in [settings, config] {
+            let text = text_of(&file);
+            assert!(!text.contains("issues"), "{text}");
+        }
+    }
+
+    #[test]
     fn without_shared_files_anymore_nothing_is_written() {
         let home = Home::new();
         home.share("Be brief.");
         let before = shown(&home);
         std::fs::remove_file(home.paths.shared_dir().join("instructions.md")).unwrap();
-        let (applied, next) = apply_shown(&home.paths, &before).unwrap();
+        let applied = apply_shown(&home.paths, &before).unwrap();
         assert_eq!((applied.written.len(), applied.left.len()), (0, 1));
-        assert!(next.is_none() && !home.claude_md().exists());
+        assert!(!home.claude_md().exists());
     }
 }

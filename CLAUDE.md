@@ -188,7 +188,7 @@ src/
                  #   of an instructions file. settings.rs: the servers in a CLI's settings file; json.rs and toml.rs change them
                  #   there and keep every other byte. commands.rs: the commands to run by hand for Claude Code's, whose file is
                  #   never opened. memory.rs: sync.json, which servers are ours. compare.rs: which lines to show.
-                 #   page.rs: what the window shows of a plan, and applying only what it showed.
+                 #   comparison.rs: what the window shows of a plan, and applying only what it showed.
                  #   backup.rs: a copy of each file first, the last 10 runs kept
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,

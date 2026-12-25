@@ -3,9 +3,9 @@
 //! `cli_workspaces::sync`, the same as for `cliws sync`; this file only runs it
 //! off the main thread. Nothing here runs until the user opens the dialog.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use cli_workspaces::sync::{self, Outcome, Page, Plan};
+use cli_workspaces::sync::{self, Comparison, Outcome, Plan};
 use serde::Serialize;
 use tauri::State;
 
@@ -23,30 +23,39 @@ struct Latest {
 }
 
 impl Shown {
-    /// Keep `plan`, and give what the page gets to see of it.
-    fn show(&self, plan: Option<Plan>) -> Comparison {
+    fn latest(&self) -> MutexGuard<'_, Latest> {
         // A panic while holding the lock leaves the plan itself intact.
-        let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The id of a comparison that is about to be made. From now on it's the
+    /// latest one, also when an earlier one takes longer.
+    fn begin(&self) -> u64 {
+        let mut latest = self.latest();
         latest.id += 1;
-        latest.plan = plan.map(Arc::new);
-        Comparison {
-            id: latest.id,
-            page: latest.plan.as_deref().map(sync::page),
+        latest.plan = None;
+        latest.id
+    }
+
+    fn keep(&self, id: u64, plan: Option<Plan>) {
+        let mut latest = self.latest();
+        if latest.id == id {
+            latest.plan = plan.map(Arc::new);
         }
     }
 
     fn get(&self, id: u64) -> Option<Arc<Plan>> {
-        let latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let latest = self.latest();
         latest.plan.clone().filter(|_| latest.id == id)
     }
 }
 
 #[derive(Serialize)]
-pub struct Comparison {
+pub struct Compared {
     /// For [`sync_apply`].
     id: u64,
     /// `None`: there are no shared files yet.
-    page: Option<Page>,
+    comparison: Option<Comparison>,
 }
 
 /// What each CLI would get, or a profile's in its own config dir. Writes nothing.
@@ -55,30 +64,27 @@ pub async fn sync_compare(
     desk: State<'_, Desktop>,
     shown: State<'_, Shown>,
     profile: Option<String>,
-) -> Reply<Comparison> {
+) -> Reply<Compared> {
+    let id = shown.begin();
     let paths = desk.paths.clone();
     let plan = off_main(move || Ok(sync::plan(&paths, &sync::options(profile))?)).await?;
-    Ok(shown.show(plan))
-}
-
-#[derive(Serialize)]
-pub struct Done {
-    outcome: Outcome,
-    /// What there is to do now.
-    now: Comparison,
+    let comparison = plan.as_ref().map(sync::comparison);
+    shown.keep(id, plan);
+    Ok(Compared { id, comparison })
 }
 
 /// Write the comparison `id`, as far as it's still the same.
 #[tauri::command]
-pub async fn sync_apply(desk: State<'_, Desktop>, shown: State<'_, Shown>, id: u64) -> Reply<Done> {
+pub async fn sync_apply(
+    desk: State<'_, Desktop>,
+    shown: State<'_, Shown>,
+    id: u64,
+) -> Reply<Outcome> {
     let plan = shown.get(id);
     let plan = plan.ok_or("this comparison isn't the latest one anymore")?;
     let paths = desk.paths.clone();
-    let (applied, next) = off_main(move || Ok(sync::apply_shown(&paths, &plan)?)).await?;
-    Ok(Done {
-        outcome: Outcome::from(&applied),
-        now: shown.show(next),
-    })
+    let applied = off_main(move || Ok(sync::apply_shown(&paths, &plan)?)).await?;
+    Ok(Outcome::from(&applied))
 }
 
 /// Make the shared files that aren't there yet. Resolves to their directory.
@@ -90,4 +96,22 @@ pub async fn sync_shared_files(desk: State<'_, Desktop>) -> Reply<String> {
         Ok(paths.shared_dir().display().to_string())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_answer_never_takes_the_place_of_a_newer_one() {
+        let shown = Shown::default();
+        let (slow, quick) = (shown.begin(), shown.begin());
+        shown.keep(quick, Some(Plan::default()));
+        shown.keep(slow, Some(Plan::default()));
+        assert!(shown.get(quick).is_some());
+        assert!(shown.get(slow).is_none());
+        // Asking again makes the one before it old at once.
+        shown.begin();
+        assert!(shown.get(quick).is_none());
+    }
 }

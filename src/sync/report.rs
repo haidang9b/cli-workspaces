@@ -62,14 +62,18 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
             out.push('\n');
         }
     }
-    for tool in plan.tools.iter().filter(|tool| !tool.commands.is_empty()) {
+    for tool in plan
+        .tools
+        .iter()
+        .filter(|tool| !tool.commands.lines.is_empty())
+    {
         out += &format!(
             "{}: its MCP servers are in a file that config sync never opens. Run this yourself \
              in {}:\n",
             adapters::get(tool.tool).display_name(),
             Shell::here().name()
         );
-        for line in &tool.commands {
+        for line in &tool.commands.lines {
             out += &format!("  {line}\n");
         }
         out.push('\n');
@@ -79,14 +83,14 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
         if tool.skipped {
             out += &format!("{name}: skipped, it isn't installed\n");
         }
-        for note in &tool.notes {
+        for note in tool.commands.notes.iter().chain(&tool.notes) {
             out += &format!("{name}: {note}\n");
         }
     }
-    if let [first, ..] = &plan.other_profiles[..] {
+    if !plan.other_profiles.is_empty() {
         out += &format!(
             "Profiles with a config folder of their own aren't included: {}. `cliws sync --profile \
-             {first}` does only that one.\n",
+             <name>` does only that one.\n",
             plan.other_profiles.join(", ")
         );
     }
@@ -139,7 +143,7 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
     if changes || new_commands.is_some() || !left.is_empty() {
     } else if plan.tools.iter().all(|tool| tool.skipped) {
         out += "None of the CLIs is installed. `cliws sync --tool <cli>` does one anyway.\n";
-    } else if any(|tool| !tool.notes.is_empty() || !tool.commands.is_empty()) {
+    } else if any(|tool| !tool.notes.is_empty() || !tool.commands.lines.is_empty()) {
         out += "Everything else is up to date.\n";
     } else {
         out += "Everything is up to date.\n";
@@ -272,7 +276,7 @@ mod tests {
     #[test]
     fn commands_are_for_the_user_to_run() {
         let mut claude = tool(ToolId::Claude, Vec::new());
-        claude.commands = vec!["claude mcp add x".to_owned()];
+        claude.commands.lines = vec!["claude mcp add x".to_owned()];
         claude.ours = Some(("home/.claude".into(), Servers::new()));
         let mut plan = Plan {
             tools: vec![claude],
@@ -318,7 +322,7 @@ mod tests {
         assert!(render(&plan, None, false).contains("`cliws sync --profile work --apply`"));
         // A plain `cliws sync` never shows a profile's.
         let mut commands = tool(ToolId::Claude, Vec::new());
-        commands.commands = vec!["cliws run claude".to_owned()];
+        commands.commands.lines = vec!["cliws run claude".to_owned()];
         commands.ours = Some(("claude-work".into(), Servers::new()));
         let changes = std::mem::replace(&mut plan.tools, vec![commands]);
         let text = render(&plan, None, false);
@@ -334,7 +338,7 @@ mod tests {
         plan.other_profiles = vec!["work".to_owned(), "home".to_owned()];
         assert!(render(&plan, None, false).contains(
             "\nProfiles with a config folder of their own aren't included: work, home. `cliws sync \
-             --profile work` does only that one.\n"
+             --profile <name>` does only that one.\n"
         ));
     }
 

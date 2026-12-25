@@ -528,10 +528,10 @@ class Window {
   /** Load the page again: what it only had in memory is gone. */
   async reload() {
     await this.look(() => {
-      window.cliws = null;
+      window.isOld = true; // `cliws` can't be taken away, so it says nothing about which page this is
       setTimeout(() => location.reload());
     });
-    await until('the page again', () => this.look(() => Boolean(window.cliws)));
+    await until('the page again', () => this.look(() => !window.isOld && Boolean(window.cliws)));
   }
 
   /** Save what the window shows to target/e2e/<name>.png. `scale`: sharper, for the docs. */

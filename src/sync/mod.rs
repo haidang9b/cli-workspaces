@@ -6,10 +6,10 @@
 mod backup;
 mod commands;
 mod compare;
+mod comparison;
 mod json;
 mod markdown;
 mod memory;
-mod page;
 mod report;
 mod secrets;
 mod servers;
@@ -27,10 +27,10 @@ use crate::config::{Config, Profile};
 use crate::detect;
 use crate::paths::{Paths, comparable};
 
-pub use commands::Shell;
 use commands::Start;
+pub use commands::{Commands, Shell};
+pub use comparison::{Comparison, Outcome, apply_shown, comparison, options};
 use memory::{Memory, Servers};
-pub use page::{Outcome, Page, apply_shown, options, page};
 pub use report::{cmd, init_cmd};
 pub use servers::{Server, ServerKind};
 #[cfg(test)]
@@ -78,6 +78,8 @@ pub struct Options {
     pub tool: Option<ToolId>,
     /// Only this profile's CLI, in its own config dir.
     pub profile: Option<String>,
+    /// Also when it is one CLI or profile, `commands` are only the new ones.
+    pub only_new_commands: bool,
 }
 
 impl Options {
@@ -107,8 +109,9 @@ pub struct ToolPlan {
     pub tool: ToolId,
     /// It isn't installed, and the user didn't name it.
     pub skipped: bool,
-    /// Lines for the user to run in [`Shell::here`]. Nothing here ever does.
-    pub commands: Vec<String>,
+    /// Those that weren't shown before, or all of them.
+    pub commands: Commands,
+    pub all_commands: Commands,
     /// What the user should know besides.
     pub notes: Vec<String>,
     pub changes: Vec<Change>,
@@ -125,7 +128,8 @@ impl ToolPlan {
         Self {
             tool,
             skipped,
-            commands: Vec::new(),
+            commands: Commands::default(),
+            all_commands: Commands::default(),
             notes: Vec::new(),
             changes: Vec::new(),
             ours: None,
@@ -225,7 +229,7 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
     let config = Config::load(&paths.config_file());
     let config = config.map_err(|err| SyncError::Config(format!("{err:#}")))?;
     let profile = match &options.profile {
-        Some(name) => Some(Target::of_profile(paths, &config, name)?),
+        Some(name) => Some(Target::of_profile(paths, &config, name, options)?),
         None => None,
     };
     let shared = Shared {
@@ -260,7 +264,7 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
                 dir: paths.tool_config_dir(adapter.as_ref()),
                 start: Start::of(adapter.id(), None),
                 has_args: false,
-                is_named: options.tool.is_some(),
+                shows_all: options.tool.is_some() && !options.only_new_commands,
                 adapter,
             };
             plan_tool(paths, &target, &shared)
@@ -278,7 +282,7 @@ impl Plan {
 
     /// A CLI with commands that aren't remembered as shown yet.
     fn new_commands(&self) -> Option<&ToolPlan> {
-        let is_new = |tool: &&ToolPlan| !tool.commands.is_empty() && tool.ours.is_some();
+        let is_new = |tool: &&ToolPlan| !tool.commands.lines.is_empty() && tool.ours.is_some();
         self.tools.iter().find(is_new)
     }
 }
@@ -292,11 +296,11 @@ struct Target {
     /// `start` gives the CLI arguments of the profile's own.
     has_args: bool,
     /// The user asked for this one: then every command is shown.
-    is_named: bool,
+    shows_all: bool,
 }
 
 impl Target {
-    fn of_profile(paths: &Paths, config: &Config, name: &str) -> Result<Self> {
+    fn of_profile(paths: &Paths, config: &Config, name: &str, options: &Options) -> Result<Self> {
         let refuse = |reason: String| SyncError::Profile {
             name: name.to_owned(),
             reason,
@@ -336,7 +340,7 @@ impl Target {
             dir,
             start: Start::of(profile.tool, Some(name)),
             has_args: !profile.args.is_empty(),
-            is_named: true,
+            shows_all: !options.only_new_commands,
         })
     }
 }
@@ -403,20 +407,29 @@ fn plan_tool(paths: &Paths, target: &Target, shared: &Shared) -> ToolPlan {
         let none = Servers::new();
         let shown = shared.memory.servers.get(&memory::place(dir));
         let shown = shown.unwrap_or(&none);
-        let (start, all) = (&target.start, target.is_named);
-        let commands = commands::compare(&kind, start, servers, shown, all, Shell::here());
-        plan.commands = commands.lines;
-        plan.notes.extend(commands.notes);
-        if target.has_args && !plan.commands.is_empty() {
-            plan.notes.push(
-                "the profile's own arguments also go to these commands. If one of them fails, take \
-                 the arguments out of the profile until you have run it"
-                    .to_owned(),
-            );
+        let compare = |all: bool| {
+            let mut found =
+                commands::compare(&kind, &target.start, servers, shown, all, Shell::here());
+            let commands = &mut found.commands;
+            if target.has_args && !commands.lines.is_empty() {
+                commands.notes.push(
+                    "the profile's own arguments also go to these commands. If one of them fails, \
+                     take the arguments out of the profile until you have run it"
+                        .to_owned(),
+                );
+            }
+            found
+        };
+        let (new, all) = (compare(false), compare(true));
+        plan.notes.extend(new.notes);
+        if new.shown != *shown {
+            plan.ours = Some((dir.clone(), new.shown));
         }
-        if commands.shown != *shown {
-            plan.ours = Some((dir.clone(), commands.shown));
-        }
+        plan.commands = match target.shows_all {
+            true => all.commands.clone(),
+            false => new.commands,
+        };
+        plan.all_commands = all.commands;
     }
     if let Some(name) = adapter.instructions_override() {
         let file = dir.join(name);
@@ -1092,7 +1105,7 @@ mod tests {
     fn claude_codes_own_file_with_servers_is_never_opened() {
         let home = Home::new();
         home.share_servers("[mcp_servers.x]\ncommand = 'a'\n");
-        let commands = || home.plan().tools.remove(0).commands;
+        let commands = || home.plan().tools.remove(0).commands.lines;
         let add = "claude mcp add --scope user --transport stdio x '--' a";
         assert_eq!(commands(), [add]);
         // One that has the server already, and one that nobody can read.
@@ -1124,7 +1137,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-            plan.tools[0].commands.len()
+            plan.tools[0].commands.lines.len()
         };
         assert_eq!(commands(None), 1);
         assert_eq!(commands(None), 1); // looking isn't enough
@@ -1192,7 +1205,8 @@ mod tests {
             .unwrap()
             .tools
             .remove(0)
-            .commands;
+            .commands
+            .lines;
         let add = "cliws run claude --profile work '--' mcp add --scope user --transport stdio x \
                    '--' a";
         assert_eq!(commands, [add]);
@@ -1256,6 +1270,7 @@ mod tests {
                 .unwrap()
                 .tools
                 .remove(0)
+                .commands
                 .notes
         };
         assert_eq!(notes(&home), [""; 0]);

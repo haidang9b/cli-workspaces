@@ -105,12 +105,20 @@ impl Start {
     }
 }
 
-/// What the user has to run.
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct Commands {
+/// Lines for the user to run in [`Shell::here`]. Nothing here ever does.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Commands {
     pub lines: Vec<String>,
+    /// What running them does besides.
     pub notes: Vec<String>,
-    /// The servers the CLI has once they did.
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Compared {
+    pub commands: Commands,
+    /// About servers that no line can add.
+    pub notes: Vec<String>,
+    /// What to remember once the user has seen the commands.
     pub shown: Servers,
 }
 
@@ -123,13 +131,14 @@ pub(super) fn compare(
     shown: &Servers,
     all: bool,
     shell: Shell,
-) -> Commands {
-    let mut result = Commands::default();
+) -> Compared {
+    let mut result = Compared::default();
     let line = |args: Vec<String>| shell.line(start, &args);
-    let remove = |result: &mut Commands, name: &str, at_address: bool| {
-        result.lines.extend(line((kind.remove)(name)));
+    let remove = |result: &mut Compared, name: &str, at_address: bool| {
+        let commands = &mut result.commands;
+        commands.lines.extend(line((kind.remove)(name)));
         if at_address && kind.remove_forgets_sign_in {
-            result.notes.push(format!(
+            commands.notes.push(format!(
                 "taking out the server {name:?} also forgets your sign-in there, if you had one"
             ));
         }
@@ -167,7 +176,7 @@ pub(super) fn compare(
         {
             remove(&mut result, name, at_address);
         }
-        result.lines.push(add);
+        result.commands.lines.push(add);
         let seen = Seen {
             server: wanted,
             removed,
@@ -250,7 +259,7 @@ mod tests {
     use super::super::servers_in;
     use super::*;
 
-    fn claude(shared: &str, shown: &Servers, all: bool, shell: Shell) -> Commands {
+    fn claude(shared: &str, shown: &Servers, all: bool, shell: Shell) -> Compared {
         let kind = adapters::get(ToolId::Claude).server_commands().unwrap();
         compare(
             &kind,
@@ -278,25 +287,29 @@ mod tests {
         for shell in [Shell::PowerShell, Shell::Posix] {
             let both = format!("{DOCS}{ISSUES}");
             let first = claude(&both, &Servers::new(), false, shell);
-            assert_eq!(first.lines, [ADD_DOCS, ADD_ISSUES]);
-            assert_eq!(first.notes, [""; 0]);
+            assert_eq!(first.commands.lines, [ADD_DOCS, ADD_ISSUES]);
+            assert_eq!(first.commands.notes, [""; 0]);
 
             // Only what changed since.
             let same = claude(&both, &first.shown, false, shell);
-            assert_eq!((same.lines.len(), &same.shown), (0, &first.shown));
+            assert_eq!((same.commands.lines.len(), &same.shown), (0, &first.shown));
             let changed = claude(&both.replace("npx", "bunx"), &first.shown, false, shell);
             let add = ADD_ISSUES.replace("npx", "bunx");
-            assert_eq!(changed.lines, [REMOVE_ISSUES, &add]);
-            assert_eq!(changed.notes, [""; 0]);
+            assert_eq!(changed.commands.lines, [REMOVE_ISSUES, &add]);
+            assert_eq!(changed.commands.notes, [""; 0]);
 
             // All of it, for someone who didn't run them.
             let all = claude(&both, &first.shown, true, shell);
-            assert_eq!(all.lines, [ADD_DOCS, ADD_ISSUES]);
+            assert_eq!(all.commands.lines, [ADD_DOCS, ADD_ISSUES]);
 
             // Its sign-in goes too.
             let gone = claude(ISSUES, &first.shown, false, shell);
-            assert_eq!(gone.lines, ["claude mcp remove --scope user docs"]);
-            assert!(gone.notes[0].contains("sign-in"), "{:?}", gone.notes);
+            assert_eq!(gone.commands.lines, ["claude mcp remove --scope user docs"]);
+            assert!(
+                gone.commands.notes[0].contains("sign-in"),
+                "{:?}",
+                gone.commands.notes
+            );
         }
     }
 
@@ -306,10 +319,18 @@ mod tests {
         let see = |shared: &str, shown: &Servers| {
             let once = claude(shared, shown, false, shell);
             // Only once by itself, and all of it when asked, however often.
-            assert_eq!(claude(shared, &once.shown, false, shell).lines, [""; 0]);
+            assert_eq!(
+                claude(shared, &once.shown, false, shell).commands.lines,
+                [""; 0]
+            );
             let again = claude(shared, &once.shown, true, shell);
             assert_eq!(again.shown, once.shown);
-            (once.lines, again.lines, once.shown, again.notes)
+            (
+                once.commands.lines,
+                again.commands.lines,
+                once.shown,
+                again.commands.notes,
+            )
         };
         let (.., shown, _) = see(ISSUES, &Servers::new());
         let other = ISSUES.replace("npx", "bunx");
@@ -373,7 +394,7 @@ mod tests {
                     "{start} mcp add --scope user --transport http docs '{url}'"
                 )]
             };
-            let lines = |shell| claude(&text, &Servers::new(), false, shell).lines;
+            let lines = |shell| claude(&text, &Servers::new(), false, shell).commands.lines;
             assert_eq!(lines(Shell::PowerShell), line("cliws run claude '--'"));
             assert_eq!(lines(Shell::Posix), line("claude"));
         }
@@ -383,7 +404,7 @@ mod tests {
     fn a_server_that_no_line_can_add_is_said_instead() {
         let text = "[mcp_servers.x]\ncommand = 'a'\nargs = ['{\"b\": 1}']\n";
         let commands = claude(text, &Servers::new(), false, Shell::PowerShell);
-        assert_eq!(commands.lines, [""; 0]);
+        assert_eq!(commands.commands.lines, [""; 0]);
         assert!(commands.notes[0].contains("\"x\""), "{:?}", commands.notes);
         // Every time, as long as it's so.
         assert_eq!(commands.shown, Servers::new());
@@ -391,11 +412,18 @@ mod tests {
         let before = "[mcp_servers.x]\ncommand = 'a'\n";
         let before = claude(before, &Servers::new(), false, Shell::PowerShell).shown;
         let commands = claude(text, &before, false, Shell::PowerShell);
-        assert_eq!(commands.lines, ["claude mcp remove --scope user x"]);
+        assert_eq!(
+            commands.commands.lines,
+            ["claude mcp remove --scope user x"]
+        );
         let commands = claude(text, &commands.shown, false, Shell::PowerShell);
-        assert_eq!((commands.lines.len(), commands.notes.len()), (0, 1));
+        assert_eq!(
+            (commands.commands.lines.len(), commands.notes.len()),
+            (0, 1)
+        );
         assert_eq!(
             claude(text, &Servers::new(), false, Shell::Posix)
+                .commands
                 .lines
                 .len(),
             1

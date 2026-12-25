@@ -1132,7 +1132,7 @@ async function openSettings() {
   let previewed = savedBackdrop;
   state.previewing = true;
   let ok = false;
-  let editShared = false;
+  let editShared = null; // the shared files open once Settings is closed: 'save' or 'close'
   try {
     ok = await settingsDialog({
       overview,
@@ -1145,10 +1145,10 @@ async function openSettings() {
         }
       },
       openSync: async (unsaved) => {
-        editShared = await configSyncDialog({ api });
-        if (!editShared) return null;
-        if (!unsaved) return 'close';
-        const next = await choiceDialog({
+        editShared = null;
+        if (!(await configSyncDialog({ api }))) return null;
+        if (!unsaved) return (editShared = 'close');
+        editShared = await choiceDialog({
           title: 'Settings',
           message: 'You changed something in Settings that is not saved yet.',
           choices: [
@@ -1156,8 +1156,7 @@ async function openSettings() {
             { label: "Don't save", title: 'Put the old settings back, then open the shared files', value: 'close' },
           ],
         });
-        editShared = next !== null;
-        return next;
+        return editShared;
       },
       save: async ({ flash, ...appearance }) => {
         await api.saveAppearance(appearance);
@@ -1178,7 +1177,8 @@ async function openSettings() {
     await refreshOverview();
     showMessage('Saved settings.', 'good');
   }
-  if (editShared) await editSharedFiles();
+  // Not after Cancel, when the settings couldn't be saved first.
+  if (editShared === 'close' || (editShared === 'save' && ok)) await editSharedFiles();
 }
 
 /** The shared files of config sync in Files: in the tab that is open in their folder, or in a new one. */

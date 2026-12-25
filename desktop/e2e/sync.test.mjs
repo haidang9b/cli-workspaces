@@ -71,6 +71,13 @@ const outcome = (window) =>
     return node && !node.hidden && node.textContent;
   });
 
+/** Claude Code's commands on screen, and whether they are folded away: { lines, folded }. */
+const commands = (window) =>
+  window.look(() => {
+    const node = document.querySelector('.sync-tool .sync-commands');
+    return node && { lines: node.textContent, folded: !node.checkVisibility() };
+  });
+
 const canApply = (window) => window.look(() => !document.querySelector('.dialog-sync .primary').disabled);
 
 describe('config sync', { concurrency: WINDOWS }, () => {
@@ -82,7 +89,7 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       assert.deepEqual(Object.keys(shown), ['Claude Code', 'GitHub Copilot CLI', 'Gemini CLI', 'Codex CLI']);
       for (const one of Object.values(shown)) assert.match(one, /\+ Be brief\./);
       assert.match(shown['Codex CLI'], /\+ mcp_servers\.issues = \{ command = "npx", .*<img src=x/);
-      assert.match(shown['Claude Code'], /never opens\. Run this yourself in /);
+      assert.match(shown['Claude Code'], /never opens\. To change them, run this yourself in /);
       // The user's own lines aren't shown, and nothing is written yet.
       assert.doesNotMatch(JSON.stringify(shown), /hunter2/);
       await window.screenshot('config-sync');
@@ -105,31 +112,56 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       assert.equal(await canApply(window), false);
       const after = await shownFor(window);
       assert.equal(after['Codex CLI'], 'Up to date.');
-      const command = await window.look(() => document.querySelector('.sync-commands .sync-lines').textContent);
+      const { lines, folded } = await commands(window);
       // Through cliws on Windows, because of the <.
-      assert.match(command, /^(cliws run claude '--'|claude) mcp add --scope user --env /);
+      assert.match(lines, /^(cliws run claude '--'|claude) mcp add --scope user --env /);
+      assert.equal(folded, false);
       await window.click('.sync-copy', 'Copy');
-      assert.equal(await window.copied(1), command);
+      assert.equal(await window.copied(1), lines);
       await window.screenshot('config-sync-written');
       assert.deepEqual(await window.tabs(), []); // it isn't typed or run anywhere
       assert.equal(await window.look(() => window.hacked), undefined);
 
-      // Settings is still there behind it.
+      // Settings is still there behind it. The next time those commands aren't news, but still there.
       await window.press('Escape');
       await window.waitFor('only Settings', () => !document.querySelector('.dialog-sync') && document.querySelector('.dialog-settings'));
+      await window.click('.settings-sync');
+      await compared(window);
+      assert.deepEqual(await commands(window), { lines, folded: true });
+      // With the keyboard: the button inside comes only once it's open.
+      const focused = () => window.look(() => document.activeElement.className || document.activeElement.localName);
+      await window.press('Tab');
+      assert.equal(await focused(), 'summary');
+      await window.press('Tab');
+      assert.equal(await focused(), 'sync-edit');
+      await window.click('.sync-before summary');
+      assert.deepEqual(await commands(window), { lines, folded: false });
+      await window.press('Tab');
+      assert.equal(await focused(), 'sync-copy');
       assert.deepEqual(window.problems, []);
     });
   });
 
   test("doesn't write what changed while the dialog was open, and shows it as it is now", async () => {
-    await withClis({ shared: { 'instructions.md': 'Be brief.\n' } }, async (window, { home }) => {
+    const servers = '[mcp_servers.mine]\ncommand = "ours"\n';
+    await withClis({ shared: { 'instructions.md': 'Be brief.\n', 'mcp.toml': servers } }, async (window, { home }) => {
+      const config = path.join(home.codex, 'config.toml');
+      await write(config, 'model = hunter2\n');
       await openSync(window);
+      // What stays as it is, and why.
+      const shown = await shownFor(window);
+      assert.match(shown['Gemini CLI'], /\+ Be brief\.[^]*The server "mine" in .*settings\.json isn't from config sync/);
+      assert.match(shown['Codex CLI'], /Left as it is: .*config\.toml: it isn't valid TOML, see line 1\./);
+      assert.doesNotMatch(JSON.stringify(shown), /hunter2/);
+      const { lines } = await commands(window);
+      assert.match(lines, /mcp add .* mine '--' ours$/);
       await write(path.join(home.claude, 'CLAUDE.md'), 'My own.\n');
       await window.click('.dialog-sync .primary', 'Apply');
       const done = await outcome(window);
-      assert.match(done, /Written: 3 files\./);
+      assert.match(done, /Written: 4 files\./);
       assert.match(done, /Left as it is: .*CLAUDE\.md: it changed since it was compared/);
       assert.equal(await text(home.claude, 'CLAUDE.md'), 'My own.\n');
+      assert.match(done, /Press Apply again/);
       assert.match((await shownFor(window))['Claude Code'], /\+ Be brief\./);
       await window.screenshot('config-sync-changed');
 
@@ -142,6 +174,8 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       await window.click('.dialog-sync .primary', 'Apply');
       await window.waitFor('all of it', () => document.querySelector('.sync-outcome').textContent.includes('Written: 4 files.'));
       assert.match(await text(home.claude, 'CLAUDE.md'), /Be nice\.[^]*My own\.\n$/);
+      // Nobody has run these yet, however often Apply was pressed.
+      assert.deepEqual(await commands(window), { lines, folded: false });
 
       // With a key in it nothing is written, and it says why.
       await write(path.join(home.shared, 'instructions.md'), 'Use ghp_hunter2hunter2.\n');
@@ -177,6 +211,12 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       assert.match(await outcome(window), /Written: 1 file\./);
       assert.match(await text(dir, 'claude-work', 'CLAUDE.md'), /Be brief\./);
       assert.ok(!existsSync(path.join(home.claude, 'CLAUDE.md')));
+
+      // Back to the usual ones, which still get theirs.
+      await window.press('Tab');
+      await window.type('T');
+      await window.waitFor('the four CLIs', () => document.querySelectorAll('.sync-tool').length === 4);
+      assert.equal(await canApply(window), true);
       assert.deepEqual(window.problems, []);
     });
   });
@@ -215,6 +255,24 @@ describe('config sync', { concurrency: WINDOWS }, () => {
       await window.click('.sync-edit', 'Edit shared files');
       await window.waitFor('the dialogs to close', () => !document.querySelector('.dialog'));
       assert.equal((await window.tabs()).length, 1);
+
+      // Settings that can't be saved stay open, and Cancel is Cancel: nothing opens after it.
+      await window.press('w', { ctrl: true, shift: true });
+      await window.waitFor('no tab', () => !window.cliws.tabs().length || document.querySelector('.dialog-confirm'));
+      if ((await window.tabs()).length) await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
+      await window.waitFor('no tab', () => !window.cliws.tabs().length);
+      await window.click('#open-settings');
+      await window.click('.dialog-settings label', 'Flash');
+      await window.click('.dialog-settings input[type="text"]');
+      await window.type('#12');
+      await window.click('.settings-sync');
+      await compared(window);
+      await window.click('.sync-edit', 'Edit shared files');
+      await window.click('.dialog-choice .primary', 'Save');
+      await window.waitFor('Settings alone', () => document.querySelectorAll('.dialog').length === 1);
+      await window.click('.dialog-settings .dialog-cancel', 'Cancel');
+      await window.waitFor('no dialog', () => !document.querySelector('.dialog'));
+      assert.deepEqual(await window.tabs(), []);
       assert.deepEqual(window.problems, []);
     });
   });

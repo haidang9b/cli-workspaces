@@ -25,7 +25,9 @@ Covers: B19, B20, B21, B22, B23
 
 - Always "Config sync" on screen: **Sync** in the review panel is git's pull and push.
 - File names, server names and lines are text from files: `textContent` only.
-- What the page gets is `sync::Page`, built in the core next to the printed output, from the same plan. `sync::apply_shown` compares again and writes only the changes that are still the same as on screen, so a shared file that changed meanwhile counts too.
-- Apply remembers the commands as shown, like `--apply`. The dialog keeps showing them until it closes, because nobody has run them yet. `cliws sync --tool claude` shows them again after that.
+- What the page gets is `sync::Comparison`, built in the core next to the printed output, from the same plan. `sync::apply_shown` compares again and writes only the changes that are still the same as on screen, so a shared file that changed meanwhile counts too. Then the dialog asks for a new comparison.
+- Apply remembers the commands as shown, like `--apply`. A plan has both the new ones and all of them (`all_commands`), so the dialog can always show those from before. In the terminal that is `--tool claude`.
+- A server that was taken out stays in `sync.json`, so its `claude mcp remove` can be shown again. Nothing forgets it.
 - **Edit shared files** opens a tab with a shell in `shared/`, as **Open folder** does: Files shows the directory of the tab in front.
 - The end-to-end tests set `CODEX_HOME` too now, so that no window test can write into the real `~/.codex`.
+- `window.reload()` in the end-to-end tests could go on with the old page, because `window.cliws` can't be taken away. A test of the jump box failed on that once.

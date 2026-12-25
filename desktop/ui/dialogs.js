@@ -2009,8 +2009,9 @@ function trapTab(event, container) {
 }
 
 function focusables(container) {
-  return [...container.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter(
-    (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0,
+  return [...container.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')].filter(
+    // What is in a closed <details> has a size, but isn't visible.
+    (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0 && el.checkVisibility(),
   );
 }
 
