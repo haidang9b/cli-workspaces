@@ -792,6 +792,59 @@ mark.search-hit {
   overflow: hidden;
 }
 
+/* The find bar (findbar.js) lies over the output, so that the terminal keeps its size and no program draws anew.
+   Solid, like menus. The scrollbar at the right stays free. */
+.find-bar {
+  position: absolute;
+  top: 0;
+  right: 18px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  background: var(--elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+
+.find-bar.low {
+  top: auto;
+  bottom: 4px;
+}
+
+.find-bar .find-text {
+  flex: 1 1 170px;
+  min-width: 60px;
+  height: 26px;
+  font-size: 12.5px;
+}
+
+.find-count {
+  flex: none;
+  min-width: 68px;
+  padding: 0 6px;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.find-bar.none .find-count {
+  color: var(--bad);
+}
+
+.find-next .button-svg {
+  transform: rotate(90deg);
+}
+
+.find-previous .button-svg {
+  transform: rotate(-90deg);
+}
+
 .exit-bar {
   flex: none;
   display: flex;

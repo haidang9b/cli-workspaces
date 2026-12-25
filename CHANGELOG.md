@@ -107,6 +107,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   profile. After it ended, `r` goes on with the same one. The log no longer has
   a tab's name when its program ends: that is the program's own title, and it
   could quote a conversation.
+- **Find in a terminal's output with Ctrl+Shift+F.** A bar marks the matches in
+  everything the terminal still has and says which one of how many you're at.
+  Enter and Shift+Enter go to the next and the previous, **Aa** minds upper and
+  lower case, and Esc puts you back. The program keeps running and hears nothing
+  of it. Outside a terminal, the key still searches the sidebar.
 
 ## 0.2.4 (2026-12-25)
 

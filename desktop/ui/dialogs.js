@@ -1812,6 +1812,11 @@ window.addEventListener(
   true,
 );
 
+/** The same for the key that is down now, when it closed something of another module (the find bar). */
+export function spendKey() {
+  pressed.entry = false;
+}
+
 document.addEventListener(
   'keydown',
   (event) => {

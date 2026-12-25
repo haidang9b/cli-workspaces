@@ -7,6 +7,7 @@
 // to terminal queries (ConPTY asks for the cursor position at startup and waits
 // for the answer, so onData is wired before any output can arrive).
 
+import { FindBar } from './findbar.js';
 import { askFocus } from './focus.js';
 import { OutputLinks } from './outputlinks.js';
 
@@ -133,6 +134,7 @@ export class TerminalSession {
     this._exitBar = null;
     this._exitText = null;
     this._closeButton = null;
+    this._findBar = null;
     this._disposables = [];
     this._domListeners = [];
   }
@@ -182,6 +184,7 @@ export class TerminalSession {
     if (!this._term) return;
     this._applyFontSize();
     this.fit();
+    this._findBar?.lookAgain();
     this.focus();
   }
 
@@ -190,7 +193,22 @@ export class TerminalSession {
   }
 
   focus() {
+    if (this._findBar?.hasKeyboard) return; // what is typed there is never for the program
     if (this._term && this._state !== 'closed') this._term.focus();
+  }
+
+  /** Find in what the terminal still has: opens the find bar, or gives the open one the keyboard. */
+  find() {
+    if (!this._term) return;
+    this._findBar ??= new FindBar({
+      term: this._term,
+      host: this._mount,
+      onClose: () => {
+        this._findBar = null;
+        this.focus();
+      },
+    });
+    this._findBar.focus();
   }
 
   /** Fit the terminal to the pane (only when visible); tells the backend when rows/cols change. */
@@ -298,6 +316,8 @@ export class TerminalSession {
     this._pendingSize = 0;
     if (id !== null) ignoreFailure(() => this._api.close(id)); // it may be gone already
     live.delete(this);
+    this._findBar?.dispose();
+    this._findBar = null;
 
     for (const disposable of this._disposables) {
       try {
@@ -477,6 +497,7 @@ export class TerminalSession {
     );
 
     this._listen(this._pane, 'contextmenu', (event) => {
+      if (event.target.closest('.find-bar')) return;
       event.preventDefault();
       if (this._term && this._term.hasSelection()) this._copySelection(true);
     });

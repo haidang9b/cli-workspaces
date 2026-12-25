@@ -6,7 +6,7 @@ inside (xterm.js). Plain HTML,
 CSS and JavaScript served by Tauri from this folder. There is no bundler and
 no npm step. Our files are ES modules; xterm.js is vendored as UMD globals
 (`Terminal`, `FitAddon.FitAddon`, `WebglAddon.WebglAddon`,
-`Unicode11Addon.Unicode11Addon`).
+`Unicode11Addon.Unicode11Addon`, `SearchAddon.SearchAddon`).
 
 ## Hard rules
 
@@ -49,6 +49,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
+| `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
@@ -327,7 +328,8 @@ export class TerminalSession {
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (app.js calls show() first).
   show(); hide()         // pane.hidden = false/true; show() fits and focuses
-  focus()
+  focus()                // leaves the keyboard in the find bar if it's there
+  find()                 // opens the find bar, or gives the open one the keyboard
   fit()                  // fit to the pane; sends api.resize when rows/cols changed
   setFontSize(px)
   setWorkspace(name)     // the workspace got another name; used at the next restart
@@ -362,6 +364,11 @@ export class TerminalSession {
   that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; app.js opens it with `review.openFile`.
   The press on a link is kept from the program and from the selection. Links a program makes itself (OSC 8) still do
   nothing: `linkHandler`.
+- Finding (findbar.js): one `FindBar` per terminal, made by `find()` and gone when it closes; nothing of it is kept.
+  It lies over `.xterm-mount`, so the terminal keeps its size and no program draws anew, and goes to the bottom when
+  the match it stands on would be under it. `@xterm/addon-search` finds and marks, but sees the terminal through
+  `SearchedTerminal`: by itself it keeps its place in the user's selection, so Ctrl+C would copy the match instead of
+  stopping the program. The bar looks again at most every 250 ms while output comes in, and not in a hidden tab.
 - Copy: `navigator.clipboard.writeText`, falling back to `document.execCommand('copy')` with a temporary textarea.
 - After exit: show `.exit-bar` ("Process exited with code N" + Restart + Close tab). Restart → `restart()`;
   Close tab → `onCloseRequest()`. Enter in the terminal restarts; other input is ignored. Call `onExit(code)`.
@@ -449,7 +456,7 @@ files, and going to one. What is listed, in which order and what matches is deci
   `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
   steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
   edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
-  **Search** (`#ws-search`, Ctrl+Shift+F, or Ctrl+F outside a terminal, or just type a letter in the list):
+  **Search** (`#ws-search`, Ctrl+Shift+F or Ctrl+F outside a terminal, or just type a letter in the list):
   filters as you type, `#sidebar.searching` while it does. Words are matched case- and accent-insensitively
   ("da nang" finds "Đà Nẵng"); every word must be in the workspace's name, its sidebar folder's path, or the
   name of its folder on disk (not the whole path: "d" would match everything on D:). A folder matches by its
@@ -536,8 +543,8 @@ files, and going to one. What is listed, in which order and what matches is deci
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
   Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
-  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
-  other text fields),
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
+  find bar: `session.find()`; elsewhere search the sidebar; Ctrl+F too, outside terminals and other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.

@@ -1239,7 +1239,14 @@ function setSearch(text) {
   else dom.workspaceList.scrollTop = 0;
 }
 
-/** Ctrl+Shift+F: to the search box (showing the sidebar if it's hidden). */
+/** Ctrl+Shift+F: find in the output of the terminal that has the keyboard, or else search the sidebar. */
+function find(target) {
+  const pane = activeTab()?.panes.find((pane) => pane.session && pane.content.contains(target));
+  if (pane) pane.session.find();
+  else focusSearch();
+}
+
+/** To the search box (showing the sidebar if it's hidden). */
 function focusSearch({ selectAll = true } = {}) {
   if (state.sidebarHidden) toggleSidebar();
   dom.search.focus({ preventScroll: true });
@@ -3441,7 +3448,7 @@ function shortcutFor(event) {
       case 'O':
         return { once: true, run: () => openFolder() };
       case 'F':
-        return { once: true, run: () => focusSearch() };
+        return { once: true, run: () => find(event.target) };
       case 'B':
         return { once: true, run: toggleSidebar };
       case 'G':
@@ -3487,7 +3494,7 @@ function isReloadKey(event) {
 }
 
 function inTerminal(target) {
-  return target instanceof Element && target.closest('.terminal-pane') !== null;
+  return target instanceof Element && target.closest('.terminal-pane') !== null && !target.closest('.find-bar');
 }
 
 /** The Files view has its own find, and its editor uses Alt+Arrow. */
