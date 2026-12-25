@@ -1,6 +1,6 @@
 # Glossary
 
-The words CLI Workspaces uses for its own ideas. Use them in specs, tickets, test names, code and docs, and not the ones listed under _Avoid_. `/grill` adds to this page as terms get settled. It holds meanings only: how things work belongs in CLAUDE.md, and what a feature does in its spec.
+The words CLI Workspaces uses for its own ideas. Use them in specs, tickets, test names, code and docs, and not the ones listed under _Avoid_. Terms get added as they are settled, mostly in `/grill`; the `domain-modeling` skill says how. It holds meanings only: how things work belongs in CLAUDE.md, and what a feature does in its spec.
 
 ## Places
 

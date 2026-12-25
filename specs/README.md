@@ -13,14 +13,18 @@ How bigger changes to CLI Workspaces get built: agree on the behavior first, wri
 
 `/next` shows where every feature stands and which step is next.
 
-Four more work on their own, with or without a spec. Claude also uses them by itself when they fit:
+The rest work on their own, with or without a spec. Claude also uses them by itself when they fit, except the last, which you type:
 
 | Skill | What for |
 |---|---|
 | `/tdd <behavior>` | Any new behavior: a test that fails, the code that makes it pass, then the next one |
 | `/e2e <journey>` | A test that uses the real `cliws`, TUI or window the way a person does |
 | `/investigate <what goes wrong>` | Reproduces a bug and proves its cause. Changes nothing |
+| `/diagnosing-bugs <what goes wrong>` | A hard bug: only sometimes, only on one computer, slow, or back after a fix. Finds a check that shows it, for `/investigate` to go on with |
 | `/fix <what goes wrong>` | Finds the cause, writes a test that fails because of it, then fixes it |
+| `/domain-modeling <word or decision>` | Settles what a word means, or records why something is the way it is |
+| `/codebase-design <what>` | The shape of a module: what it offers, what it hides, where it lives, how it's tested |
+| `/improve-codebase-architecture [area]` | Finds the few places where the code's shape gets in the way, reports them with diagrams, and settles the one you pick |
 
 **Every new feature and every fix comes with a test.** A feature someone can use also gets an end-to-end one. `/build` writes them, `/audit` reports a missing one as a must-fix.
 
@@ -30,6 +34,7 @@ Run grill, spec and tickets in **one session**, so the later steps still have th
 
 - **A bug**: `/fix`. **A small change** with one obvious result: `/tdd`. Docs, CHANGELOG and `build.cmd check` still apply.
 - **Something that fits in one session** but has open questions: `/grill`, then `/build` straight away, no spec.
+- **Code that's hard to change or test**: `/improve-codebase-architecture`. The change you pick goes to `/build`, or through `/spec` when it's big.
 - **Anything bigger**, such as a milestone, a new panel, or a change in all three surfaces: the whole flow.
 
 ## Files
@@ -86,4 +91,4 @@ In a CLI that doesn't load Claude Code skills, ask it to follow the file, for ex
 
 ## Credits
 
-The flow, and the interview in `/grill`, are adapted from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, © 2026 Matt Pocock), rewritten for this repository.
+The flow, the interview in `/grill`, and the four skills about design, words and hard bugs are adapted from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, © 2026 Matt Pocock), rewritten for this repository.

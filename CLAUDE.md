@@ -88,8 +88,9 @@ an end-to-end test on each surface it's on. No exceptions for small ones; if som
 Bigger features are agreed on in writing before they're built. The user types the steps: `/grill` (settle the idea), `/spec`,
 `/tickets`, `/build <ticket>` (test-first, one ticket per session), then `/retro`; `/next` shows where things stand. `/audit`
 checks a diff against these rules and its spec. Small changes don't need the steps: use the `tdd` skill, `e2e` for end-to-end
-tests, `investigate` for a bug whose cause isn't known, and `fix` for a bug (it writes the failing test first). When to use it, and what each
-status means: `specs/README.md`.
+tests, `investigate` for a bug whose cause isn't known (`diagnosing-bugs` when it's hard to reproduce), and `fix` for a bug (it writes the
+failing test first). For the shape of a module use `codebase-design`, for words and decisions `domain-modeling`; the user types
+`/improve-codebase-architecture` to look for what to reshape. When to use the flow, and what each status means: `specs/README.md`.
 
 - Before changing something a spec covers, read `specs/<feature>/spec.md`. Don't build one that isn't `agreed`.
 - Use the words in `GLOSSARY.md`. Above all, a **folder** is a sidebar group and a **directory** is on disk.
@@ -173,7 +174,8 @@ docs/                    # the user guides it links to, one page per feature (in
 GLOSSARY.md              # the project's own words, and which ones to avoid
 specs/                   # specs and tickets of features being built, decisions, test seams. Not in docs/: that ships
                          #   to users in the zip and the installer
-.claude/skills/          # next, grill, spec, tickets, build, audit, retro; tdd, e2e, investigate, fix. Each has evals/
+.claude/skills/          # next, grill, spec, tickets, build, audit, retro; tdd, e2e, investigate, diagnosing-bugs, fix;
+                         #   codebase-design, domain-modeling, improve-codebase-architecture. Each has evals/
 .claude/evals/           # the runner for those evals
 CONTRIBUTING.md          # for contributors: the hard rules in short, build, checks, pull requests
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files

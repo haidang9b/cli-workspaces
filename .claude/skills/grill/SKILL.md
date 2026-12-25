@@ -59,8 +59,7 @@ Not a form to fill in. Skip what doesn't apply, but don't finish with one of the
 
 ## 5. Write down as you go
 
-- **A term gets settled** → add or fix it in `GLOSSARY.md` right away, in its format: what it is in one or two sentences, and the words to avoid.
-- **A decision that is hard to undo, and surprising without its reason, and had a real alternative** → offer a `specs/decisions/<slug>.md`: a title, the date, and one paragraph with the context, the choice, and why not the other one. All three must hold; most decisions belong only in the spec.
+When a term gets settled, or a decision may need its reason on file, call the Skill tool with `domain-modeling`. It has the format of both, and says which decisions deserve a file (few do). Write a term down right away, not at the end of the interview.
 
 ## 6. Finish
 

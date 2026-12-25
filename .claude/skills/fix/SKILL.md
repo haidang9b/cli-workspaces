@@ -24,4 +24,4 @@ argument-hint: "<what goes wrong, or the cause if known>"
 
 **Never** change what an existing test expects so that it passes, unless the test itself was wrong. In that case say so, and why.
 
-If the same bug survives two fixes, stop. The cause isn't what you think: go back to `investigate`, and tell the user.
+If the same bug survives two fixes, stop. The cause isn't what you think: tell the user, and call the Skill tool with `diagnosing-bugs`.

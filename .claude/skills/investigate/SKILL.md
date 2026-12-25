@@ -21,11 +21,11 @@ Until one command shows this exact symptom, don't read code to build theories. T
 3. The TUI in a PTY, as `tests/tui_e2e.rs` does it. The window, as `desktop/e2e/` does it.
 4. `CLIWS_LOG=debug`, then the log in `<CLIWS_HOME>/data/logs/`.
 
-It should be quick, give the same answer every time, and check the symptom itself, not just "it didn't crash". Something that fails only sometimes: run it in a loop until you know how often, and make that number go up.
+It should be quick, give the same answer every time, and check the symptom itself, not just "it didn't crash".
 
 Then make it **small**: take away config, steps and input one at a time, and keep what's needed for it to fail.
 
-**If you can't reproduce it, stop there.** Say what you tried, and what would help (a log, the config without private parts, the exact steps). Don't guess a cause.
+**If you can't reproduce it**, or it fails only sometimes, only on their computer, or it's about speed, call the Skill tool with `diagnosing-bugs`, and come back with the command it finds. If that finds none either, stop there and don't guess a cause.
 
 ## 3. Explain it
 
