@@ -47,6 +47,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
+| `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
@@ -304,7 +305,7 @@ down: its repeats would pick something in a menu that just opened, or answer the
 ```js
 export class TerminalSession {
   constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle,
-                closeLabel = 'Close tab' })
+                onOpenFile, closeLabel = 'Close tab' })
   setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (app.js calls show() first).
@@ -339,6 +340,11 @@ export class TerminalSession {
   browser's own paste reaches xterm's textarea and xterm pastes (bracketed when the program asked for it).
   Everything else → true. app.js handles its shortcuts in a capture-phase listener before xterm sees them.
 - Right-click in the pane: preventDefault; with a selection, copy and clear it.
+- Links (outputlinks.js): with Ctrl held, and only then, the line under the pointer goes to `api.outputLinks(dir, text)`,
+  which says what in it names a file (`src/files/output.rs`; the page never decides). One lookup at a time, for a line
+  that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; app.js opens it with `review.openFile`.
+  The press on a link is kept from the program and from the selection. Links a program makes itself (OSC 8) still do
+  nothing: `linkHandler`.
 - Copy: `navigator.clipboard.writeText`, falling back to `document.execCommand('copy')` with a temporary textarea.
 - After exit: show `.exit-bar` ("Process exited with code N" + Restart + Close tab). Restart → `restart()`;
   Close tab → `onCloseRequest()`. Enter in the terminal restarts; other input is ignored. Call `onExit(code)`.
@@ -349,7 +355,7 @@ export class TerminalSession {
 
 ## review.js
 
-`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), openFile(path), setDir, refresh, restore }`. app.js calls
+`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), openFile(dir, path, options), setDir, refresh, restore }`. app.js calls
 `setDir` with the folder the status bar follows, and `refresh` every 3 s and on window focus. `host` is what the
 panel needs from app.js (status messages, the Open menu, focus); the panel never sees a `TerminalSession`.
 

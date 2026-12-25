@@ -257,10 +257,10 @@ export class CodeView {
   }
 
   /**
-   * Show a document. `original`: null, or the text to compare it with. `line`: go there.
+   * Show a document. `original`: null, or the text to compare it with. `goTo`: { lineNumber, column } to go to.
    * Resolves to whether it's on show (another one may have been asked for meanwhile).
    */
-  async show(doc, { original = null, line = null } = {}) {
+  async show(doc, { original = null, goTo = null } = {}) {
     const seq = ++this.#seq;
     this.#monaco = await loadMonaco();
     if (seq !== this.#seq || doc.closed) return false;
@@ -309,9 +309,9 @@ export class CodeView {
       }
     }
     const editor = this.#current;
-    if (line !== null) {
-      editor.setPosition({ lineNumber: line, column: 1 });
-      editor.revealLineInCenter(line);
+    if (goTo) {
+      editor.setPosition(goTo);
+      editor.revealPositionInCenter(goTo);
     } else if (position && before.diff !== diff) {
       editor.setPosition(position);
       editor.revealPositionInCenterIfOutsideViewport(position);

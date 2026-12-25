@@ -221,6 +221,11 @@ export const api = {
    */
   fileSearch: (dir, { text, regex = false, matchCase = false, inside = '' }) =>
     invoke('file_search', { dir, query: { text, regex, matchCase, dir: inside } }),
+  /**
+   * The files that one line of a program's output names, for a program started in `dir`:
+   * [{ start, end, path, line, column }]. start / end: where in `text`, in UTF-16 units. line / column: or null.
+   */
+  outputLinks: (dir, text) => invoke('output_links', { dir, text }),
   /** The file in the last commit: { text } (null: not text), or null when it isn't in there. */
   fileCommitted: (dir, path) => invoke('file_committed', { dir, path }),
   /** The same as an ArrayBuffer, for pictures (empty when it isn't in there). */

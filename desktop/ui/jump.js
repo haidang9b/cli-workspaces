@@ -112,7 +112,7 @@ function createFileSearch({ find, changed }) {
  *   showTab(id)     go to it
  *   openWorkspace(name), openRecent(dir)   show the menu of what to run there
  *   findFiles(dir, text)   the search of the Files view: a promise of { files: [path], more }, the best match first
- *   openFile(path)  open one of the active tab's directory in Files
+ *   openFile(dir, path)    open one of them in Files
  *   dismissed()     nothing was picked
  * `refresh()`: a tab closed; call it so that the open box doesn't offer it anymore.
  */
@@ -164,7 +164,7 @@ export function createJump({ host }) {
     ];
   }
 
-  function filePlace(path) {
+  function filePlace(dir, path) {
     const name = path.split('/').pop();
     return {
       id: `file ${path}`,
@@ -172,16 +172,16 @@ export function createJump({ host }) {
       name,
       about: path === name ? [] : [path.slice(0, -name.length - 1)],
       icon: 'file',
-      go: () => host.openFile(path),
+      go: () => host.openFile(dir, path),
     };
   }
 
   /** The rows of the files that were found: the backend matched their whole path already. */
-  function fileRows(answer, words) {
+  function fileRows(dir, answer, words) {
     if (!answer) return [{ note: 'Looking for files…' }];
     if (answer.error) return [{ note: `The files can't be searched: ${answer.error}` }];
     const parts = words.flatMap((word) => word.split('/')).filter(Boolean); // each is marked where it is
-    const rows = answer.files.slice(0, FILES).map((path) => rowOf(filePlace(path), parts));
+    const rows = answer.files.slice(0, FILES).map((path) => rowOf(filePlace(dir, path), parts));
     if (answer.more || answer.files.length > FILES) rows.push({ note: 'There are more files. Type a little more to narrow it down.' });
     return rows;
   }
@@ -199,7 +199,7 @@ export function createJump({ host }) {
         const rows = all.filter((place) => !place.gone?.() && matches(place, words)).map((place) => rowOf(place, words));
         if (!tab || !host.hasTab(tab.id)) return rows;
         const path = text.trim().replaceAll('\\', '/');
-        return [...rows, ...fileRows(files.answerTo(path), searchWords(path))];
+        return [...rows, ...fileRows(tab.dir, files.answerTo(path), searchWords(path))];
       },
       opened: (again) => (redraw = again),
     });

@@ -14,8 +14,9 @@ Drag its left edge to resize it, or press **<>** to give it the whole width.
 - **Type in the box** (Ctrl+P while you're in Files) to list the files whose path matches, from every folder.
 - **From anywhere**, also from a terminal: **Ctrl+Shift+P**, a few letters of the name or the path, Enter. The box finds [tabs and workspaces](desktop-window.md) too; files come below them.
 - **Search in the files** with Ctrl+Enter or the **Text** switch. **Aa** matches case, **.\*** is for regular expressions, and *Find in this folder* in a folder's menu narrows it down. Click a result to open the file at that line.
+- **From the terminal:** Ctrl+click a path in its output, such as `src/main.rs:12:5`, `"main.py", line 12` or `main.ts(12,5)`, to open the file at that place. The path counts from the folder the terminal was started in, even after a `cd`, and the file has to be in there. Put a path with spaces in quotes. A CLI's login file is never a link.
 
-The searches leave out what git ignores.
+The box, the search and Ctrl+Shift+P leave out what git ignores.
 
 ## Tidy up
 

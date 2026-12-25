@@ -140,6 +140,7 @@ fn main() {
             files::file_allow,
             files::file_find,
             files::file_search,
+            files::output_links,
             files::file_committed,
             files::file_committed_bytes,
             files::file_blame,

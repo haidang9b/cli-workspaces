@@ -67,6 +67,10 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   the tab you're in, by parts of the name or the path: `tui render` finds
   `src/tui/render.rs`, and Enter opens it in Files. What git ignores and the
   CLIs' logins aren't listed.
+- **Open the file the output names.** Hold Ctrl and click a path in a terminal,
+  such as `src/main.rs:12`, and it opens in Files at that line. It works for
+  files in the folder the terminal was started in, and the keyboard stays in the
+  terminal. Without Ctrl, a click does what it always did.
 
 ## 0.2.4 (2026-12-25)
 

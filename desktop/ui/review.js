@@ -1266,8 +1266,9 @@ export function createReview({ root, api, host, fontSize }) {
       setView(view);
       toggle(true);
     },
-    /** Open a file in Files. `path` is from the directory on show (`setDir`). */
-    openFile(path, options) {
+    /** Open the file `path` of the directory `dir` in Files. `options`: like Documents.open. */
+    openFile(dir, path, options) {
+      setDir(dir); // the tab's; the panel may not have caught up with it yet
       setView('files');
       toggle(true);
       return filesView.open(path, options);

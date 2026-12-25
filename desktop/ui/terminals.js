@@ -8,6 +8,7 @@
 // for the answer, so onData is wired before any output can arrive).
 
 import { askFocus } from './focus.js';
+import { OutputLinks } from './outputlinks.js';
 
 /** Output newer than this many ms counts as "busy"; older unseen output as "waiting". */
 export const QUIET_MS = 1500;
@@ -90,10 +91,11 @@ export class TerminalSession {
    * @param {() => void} [options.onCloseRequest]           the close button in the exit bar
    * @param {string} [options.closeLabel]                   its text: 'Close tab' (default) or 'Close pane'
    * @param {(title: string) => void} [options.onTitle]     the program set its title ('' after a restart)
+   * @param {(file: object) => void} [options.onOpenFile]   Ctrl+click on a path: { path in `dir`, line, column }
    */
   constructor({
     api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null,
-    onExit, onCloseRequest, onTitle, closeLabel = 'Close tab',
+    onExit, onCloseRequest, onTitle, onOpenFile, closeLabel = 'Close tab',
   }) {
     this._api = api;
     this._pane = pane;
@@ -105,6 +107,7 @@ export class TerminalSession {
     this._onExit = onExit;
     this._onCloseRequest = onCloseRequest;
     this._onTitle = onTitle;
+    this._onOpenFile = onOpenFile;
     this._closeLabel = closeLabel;
 
     this._state = 'new';
@@ -349,6 +352,11 @@ export class TerminalSession {
    * 'busy': unseen output within the last QUIET_MS. 'seen': nothing new.
    * `now` is Date.now() (milliseconds since the epoch).
    */
+  /** { cols, rows } of the terminal, or null without one, for diagnostics. */
+  get size() {
+    return this._term && { cols: this._term.cols, rows: this._term.rows };
+  }
+
   /** The visible screen as plain text (trailing spaces trimmed), for diagnostics. */
   screenText() {
     const term = this._term;
@@ -459,6 +467,14 @@ export class TerminalSession {
       this._webgl = null;
       console.warn('WebGL renderer unavailable, using the DOM renderer', err);
     }
+
+    this._disposables.push(
+      new OutputLinks({
+        term,
+        find: (text) => this._api.outputLinks(this._dir, text),
+        open: ({ path, line, column }) => this._onOpenFile?.({ path, line, column }),
+      }),
+    );
 
     this._listen(this._pane, 'contextmenu', (event) => {
       event.preventDefault();

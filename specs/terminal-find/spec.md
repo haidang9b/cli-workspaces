@@ -1,10 +1,10 @@
 # Terminal find: search the output, and open what it names
 
-Status: draft
+Status: agreed
 Milestone: M3.5
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview.
 
 ## Problem
 
@@ -49,10 +49,22 @@ All in the **window**.
 | Tool files: read-only, or backup + merge + dry run | Not affected |
 | Git: a repository changes only on a click, nothing forced | Not affected |
 
+## Decisions
+
+- **Ctrl+Shift+F finds in the output when a terminal has the keyboard**, and stays the sidebar's search elsewhere (B1). It is Windows Terminal's key for find. With `jump` built first, the sidebar's search is missed less.
+- **Web addresses open only through the menu in B6.** They were left out on purpose before; seeing the whole address and picking keeps to that.
+
+Made while building ticket 02, and not asked about:
+
+- **A line is looked up only while Ctrl is held** and the pointer rests on it, not on every move. So output can't make the window look at the disk by itself, and a flood of it asks nothing.
+- **A path that leads elsewhere is refused by its text**, before the disk is looked at: on Windows a look at `\\server\share` already sends something to that server. The same goes for drives, devices such as `nul`, and names Windows would change.
+- **A full path in the directory counts** (B3), also written with another case, or without quotes when the directory has a space in its name. That is how compilers and stack traces print it.
+- **After Ctrl+click the keyboard stays in the terminal**, as after a click in the tree. Files saves by itself, so the next words of a prompt must not land in the file.
+
 ## Where it lives
 
-- `src/files/`: which parts of a line are paths of files in a directory, through `files::guard`. In the core, so that fast tests reach it.
-- `desktop/ui/terminals.js`: the bar, and a link provider. Its `linkHandler` does nothing on purpose today: "a program's output shouldn't open anything". B6 keeps to that, because the user picks.
+- `src/files/output.rs`: which parts of a line are paths of files in a directory, through `files::guard`. In the core, so that fast tests reach it.
+- `desktop/ui/outputlinks.js`: the link provider for xterm.js, and what Ctrl does. `desktop/ui/terminals.js`: the bar. Its `linkHandler` does nothing on purpose today: "a program's output shouldn't open anything". B6 keeps to that, because the user picks.
 - `desktop/ui/vendor/xterm/`: `@xterm/addon-search` (MIT), a plain file like the other addons.
 - Opening the browser: a command in `desktop/src/api.rs` that takes only `http` and `https`, without a new crate.
 
@@ -72,5 +84,4 @@ All in the **window**.
 
 ## Open questions
 
-1. **Which key for find?** Ctrl+Shift+F is the sidebar's search now, and Windows Terminal's find. → In a terminal it finds in the output, elsewhere it stays the sidebar's. With `jump` built first, the sidebar's search is missed less.
-2. **Web addresses at all?** They were left out on purpose. → Yes, through the menu in B6 only.
+None.

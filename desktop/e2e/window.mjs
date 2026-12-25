@@ -109,6 +109,7 @@ class Window {
   #pending = new Map();
   #waiters = new Map(); // event name -> resolve
   #watched = null; // the command `watchCalls` keeps
+  #held = 0; // 2 while Ctrl is held down
   /** What went wrong in the page: exceptions, console errors, things the CSP refused. */
   problems = [];
   /** The arguments of each call that `watchCalls` saw. */
@@ -259,7 +260,9 @@ class Window {
 
   /** Point at it, for what only shows under the pointer. */
   async hover(selector, text = '') {
-    await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    await this.#aim([selector, text], (at) =>
+      this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, modifiers: this.#held }),
+    );
   }
 
   /**
@@ -274,6 +277,49 @@ class Window {
       await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount });
       await holding?.();
       await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount });
+    }
+  }
+
+  /** Do `during` with Ctrl held down. */
+  async holdingCtrl(during) {
+    const key = { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17 };
+    this.#held = 2;
+    await this.#send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, modifiers: 2 });
+    try {
+      await during();
+    } finally {
+      this.#held = 0;
+      await this.#send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    }
+  }
+
+  /** Point at the last `text` on the screen of a terminal in the tab in front. Resolves to where that is. */
+  async pointAt(text, { pane = 0 } = {}) {
+    const at = await this.waitFor(
+      `${text} in the terminal`,
+      (text, pane) => {
+        const { screen, size } = window.cliws.tabs().find((tab) => tab.active).panes[pane];
+        const lines = screen.split('\n');
+        const row = lines.findLastIndex((line) => line.includes(text));
+        if (row < 0) return null;
+        const box = document.querySelectorAll('.tab-view:not([hidden]) .xterm-screen')[pane].getBoundingClientRect();
+        const column = lines[row].indexOf(text) + text.length / 2;
+        return { x: box.x + (column * box.width) / size.cols, y: box.y + ((row + 0.5) * box.height) / size.rows };
+      },
+      text,
+      pane,
+    );
+    await this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, modifiers: this.#held });
+    return at;
+  }
+
+  /** Click `text` in a terminal, as `pointAt` finds it. */
+  async clickOutput(text, { pane = 0, count = 1 } = {}) {
+    const at = await this.pointAt(text, { pane });
+    for (let clickCount = 1; clickCount <= count; clickCount++) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await this.#send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount, modifiers: this.#held });
+      }
     }
   }
 

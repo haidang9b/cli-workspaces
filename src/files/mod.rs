@@ -7,6 +7,7 @@
 //! and paths are never logged.
 
 mod guard;
+mod output;
 mod remove;
 mod search;
 mod table;
@@ -14,6 +15,7 @@ mod text;
 mod tree;
 
 pub use guard::Root;
+pub use output::{OutputLink, output_links};
 pub use remove::{remove, reveal};
 pub use search::{Found, FoundText, Query, TextFile, TextLine, find, search};
 pub use table::{Edit, TablePage, edit_table, read_table};

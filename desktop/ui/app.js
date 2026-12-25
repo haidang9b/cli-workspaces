@@ -228,7 +228,7 @@ const jump = createJump({
     },
     openRecent: (dir) => openRecent(dir, null),
     findFiles: (dir, text) => api.fileFind(dir, text),
-    openFile: (path) => review.openFile(path),
+    openFile: (dir, path) => review.openFile(dir, path),
     dismissed() {
       // The terminal that had the keyboard closed meanwhile.
       if (document.activeElement === document.body) focusTerminal();
@@ -2170,6 +2170,8 @@ async function startPane(pane, launch) {
       onExit: (code) => onPaneExit(pane, code),
       onCloseRequest: () => run(() => closePane(pane, { ask: false })),
       onTitle: (title) => onPaneTitle(pane, title),
+      // The keyboard stays in the terminal.
+      onOpenFile: ({ path, line, column }) => run(() => review.openFile(tab.target.dir, path, { line, column, focus: false })),
     });
   } catch (err) {
     failPane(pane, launch, err);
@@ -3656,6 +3658,7 @@ function exposeDiagnostics() {
               activity: paneActivity(pane, time),
               error: pane.error,
               screen: screenOf(pane),
+              size: pane.session?.size ?? null,
             })),
           };
         }),

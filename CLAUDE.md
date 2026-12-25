@@ -160,7 +160,8 @@ src/
                  #   testing.rs: throwaway repositories for tests
   files/         # the Files view: guard.rs (`Root`: what in a directory may be read or changed; no login files, nothing
                  #   outside), tree.rs (list, create, rename), text.rs (read, save with a stamp, line endings),
-                 #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal)
+                 #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal),
+                 #   output.rs (the files a line of a program's output names)
   state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders, the
                  #   window's tabs. Change it through `state::update`
   tabs.rs        # the window's tabs as remembered between runs, and what can come back of them. No program titles
@@ -224,8 +225,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
                  # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
-                 # tableview.js and their css, links.js), vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11;
-                 # all MIT, each with a README on how it was made)
+                 # tableview.js and their css, links.js), outputlinks.js (Ctrl+click on a path in the output),
+                 # vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11; all MIT, each with a README on how it was made)
 ```
 
 The app's own files (via `directories::BaseDirs`):
