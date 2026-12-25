@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{self, Adapter, ToolId};
 use crate::config::{Config, ConfigError, Profile, validate_profile_name};
 use crate::detect;
+use crate::history::{SavedSession, without_codes};
 use crate::paths::Paths;
 use crate::pty::SpawnSpec;
 use crate::workspaces;
@@ -224,6 +225,46 @@ pub fn plan(
     Ok(spec)
 }
 
+/// Work out how to go on with a saved session: its tool's own resume, in the
+/// directory it belongs to. `find` is the one of [`plan`]. The error says what
+/// is missing.
+pub fn resume_plan(
+    session: &SavedSession,
+    find: impl Fn(&dyn Adapter) -> Option<PathBuf>,
+) -> Result<LaunchSpec> {
+    let adapter = adapters::get(session.tool);
+    let name = adapter.display_name();
+    // An id is the name of a file, which can be anything.
+    ensure!(
+        is_plain_id(&session.id),
+        "{name} can't resume a saved session with the id {:?}",
+        session.id
+    );
+    let Some(args) = adapter.resume_spec(session) else {
+        bail!("CLI Workspaces can't resume this saved session of {name}")
+    };
+    let Some(dir) = &session.dir else {
+        bail!("{name}'s file doesn't say which folder on disk this saved session belongs to")
+    };
+    ensure!(
+        dir.is_absolute() && dir.is_dir(),
+        "the folder on disk this saved session belongs to isn't there anymore: {}",
+        without_codes(&dir.to_string_lossy())
+    );
+    let mut spec = plan(Some(session.tool), None, &args, find)?;
+    spec.cwd = Some(dir.clone());
+    Ok(spec)
+}
+
+/// Whether `id` can be an argument of any program: never taken for an option,
+/// and nothing `cmd.exe` acts on when the program is a batch file.
+fn is_plain_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Start the tool and wait for it. Returns its exit code.
 pub fn run(spec: &LaunchSpec) -> Result<i32> {
     if let Some(cwd) = &spec.cwd {
@@ -401,5 +442,92 @@ mod tests {
             .env
             .insert("ANTHROPIC_API_KEY".into(), "sk-ant-x".into());
         assert!(plan(None, Some(("work", &profile)), &[], found).is_err());
+    }
+
+    fn saved(id: &str, dir: Option<&Path>) -> SavedSession {
+        SavedSession {
+            tool: ToolId::Claude,
+            id: id.to_owned(),
+            name: Some("Fix the login test".to_owned()),
+            prompt: None,
+            dir: dir.map(Path::to_path_buf),
+            used: 0,
+            changed: 0,
+        }
+    }
+
+    #[test]
+    fn resuming_starts_the_tools_own_resume_in_the_sessions_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "0a000000-0000-4000-8000-000000000001";
+        let spec = resume_plan(&saved(id, Some(tmp.path())), found).unwrap();
+        assert_eq!(spec.tool, ToolId::Claude);
+        assert_eq!(spec.program, PathBuf::from("/bin/claude"));
+        assert_eq!(spec.args, ["--resume", id].map(OsString::from));
+        assert_eq!(spec.cwd.as_deref(), Some(tmp.path()));
+        assert_eq!((spec.profile, spec.env), (None, Vec::new()));
+    }
+
+    #[test]
+    fn resuming_says_which_directory_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("shop");
+        let refused = |dir: Option<&Path>| {
+            let err = resume_plan(&saved("0a1b", dir), found).unwrap_err();
+            err.to_string()
+        };
+        let err = refused(Some(&gone));
+        assert!(err.contains(&gone.display().to_string()), "{err}");
+        assert!(err.contains("isn't there anymore"), "{err}");
+        // A file there now isn't the directory either.
+        std::fs::write(&gone, "").unwrap();
+        assert!(refused(Some(&gone)).contains("isn't there anymore"));
+        // Never whatever directory cliws happens to be in.
+        assert!(refused(Some(Path::new("."))).contains("isn't there anymore"));
+        assert!(refused(None).contains("doesn't say"));
+        // What a tool saved can't control the terminal.
+        let err = refused(Some(&tmp.path().join("a\u{1b}[2Jb")));
+        assert!(err.contains("a[2Jb") && !err.contains('\u{1b}'), "{err:?}");
+    }
+
+    #[test]
+    fn resuming_says_which_cli_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = resume_plan(&saved("0a1b", Some(tmp.path())), |_| None).unwrap_err();
+        assert!(err.to_string().contains("claude isn't installed"), "{err}");
+    }
+
+    #[test]
+    fn resuming_is_refused_for_a_cli_that_has_no_way_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = SavedSession {
+            tool: ToolId::Codex,
+            ..saved("0a1b", Some(tmp.path()))
+        };
+        let err = resume_plan(&session, found).unwrap_err().to_string();
+        assert!(
+            err.contains("can't resume") && err.contains("Codex CLI"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_id_never_turns_into_an_option_or_a_command() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bad = [
+            "",
+            "-p",
+            "--dangerously-skip-permissions",
+            "a b",
+            "a&calc",
+            "a%PATH%",
+            "a\"b",
+            "../a",
+            "é",
+        ];
+        for id in bad {
+            let err = resume_plan(&saved(id, Some(tmp.path())), found).unwrap_err();
+            assert!(err.to_string().contains("can't resume"), "{id:?}: {err}");
+        }
     }
 }

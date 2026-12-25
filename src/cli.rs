@@ -1,5 +1,5 @@
 //! Command-line interface. Only commands that actually work are listed here;
-//! later milestones add `resume` and `sync`.
+//! a later milestone adds `sync`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -50,6 +50,8 @@ pub enum Command {
     /// List the conversations your CLIs saved, the most recently used first
     /// (Claude Code's for now)
     History(HistoryArgs),
+    /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
+    Resume(ResumeArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -72,6 +74,12 @@ pub struct HistoryArgs {
     /// Print them as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ResumeArgs {
+    /// Its id, or the start of it, as `cliws history` shows it
+    pub id: String,
 }
 
 #[derive(Debug, Args)]

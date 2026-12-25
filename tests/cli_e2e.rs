@@ -7,6 +7,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+use cli_workspaces::pty::{Event, Session, Size, SpawnSpec};
 
 struct Home {
     tmp: tempfile::TempDir,
@@ -27,25 +31,91 @@ impl Home {
         self.tmp.path().join(relative)
     }
 
-    /// Run `cliws <args>` in `projects/`.
-    fn cliws(&self, args: &[&str]) -> Ran {
-        // Our stubs come first; the rest of PATH is still needed for git.
+    /// What every run gets. PATH isn't in it.
+    fn env(&self) -> Vec<(String, OsString)> {
+        let env = |name: &str, value: OsString| (name.to_owned(), value);
+        vec![
+            env("CLIWS_HOME", self.path("cliws-home").into()),
+            env("CLIWS_LOG", "debug".into()),
+            // On Windows the home dir can't be moved, but Claude Code's can:
+            // no test sees the user's own sessions.
+            env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
+        ]
+    }
+
+    /// Our stubs come first; the rest of PATH is still needed for git.
+    fn search_path(&self) -> OsString {
         let mut search = vec![self.path("bin")];
         search.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
+        std::env::join_paths(search).unwrap()
+    }
+
+    /// Run `cliws <args>` in `projects/`.
+    fn cliws(&self, args: &[&str]) -> Ran {
+        self.cliws_finding(self.search_path(), args)
+    }
+
+    /// The same with another PATH.
+    fn cliws_finding(&self, search_path: OsString, args: &[&str]) -> Ran {
         let output = Command::new(env!("CARGO_BIN_EXE_cliws"))
             .args(args)
             .current_dir(self.path("projects"))
-            .env("CLIWS_HOME", self.path("cliws-home"))
-            .env("CLIWS_LOG", "debug")
-            // On Windows the home dir can't be moved, but Claude Code's can:
-            // no test sees the user's own sessions.
-            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
-            .env("PATH", std::env::join_paths(search).unwrap())
+            .envs(self.env())
+            .env("PATH", search_path)
             .output()
             .expect("start cliws");
         Ran::new(args, output)
+    }
+
+    /// The same in a terminal: wait for `question`, type `answer` and Enter.
+    /// `out` is what the screen shows at the end.
+    fn cliws_answering(&self, args: &[&str], question: &str, answer: &str) -> Ran {
+        const TIMEOUT: Duration = Duration::from_secs(30);
+        let mut env = self.env();
+        env.push(("PATH".to_owned(), self.search_path()));
+        let spec = SpawnSpec {
+            program: env!("CARGO_BIN_EXE_cliws").into(),
+            args: args.iter().map(OsString::from).collect(),
+            cwd: self.path("projects"),
+            env,
+        };
+        let (tx, rx) = mpsc::channel();
+        let mut session = Session::spawn(&spec, Size::new(30, 200), None, move |event| {
+            let _ = tx.send(event);
+        })
+        .expect("start cliws in a terminal");
+        let deadline = Instant::now() + TIMEOUT;
+        let mut answered = false;
+        let mut code = None;
+        // Once it's gone, until it has been quiet for a moment.
+        loop {
+            match rx.recv_timeout(Duration::from_millis(300)) {
+                Ok(Event::Output(bytes)) => session.feed(&bytes),
+                Ok(Event::Closed) | Err(_) if code.is_some() => break,
+                _ => {}
+            }
+            let screen = session.screen().contents();
+            if !answered && screen.contains(question) {
+                assert!(
+                    !screen.contains("args="),
+                    "started before the answer:\n{screen}"
+                );
+                session.send(format!("{answer}\r").into_bytes());
+                answered = true;
+            }
+            code = code.or_else(|| session.try_wait());
+            assert!(Instant::now() < deadline, "timed out; screen:\n{screen}");
+        }
+        let screen = session.screen().contents();
+        assert!(answered, "never asked {question:?}; screen:\n{screen}");
+        Ran {
+            what: format!("cliws {}, then {answer:?}", args.join(" ")),
+            code: code.map(|code| code as i32),
+            err: screen.clone(),
+            out: screen,
+        }
     }
 
     /// Put a program called `name` on PATH that prints its folder, one env var
@@ -135,6 +205,23 @@ impl Ran {
         self
     }
 
+    /// What the stub printed after `key`.
+    #[track_caller]
+    fn line(&self, key: &str) -> String {
+        let line = self.out.lines().find_map(|line| line.strip_prefix(key));
+        line.unwrap_or_else(|| panic!("no {key} in:\n{}\n{}", self.out, self.err))
+            .trim()
+            .to_owned()
+    }
+
+    #[track_caller]
+    fn started_nothing(self) -> Self {
+        for text in [&self.out, &self.err] {
+            assert!(!text.contains("args="), "{} started it:\n{text}", self.what);
+        }
+        self
+    }
+
     #[track_caller]
     fn refused(self, why: &str) -> Self {
         assert_eq!(self.code, Some(1), "{} should be refused", self.what);
@@ -215,18 +302,10 @@ fn run_starts_the_real_program_with_the_profile_and_passes_its_exit_code() {
         "the program's own exit code\n{}",
         ran.err
     );
-    let line = |key: &str| {
-        ran.out
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .unwrap_or_else(|| panic!("no {key} in:\n{}", ran.out))
-            .trim()
-            .to_owned()
-    };
-    assert_same_dir(&line("cwd="), &home.path("projects/api"));
-    assert_eq!(line("greeting="), "hello");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+    assert_eq!(ran.line("greeting="), "hello");
     // The profile's arguments first, then the user's. cmd keeps the quotes.
-    assert_eq!(line("args=").replace('"', ""), "--verbose --resume a b");
+    assert_eq!(ran.line("args=").replace('"', ""), "--verbose --resume a b");
 }
 
 #[test]
@@ -383,6 +462,105 @@ fn the_newest_20_saved_sessions_are_shown() {
         "{list}"
     );
     assert!(list.contains("20 of 21 saved sessions"), "{list}");
+}
+
+/// As if `file` was last written to `seconds` ago.
+fn written_ago(file: &Path, seconds: u64) {
+    let file = std::fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[test]
+fn a_saved_session_is_resumed_in_its_directory_by_the_start_of_its_id() {
+    let home = Home::new();
+    home.stub("claude");
+    for (id, dir, title) in [
+        ("3f2a1111-aaaa", "api", "Fix the login"),
+        ("3f2a1111-bbbb", "docs", "Write the guide"),
+        ("7d1f0c52-cccc", "docs", "Trang Đà Nẵng"),
+        ("--version", "api", "Not an id"),
+    ] {
+        let file = home.saved_session(id, dir, "hello there", title, 1);
+        written_ago(&file, 61);
+    }
+    let there = everything_in(&home.path("claude"));
+
+    let ran = home.cliws(&["resume", "7d1f"]);
+    assert_eq!(
+        ran.code,
+        Some(7),
+        "the program's own exit code\n{}",
+        ran.err
+    );
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/docs"));
+    assert_eq!(ran.line("args="), "--resume 7d1f0c52-cccc");
+    let ran = home.cliws(&["resume", "3f2a1111-aaaa"]);
+    assert_eq!(ran.line("args="), "--resume 3f2a1111-aaaa");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+
+    // Several: which ones, with ids long enough to tell them apart.
+    let ran = home
+        .cliws(&["resume", "3f2a"])
+        .refused("2 saved sessions have an id that starts with \"3f2a\"")
+        .started_nothing();
+    for text in ["3f2a1111-aaaa", "Fix the login", "3f2a1111-bbbb", "docs"] {
+        assert!(ran.err.contains(text), "no {text} in:\n{}", ran.err);
+    }
+    assert!(!ran.err.contains("7d1f"), "{}", ran.err);
+
+    // Only what's in the list, and never as an option.
+    for id in ["9", "aaaa", ""] {
+        home.cliws(&["resume", id])
+            .refused("no saved session has an id that starts with")
+            .started_nothing();
+    }
+    home.cliws(&["resume", "--", "--version"])
+        .refused("can't resume a saved session with the id \"--version\"")
+        .started_nothing();
+
+    // What it needs is gone.
+    let only_stubs = home.path("bin").into_os_string();
+    std::fs::remove_dir_all(home.path("projects/docs")).unwrap();
+    home.cliws(&["resume", "7d1f"])
+        .refused(&home.path("projects").join("docs").display().to_string())
+        .started_nothing();
+    std::fs::remove_dir_all(home.path("bin")).unwrap();
+    home.cliws_finding(only_stubs, &["resume", "3f2a1111-a"])
+        .refused("claude isn't installed");
+
+    assert_eq!(everything_in(&home.path("claude")), there);
+    let written = home.everything_written();
+    for text in ["login", "guide", "Nẵng", "hello there"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_session_that_may_still_be_running_is_asked_about_first() {
+    let home = Home::new();
+    home.stub("claude");
+    let file = home.saved_session("3f2a1111-aaaa", "api", "hello", "Fix the login", 1);
+    let just_now = || written_ago(&file, 5);
+
+    just_now();
+    home.cliws(&["resume", "3f2a"])
+        .refused("may still be running")
+        .started_nothing();
+
+    let question = "Resume it anyway? [y/N]";
+    just_now();
+    let ran = home.cliws_answering(&["resume", "3f2a"], question, "");
+    assert!(ran.out.contains("Fix the login"), "{}", ran.out);
+    ran.refused("nothing was started").started_nothing();
+
+    just_now();
+    let ran = home.cliws_answering(&["resume", "3f2a"], question, "y");
+    assert_eq!(ran.code, Some(7), "{}", ran.out);
+    assert_eq!(ran.line("args="), "--resume 3f2a1111-aaaa");
 }
 
 /// The paths of all there is in a directory.

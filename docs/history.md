@@ -2,7 +2,7 @@
 
 # Saved sessions
 
-The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it. For now it knows **Claude Code's**; the other CLIs, and resuming one from here, come next.
+The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. For now they know **Claude Code's**; the other CLIs come next.
 
 ```cmd
 cliws history                        :: the newest 20
@@ -10,6 +10,7 @@ cliws history login test             :: only those with both words
 cliws history --project .            :: only this folder on disk (and what is inside it)
 cliws history -n 100                 :: more of them
 cliws history --tool claude --json   :: for scripts
+cliws resume 7d1f                    :: go on with the one whose id starts like that
 ```
 
 ```
@@ -29,6 +30,14 @@ Each line has the CLI, the start of the saved session's id, when it was last use
 - **Long ones**: only the start and the end of a file are read. When your first prompt is very long, such as one with a big picture in it, the saved session may show its id and not be found by that prompt.
 - **How long they're kept** is up to the CLI. Claude Code deletes old ones after 30 days, unless you change `cleanupPeriodDays` in its settings.
 
-To go on with one of Claude Code's, use its id: `claude --resume <id>`. `--json` prints the whole id.
+## Going on with one
+
+`cliws resume 7d1f` starts Claude Code's own resume (`claude --resume <id>`) in the folder on disk the saved session belongs to, wherever you are now. The CLI gets this terminal to itself, and when it exits, `cliws` exits with the same code.
+
+- **The start of the id** is enough, as `cliws history` shows it. When several start like that, it lists them with their whole ids and starts nothing.
+- **It says what's missing**, and starts nothing, when that folder on disk is gone, the CLI isn't on your PATH, or the CLI can't resume that saved session.
+- **One that changed less than a minute ago** may still be running in another terminal, and two at once would write to the same file. So it asks first; only `y` or `yes` goes on. In a script, where nobody can answer, it starts nothing.
+
+## What it does with the CLIs' files
 
 **It only reads.** The CLIs' files are never changed, moved or locked, and nothing in them is copied into CLI Workspaces' own files. Lines and files it can't read are skipped; with `CLIWS_LOG=debug` the [log](configuration.md) names those files. The very first time can take a few seconds, because Windows checks every file for viruses when it's first opened.

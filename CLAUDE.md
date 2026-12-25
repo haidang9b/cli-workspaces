@@ -15,7 +15,7 @@ Guidance for Claude Code when working in this repository.
    **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
-4. **Session history** (in progress: `cliws history` lists Claude Code's): list the **saved sessions** of every CLI, search them, and resume one from a single place.
+4. **Session history** (in progress: `cliws history` lists Claude Code's, `cliws resume` goes on with one): list the **saved sessions** of every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
@@ -115,8 +115,8 @@ cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
 cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; Claude Code's so far
+cliws resume <id>                     # the CLI's own resume, in the saved session's directory; the start of an id is enough
 # planned
-cliws resume <session-id>             # M3
 cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
 ```
 
@@ -170,7 +170,7 @@ src/
                  # activity.rs: the waiting-for-input heuristic
   history/       # saved sessions. mod.rs: SavedSession (its title), list (order, read_all: several files at once), Filter,
                  #   `cliws history`. ends.rs: only the start and end of a file. How a CLI saves them is in its adapter.
-                 #   Resuming comes with M3's next tickets
+                 #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
@@ -235,7 +235,7 @@ pub trait Adapter {
     fn render_instructions(&self, shared: &str) -> FileEdit;        // for sync
     fn render_mcp(&self, servers: &[McpServer]) -> FileEdit;        // for sync
     fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
-    fn resume_spec(&self, session: &SavedSession) -> LaunchSpec;
+    fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>>;  // arguments; None: it can't
     fn idle_hint(&self, screen: &vt100::Screen) -> bool;           // "waiting for input?"
 }
 ```

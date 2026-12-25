@@ -6,6 +6,7 @@
 //! here: what a saved session is called, order, filters, and the command.
 
 mod ends;
+mod resume;
 
 use std::fmt::Write as _;
 use std::io;
@@ -26,9 +27,12 @@ use crate::state::{ago, now};
 use crate::term::{pad, truncate};
 
 pub use ends::Ends;
+pub use resume::{cmd as resume_cmd, matching};
 
 /// How many files are read at once.
 const READERS: usize = 16;
+/// For how many seconds after a change a program may still have it open.
+const MAY_BE_RUNNING: u64 = 60;
 
 /// One conversation a tool saved, as its adapter found it.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +47,9 @@ pub struct SavedSession {
     pub dir: Option<PathBuf>,
     /// When it was last used, in seconds since the Unix epoch.
     pub used: u64,
+    /// When its file last changed: later than `used` when the tool wrote
+    /// something else to it, such as its state on exit.
+    pub changed: u64,
 }
 
 impl SavedSession {
@@ -54,6 +61,12 @@ impl SavedSession {
             .map(|text| first_line(text))
             .find(|line| !line.is_empty())
             .unwrap_or_else(|| without_codes(&self.id))
+    }
+
+    /// Whether some program may still have it open. A guess: it changed only
+    /// just now. Two at once would write to the same file.
+    pub fn may_be_running(&self, now: u64) -> bool {
+        now.saturating_sub(self.changed) < MAY_BE_RUNNING
     }
 }
 
@@ -71,7 +84,7 @@ fn first_line(text: &str) -> String {
 
 /// Safe to print: a tool's file can hold anything, and so can its name.
 /// Escape codes in them must not reach the terminal.
-fn without_codes(text: &str) -> String {
+pub(crate) fn without_codes(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
@@ -262,14 +275,19 @@ const TITLE_MAX: usize = 60;
 /// How much of an id is shown.
 const ID_SHOWN: usize = 8;
 
-fn render(shown: &[SavedSession], total: usize, now: u64) -> String {
+/// A line for each, in columns, with the first `id_shown` characters of its id.
+fn table<'a>(
+    shown: impl IntoIterator<Item = &'a SavedSession>,
+    id_shown: usize,
+    now: u64,
+) -> String {
     let rows: Vec<[String; 5]> = shown
-        .iter()
+        .into_iter()
         .map(|session| {
             let dir = session.dir.as_deref().unwrap_or(Path::new(""));
             [
                 session.tool.to_string(),
-                without_codes(&session.id).chars().take(ID_SHOWN).collect(),
+                without_codes(&session.id).chars().take(id_shown).collect(),
                 ago(Some(session.used), now),
                 truncate(&session.title(), TITLE_MAX),
                 without_codes(&dir.to_string_lossy()),
@@ -291,6 +309,11 @@ fn render(shown: &[SavedSession], total: usize, now: u64) -> String {
             .collect();
         let _ = writeln!(out, "{}", cells.join("  ").trim_end());
     }
+    out
+}
+
+fn render(shown: &[SavedSession], total: usize, now: u64) -> String {
+    let mut out = table(shown, ID_SHOWN, now);
     let sessions = if total == 1 {
         "saved session"
     } else {
@@ -319,6 +342,7 @@ mod tests {
             prompt: (!prompt.is_empty()).then(|| prompt.to_owned()),
             dir: Some(dir.into()),
             used: 0,
+            changed: 0,
         }
     }
 
@@ -429,5 +453,20 @@ mod tests {
             Ok(Some(session(id, "", "hi", "/")))
         });
         assert_eq!(found.len(), 20);
+    }
+
+    #[test]
+    fn one_that_changed_less_than_a_minute_ago_may_be_running() {
+        let changed = |changed: u64| {
+            let session = SavedSession {
+                changed,
+                ..session("1", "", "hi", "/")
+            };
+            session.may_be_running(100_000)
+        };
+        assert!(changed(100_000));
+        assert!(changed(99_941));
+        assert!(!changed(99_940));
+        assert!(changed(100_500), "a clock that was set back says nothing");
     }
 }

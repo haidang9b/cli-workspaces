@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,11 @@ impl Adapter for Claude {
 
     fn lists_saved_sessions(&self) -> bool {
         true
+    }
+
+    /// It looks for the id among those of the directory it's started in first.
+    fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>> {
+        Some(vec!["--resume".into(), session.id.clone().into()])
     }
 }
 
@@ -192,6 +198,7 @@ fn read_session(file: &Path) -> io::Result<Option<SavedSession>> {
             .iter()
             .find_map(|record| seconds(record.timestamp.as_deref()?))
             .unwrap_or(ends.modified),
+        changed: ends.modified,
     }))
 }
 
@@ -447,6 +454,18 @@ mod tests {
         let file = std::fs::File::options().write(true).open(file).unwrap();
         file.set_modified(std::time::UNIX_EPOCH + hour).unwrap();
         assert_eq!(saved.only().used, 1_772_362_800, "the file's own date");
+    }
+
+    #[test]
+    fn it_changed_when_its_file_did_also_after_the_last_message() {
+        let saved = Saved::new();
+        let file = saved.file("D--code-shop-api", ID, TITLED);
+        let written = std::time::Duration::from_secs(1_772_362_800);
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + written).unwrap();
+        let session = saved.only();
+        assert_eq!(session.used, 1_772_359_220);
+        assert_eq!(session.changed, 1_772_362_800);
     }
 
     #[test]

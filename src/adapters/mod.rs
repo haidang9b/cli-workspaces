@@ -9,6 +9,7 @@ mod codex;
 mod copilot;
 mod gemini;
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -127,6 +128,12 @@ pub trait Adapter: Send + Sync {
     /// Whether `saved_sessions` knows how this tool saves them.
     fn lists_saved_sessions(&self) -> bool {
         false
+    }
+
+    /// The arguments that make this tool go on with `session`, started in its
+    /// directory. `None` when it can't, or we don't know how.
+    fn resume_spec(&self, _session: &SavedSession) -> Option<Vec<OsString>> {
+        None
     }
 }
 

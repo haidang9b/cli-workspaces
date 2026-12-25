@@ -18,8 +18,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 - **Find a past conversation**: `cliws history` lists the sessions Claude Code
   saved, the most recently used first, with title, age and folder on disk.
   Add words to search titles, first prompts and paths, `--project .` for one
-  folder on disk, or `--json` for scripts. It only reads. The other CLIs, and resuming one
-  from here, come next. Guide: `docs/history.md`.
+  folder on disk, or `--json` for scripts. It only reads. The other CLIs come
+  next. Guide: `docs/history.md`.
+- **Go on with one**: `cliws resume 7d1f` starts Claude Code's own resume in the
+  folder on disk that conversation belongs to, wherever you are. The start of
+  its id is enough. When something is missing, it says what and starts nothing,
+  and it asks first when the conversation may still be running somewhere.
 
 ## 0.2.4 (2026-12-25)
 

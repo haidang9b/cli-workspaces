@@ -166,6 +166,7 @@ fn real_main() -> Result<i32> {
                 json: args.json,
             },
         )?,
+        Command::Resume(args) => return history::resume_cmd(&paths, &args.id),
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
     Ok(0)
