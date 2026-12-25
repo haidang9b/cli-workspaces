@@ -43,6 +43,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   ends, Enter runs it again. Tokens and options like `--api-key` are refused.
   So are the CLIs themselves, which have profiles. Once you've saved one, 0.2.4
   and older can't read `config.toml` anymore.
+- **The conversations of your profiles are in the list too.** Those of a
+  profile with its own config folder are marked with it, such as `claude:work`,
+  and `cliws resume` goes on with that profile. When several profiles share the
+  folder it doesn't choose for you: it shows the command for each. Without a
+  profile, resuming also works when your own `CLAUDE_CONFIG_DIR` is a relative
+  path.
 
 ## 0.2.4 (2026-12-25)
 

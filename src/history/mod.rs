@@ -6,6 +6,7 @@
 //! here: what a saved session is called, order, filters, and the command.
 
 mod ends;
+mod places;
 mod resume;
 
 use std::fmt::Write as _;
@@ -21,12 +22,15 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use unicode_width::UnicodeWidthStr;
 
-use crate::adapters::{self, Adapter, ToolId};
+use crate::adapters::{self, ToolId};
+use crate::config::Config;
 use crate::paths::{Paths, comparable, comparable_as_is};
 use crate::state::{ago, now};
 use crate::term::{pad, truncate};
+use places::places;
 
 pub use ends::Ends;
+pub use places::Start;
 pub use resume::{cmd as resume_cmd, matching};
 
 /// How many files are read at once.
@@ -50,6 +54,9 @@ pub struct SavedSession {
     /// When its file last changed: later than `used` when the tool wrote
     /// something else to it, such as its state on exit.
     pub changed: u64,
+    /// The ways to start the tool that find it again. [`list`] fills them in:
+    /// they depend on the config dir, which means nothing to an adapter.
+    pub starts: Vec<Start>,
 }
 
 impl SavedSession {
@@ -61,6 +68,25 @@ impl SavedSession {
             .map(|text| first_line(text))
             .find(|line| !line.is_empty())
             .unwrap_or_else(|| without_codes(&self.id))
+    }
+
+    /// What it's marked with: the ways to start its tool that find it again,
+    /// such as `claude` or `claude:work`.
+    pub fn label(&self) -> String {
+        if self.starts.is_empty() {
+            return self.tool.to_string();
+        }
+        let labels: Vec<String> = self.starts.iter().map(|s| s.label(self.tool)).collect();
+        labels.join(", ")
+    }
+
+    /// The profiles whose config dir it's in, by name.
+    pub fn profiles(&self) -> impl Iterator<Item = &str> {
+        let profiles = self
+            .starts
+            .iter()
+            .filter_map(|start| start.profile.as_ref());
+        profiles.map(|(name, _)| name.as_str())
     }
 
     /// Whether some program may still have it open. A guess: it changed only
@@ -88,13 +114,33 @@ pub(crate) fn without_codes(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// The saved sessions of every tool, or of `tool`, the most recently used first.
+/// The saved sessions of every tool, or of `tool`, the most recently used
+/// first: those in the tools' usual places and in the config dirs of profiles.
+/// Without a config that can be read, only the former.
 pub fn list(paths: &Paths, tool: Option<ToolId>) -> Vec<SavedSession> {
-    let mut all: Vec<SavedSession> = adapters::all()
-        .iter()
-        .filter(|adapter| tool.is_none_or(|tool| tool == adapter.id()))
-        .flat_map(|adapter| adapter.saved_sessions(&usual_dir(paths, adapter.as_ref())))
-        .collect();
+    let config = Config::load(&paths.config_file()).unwrap_or_else(|_| {
+        // Not why: the message quotes the config.
+        tracing::warn!("the config can't be read: leaving out the saved sessions of profiles");
+        Config::default()
+    });
+    list_with(paths, &config, tool)
+}
+
+/// The same with a config that was read already.
+pub fn list_with(paths: &Paths, config: &Config, tool: Option<ToolId>) -> Vec<SavedSession> {
+    let mut all = Vec::new();
+    for adapter in adapters::all() {
+        if tool.is_some_and(|tool| tool != adapter.id()) {
+            continue;
+        }
+        for place in places(paths, config, adapter.as_ref()) {
+            let mut found = adapter.saved_sessions(&place.dir);
+            for session in &mut found {
+                session.starts.clone_from(&place.starts);
+            }
+            all.append(&mut found);
+        }
+    }
     all.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.id.cmp(&b.id)));
     all
 }
@@ -133,18 +179,6 @@ pub fn read_all(
             .flatten()
             .collect()
     })
-}
-
-/// The config dir a tool uses when it's started without a profile.
-fn usual_dir(paths: &Paths, adapter: &dyn Adapter) -> PathBuf {
-    paths
-        .tool_dirs
-        .iter()
-        .find(|(tool, _)| *tool == adapter.id())
-        .map_or_else(
-            || paths.in_home(adapter.config_dir_name()),
-            |(_, dir)| dir.clone(),
-        )
 }
 
 /// Which saved sessions to show.
@@ -216,7 +250,8 @@ pub fn cmd(paths: &Paths, options: &Options) -> Result<()> {
     }
     let project = options.project.as_ref().map(|dir| paths.cwd.join(dir));
     let filter = Filter::new(&options.query, project.as_deref());
-    let found: Vec<SavedSession> = list(paths, options.tool)
+    let config = Config::load(&paths.config_file())?;
+    let found: Vec<SavedSession> = list_with(paths, &config, options.tool)
         .into_iter()
         .filter(|session| filter.matches(session))
         .collect();
@@ -256,6 +291,8 @@ struct Row<'a> {
     dir: Option<&'a Path>,
     /// Seconds since the Unix epoch.
     used: u64,
+    /// Those whose config dir it's in. None: only the usual place.
+    profiles: Vec<&'a str>,
 }
 
 impl<'a> From<&'a SavedSession> for Row<'a> {
@@ -266,6 +303,7 @@ impl<'a> From<&'a SavedSession> for Row<'a> {
             title: session.title(),
             dir: session.dir.as_deref(),
             used: session.used,
+            profiles: session.profiles().collect(),
         }
     }
 }
@@ -286,7 +324,7 @@ fn table<'a>(
         .map(|session| {
             let dir = session.dir.as_deref().unwrap_or(Path::new(""));
             [
-                session.tool.to_string(),
+                session.label(),
                 without_codes(&session.id).chars().take(id_shown).collect(),
                 ago(Some(session.used), now),
                 truncate(&session.title(), TITLE_MAX),
@@ -343,6 +381,7 @@ mod tests {
             dir: Some(dir.into()),
             used: 0,
             changed: 0,
+            starts: Vec::new(),
         }
     }
 

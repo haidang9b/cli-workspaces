@@ -199,6 +199,7 @@ fn read_session(file: &Path) -> io::Result<Option<SavedSession>> {
             .find_map(|record| seconds(record.timestamp.as_deref()?))
             .unwrap_or(ends.modified),
         changed: ends.modified,
+        starts: Vec::new(),
     }))
 }
 

@@ -576,6 +576,17 @@ impl Profile {
         own.chain(set).collect()
     }
 
+    /// The one of [`Profile::tool_dirs`] that its own tool uses: `config_dir`
+    /// is set last, so it wins over `env`. `None`: the same as without a profile.
+    pub fn own_tool_dir(&self) -> Option<&Path> {
+        let from_env = || {
+            let mut dirs = self.tool_dirs().into_iter().rev();
+            dirs.find(|(tool, _)| *tool == self.tool)
+                .map(|(_, dir)| dir)
+        };
+        self.config_dir.as_deref().or_else(from_env)
+    }
+
     /// Enforce the account-safety rules from CLAUDE.md on one profile.
     pub fn validate(&self, name: &str) -> Result<(), ConfigError> {
         validate_profile_name(name)?;

@@ -7,7 +7,8 @@ use std::io::{self, IsTerminal, Write};
 
 use anyhow::{Result, bail, ensure};
 
-use super::{SavedSession, list, table};
+use super::{SavedSession, list_with, table};
+use crate::config::Config;
 use crate::paths::Paths;
 use crate::state::now;
 use crate::{detect, launcher};
@@ -29,7 +30,8 @@ pub fn matching<'a>(all: &'a [SavedSession], id: &str) -> Vec<&'a SavedSession> 
 
 /// `cliws resume <id>`
 pub fn cmd(paths: &Paths, id: &str) -> Result<i32> {
-    let all = list(paths, None);
+    let config = Config::load(&paths.config_file())?;
+    let all = list_with(paths, &config, None);
     let found = matching(&all, id);
     let session = match found[..] {
         [] => {
@@ -76,10 +78,20 @@ fn is_yes(answer: &str) -> bool {
 /// What to say when `id` fits several: which ones, with their whole ids.
 fn which_one(found: &[&SavedSession], id: &str, now: u64) -> String {
     let count = found.len();
-    let why = if found.iter().all(|session| session.id == id) {
+    let copies = found.windows(2).all(|two| two[0].id == two[1].id);
+    let why = if let (Some(first), true) = (found.first(), copies) {
+        let of_a_profile = found
+            .iter()
+            .any(|session| session.profiles().next().is_some());
+        let with_it = if of_a_profile {
+            " (`cliws run -p <profile>` starts it with the profile shown)"
+        } else {
+            ""
+        };
         format!(
-            "{count} saved sessions have the id {id:?}. Resume the one you mean with its own \
-             CLI, in its folder on disk:"
+            "{count} saved sessions have the id {:?}. Resume the one you mean with its own \
+             CLI, in its folder on disk{with_it}:",
+            first.id
         )
     } else {
         format!("{count} saved sessions have an id that starts with {id:?}. Type more of it:")
@@ -92,6 +104,8 @@ fn which_one(found: &[&SavedSession], id: &str, now: u64) -> String {
 mod tests {
     use super::*;
     use crate::adapters::ToolId;
+    use crate::config::Profile;
+    use crate::history::Start;
 
     fn session(id: &str) -> SavedSession {
         SavedSession {
@@ -102,6 +116,7 @@ mod tests {
             dir: None,
             used: 0,
             changed: 0,
+            starts: Vec::new(),
         }
     }
 
@@ -136,6 +151,27 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("more of it"), "{text}");
+    }
+
+    #[test]
+    fn copies_in_the_config_dirs_of_profiles_are_told_apart_by_profile() {
+        // As after copying ~/.claude to start a profile with it.
+        let copy = |profile: Option<&str>| SavedSession {
+            starts: vec![Start {
+                profile: profile.map(|name| (name.to_owned(), Profile::new(ToolId::Claude))),
+                config_dir: None,
+            }],
+            ..session("5e1f")
+        };
+        let copies = [copy(None), copy(Some("work"))];
+        let copies: Vec<_> = copies.iter().collect();
+        for typed in ["5e", "5e1f"] {
+            let text = which_one(&copies, typed, 0);
+            assert!(text.contains("have the id \"5e1f\""), "{text}");
+            assert!(text.contains("cliws run -p <profile>"), "{text}");
+            assert!(text.contains("\nclaude       5e1f"), "{text}");
+            assert!(text.contains("\nclaude:work  5e1f"), "{text}");
+        }
     }
 
     #[test]

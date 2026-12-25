@@ -116,7 +116,7 @@ cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
 cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; Claude Code's so far
-cliws resume <id>                     # the CLI's own resume, in the saved session's directory; the start of an id is enough
+cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
 # planned
 cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
 ```
@@ -174,6 +174,8 @@ src/
                  # activity.rs: the waiting-for-input heuristic
   history/       # saved sessions. mod.rs: SavedSession (its title), list (order, read_all: several files at once), Filter,
                  #   `cliws history`. ends.rs: only the start and end of a file. How a CLI saves them is in its adapter.
+                 #   places.rs: which config dirs to look in, and how the tool is started to use each (`Start`: a profile
+                 #   or none; several that share one are never chosen between)
                  #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.

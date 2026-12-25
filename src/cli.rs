@@ -51,6 +51,7 @@ pub enum Command {
     /// (Claude Code's for now)
     History(HistoryArgs),
     /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
+    /// and with its profile
     Resume(ResumeArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]

@@ -54,16 +54,22 @@ impl Home {
 
     /// Run `cliws <args>` in `projects/`.
     fn cliws(&self, args: &[&str]) -> Ran {
-        self.cliws_finding(self.search_path(), args)
+        self.cliws_with("PATH", self.search_path(), args)
     }
 
     /// The same with another PATH.
     fn cliws_finding(&self, search_path: OsString, args: &[&str]) -> Ran {
+        self.cliws_with("PATH", search_path, args)
+    }
+
+    /// The same with another value for one variable.
+    fn cliws_with(&self, name: &str, value: OsString, args: &[&str]) -> Ran {
         let output = Command::new(env!("CARGO_BIN_EXE_cliws"))
             .args(args)
             .current_dir(self.path("projects"))
             .envs(self.env())
-            .env("PATH", search_path)
+            .env("PATH", self.search_path())
+            .env(name, value)
             .output()
             .expect("start cliws");
         Ran::new(args, output)
@@ -118,18 +124,18 @@ impl Home {
         }
     }
 
-    /// Put a program called `name` on PATH that prints its folder, one env var
+    /// Put a program called `name` on PATH that prints its folder, two env vars
     /// and its arguments, then exits with 7.
     fn stub(&self, name: &str) {
         let (file, script) = if cfg!(windows) {
             (
                 format!("{name}.cmd"),
-                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho args=%*\r\nexit /b 7\r\n",
+                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho args=%*\r\nexit /b 7\r\n",
             )
         } else {
             (
                 name.to_owned(),
-                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"args=$*\"\nexit 7\n",
+                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"args=$*\"\nexit 7\n",
             )
         };
         let path = self.path("bin").join(file);
@@ -143,7 +149,20 @@ impl Home {
 
     /// A conversation as Claude Code saves it, about `prompt`, in `projects/<dir>`.
     fn saved_session(&self, id: &str, dir: &str, prompt: &str, title: &str, day: u32) -> PathBuf {
-        let project = self.path("claude/projects").join(dir);
+        self.saved_session_in("claude", id, dir, prompt, title, day)
+    }
+
+    /// The same in another config directory.
+    fn saved_session_in(
+        &self,
+        config_dir: &str,
+        id: &str,
+        dir: &str,
+        prompt: &str,
+        title: &str,
+        day: u32,
+    ) -> PathBuf {
+        let project = self.path(config_dir).join("projects").join(dir);
         std::fs::create_dir_all(&project).unwrap();
         let cwd = self.path("projects").join(dir);
         let lines = [
@@ -410,6 +429,7 @@ fn saved_sessions_are_listed_and_narrowed_down() {
             "title": "Trang Đà Nẵng",
             "dir": home.path("projects").join("docs"),
             "used": 1_772_532_000,
+            "profiles": [],
         }],
     });
     assert_eq!(listing, expected);
@@ -561,6 +581,102 @@ fn a_saved_session_that_may_still_be_running_is_asked_about_first() {
     let ran = home.cliws_answering(&["resume", "3f2a"], question, "y");
     assert_eq!(ran.code, Some(7), "{}", ran.out);
     assert_eq!(ran.line("args="), "--resume 3f2a1111-aaaa");
+}
+
+#[test]
+fn a_saved_session_of_a_profile_is_listed_and_resumed_with_it() {
+    let home = Home::new();
+    home.stub("claude");
+    let (work, side) = (home.path("claude-work"), home.path("claude-side"));
+    let side_env = format!("CLAUDE_CONFIG_DIR={}", side.display());
+    let add = |name: &str, how: &[&str]| {
+        let mut all = vec!["profile", "add", name, "--tool", "claude"];
+        all.extend(how);
+        home.cliws(&all).ok();
+    };
+    let work_dir = work.to_str().unwrap();
+    add("work", &["--config-dir", work_dir, "--arg", "--verbose"]);
+    add("side", &["--env", &side_env]);
+    for (config_dir, id, dir, title, day) in [
+        ("claude", "11111111-aaaa", "docs", "Write the guide", 1),
+        ("claude-work", "22222222-bbbb", "api", "Fix the login", 2),
+        ("claude-side", "33333333-cccc", "docs", "Faster start", 3),
+    ] {
+        let file = home.saved_session_in(config_dir, id, dir, "hello there", title, day);
+        written_ago(&file, 61);
+        std::fs::write(home.path(config_dir).join(".credentials.json"), "sesame").unwrap();
+    }
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines[0].starts_with("claude:side  33333333  "), "{list}");
+    assert!(lines[1].starts_with("claude:work  22222222  "), "{list}");
+    assert!(
+        lines[2].starts_with("claude       11111111  "),
+        "found without a profile:\n{list}"
+    );
+    assert!(list.ends_with("\n3 saved sessions.\n"), "{list}");
+    let profiles = |home: &Home| {
+        let out = home.cliws(&["history", "--json"]).ok().out;
+        let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let sessions = listing["saved_sessions"].as_array().unwrap().clone();
+        let profiles: Vec<_> = sessions.iter().map(|s| s["profiles"].clone()).collect();
+        serde_json::Value::from(profiles)
+    };
+    assert_eq!(profiles(&home), serde_json::json!([["side"], ["work"], []]));
+
+    let ran = home.cliws(&["resume", "2222"]);
+    assert_eq!(ran.code, Some(7), "{}", ran.err);
+    assert_same_dir(&ran.line("config="), &work);
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+    assert_eq!(ran.line("args="), "--verbose --resume 22222222-bbbb");
+    let ran = home.cliws(&["resume", "3333"]);
+    assert_same_dir(&ran.line("config="), &side);
+    assert_eq!(ran.line("args="), "--resume 33333333-cccc");
+    let ran = home.cliws(&["resume", "1111"]);
+    assert_same_dir(&ran.line("config="), &home.path("claude"));
+    assert_eq!(ran.line("args="), "--resume 11111111-aaaa");
+    // Given as a relative path, it would be another one in the session's directory.
+    let ran = home.cliws_with("CLAUDE_CONFIG_DIR", "../claude".into(), &["resume", "1111"]);
+    assert_same_dir(&ran.line("config="), &home.path("claude"));
+
+    // Two profiles in one place: listed once, and which one is the user's choice.
+    add("boss", &["--config-dir", work_dir]);
+    let list = home.cliws(&["history", "login"]).ok().out;
+    assert!(
+        list.starts_with("claude:boss, claude:work  22222222  "),
+        "{list}"
+    );
+    assert!(list.ends_with("\n1 saved session.\n"), "{list}");
+    assert_eq!(
+        profiles(&home),
+        serde_json::json!([["side"], ["boss", "work"], []])
+    );
+    let ran = home.cliws(&["resume", "2222"]).started_nothing();
+    for name in ["boss", "work"] {
+        let command = format!("cliws run claude -p {name} -- --resume 22222222-bbbb");
+        assert!(ran.err.contains(&command), "no {command} in:\n{}", ran.err);
+        let by_hand: Vec<&str> = command.split(' ').skip(1).collect();
+        assert_same_dir(&home.cliws(&by_hand).line("config="), &work);
+    }
+    ran.refused("CLI Workspaces doesn't choose");
+
+    // The value of a profile's variable and the logins are in no log.
+    let mut logs = String::new();
+    for file in everything_in(&home.path("cliws-home/data/logs")) {
+        logs += &std::fs::read_to_string(file).unwrap();
+    }
+    assert!(logs.contains("launching"), "{logs}");
+    for text in ["claude-side", "sesame", "hello there", "login"] {
+        assert!(!logs.contains(text), "{text:?} is in the log:\n{logs}");
+    }
+
+    // Without the profiles some would be missing, so it says why instead.
+    let config = home.path("cliws-home/config/config.toml");
+    std::fs::write(&config, "[profiles.work\n").unwrap();
+    for args in [&["history"][..], &["resume", "1111"]] {
+        home.cliws(args).refused("config.toml").started_nothing();
+    }
 }
 
 /// The paths of all there is in a directory.

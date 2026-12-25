@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{self, Adapter, ToolId};
 use crate::config::{Config, ConfigError, Profile, validate_command_name, validate_profile_name};
 use crate::detect;
-use crate::history::{SavedSession, without_codes};
+use crate::history::{SavedSession, Start, without_codes};
 use crate::paths::Paths;
 use crate::pty::{SpawnSpec, shell};
 use crate::workspaces;
@@ -249,8 +249,8 @@ pub fn plan(
 }
 
 /// Work out how to go on with a saved session: its tool's own resume, in the
-/// directory it belongs to. `find` is the one of [`plan`]. The error says what
-/// is missing.
+/// directory it belongs to, with the profile it was found through. `find` is
+/// the one of [`plan`]. The error says what is missing.
 pub fn resume_plan(
     session: &SavedSession,
     find: impl Fn(&dyn Adapter) -> Option<PathBuf>,
@@ -274,9 +274,44 @@ pub fn resume_plan(
         "the folder on disk this saved session belongs to isn't there anymore: {}",
         without_codes(&dir.to_string_lossy())
     );
-    let mut spec = plan(Some(session.tool), None, &args, find)?;
+    let start = match &session.starts[..] {
+        [] => None,
+        [start] => Some(start),
+        several => bail!("{}", which_start(several, adapter.as_ref(), &args, dir)),
+    };
+    let profile = start.and_then(|start| start.profile.as_ref());
+    let profile = profile.map(|(name, profile)| (name.as_str(), profile));
+    let mut spec = plan(Some(session.tool), profile, &args, find)?;
     spec.cwd = Some(dir.clone());
+    let config_dir = start.and_then(|start| start.config_dir.as_ref());
+    if let (Some(var), Some(config_dir)) = (adapter.config_dir_var(), config_dir) {
+        spec.env.retain(|(key, _)| !key.eq_ignore_ascii_case(var));
+        spec.env.push((var.to_owned(), config_dir.into()));
+    }
     Ok(spec)
+}
+
+/// What to say when several ways to start the tool share the config dir a saved
+/// session is in. They may be different accounts, so the user picks one by hand.
+fn which_start(starts: &[Start], adapter: &dyn Adapter, args: &[OsString], dir: &Path) -> String {
+    let tool = adapter.id();
+    let labels: Vec<String> = starts.iter().map(|start| start.label(tool)).collect();
+    let args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+    let args = args.join(" ");
+    let commands = starts.iter().map(|start| match &start.profile {
+        Some((name, _)) => format!("\n  cliws run {tool} -p {name} -- {args}"),
+        None => format!("\n  cliws run {tool} -- {args}"),
+    });
+    format!(
+        "{} of your ways to start {} share the config folder this saved session is in: {}. \
+         CLI Workspaces doesn't choose between them for you. Go to {} and run the one you \
+         mean:\n{}",
+        starts.len(),
+        adapter.display_name(),
+        labels.join(", "),
+        without_codes(&dir.to_string_lossy()),
+        commands.collect::<String>()
+    )
 }
 
 /// Whether `id` can be an argument of any program: never taken for an option,
@@ -531,6 +566,7 @@ mod tests {
             dir: dir.map(Path::to_path_buf),
             used: 0,
             changed: 0,
+            starts: Vec::new(),
         }
     }
 
@@ -544,6 +580,79 @@ mod tests {
         assert_eq!(spec.args, ["--resume", id].map(OsString::from));
         assert_eq!(spec.cwd.as_deref(), Some(tmp.path()));
         assert_eq!((spec.profile, spec.env), (None, Vec::new()));
+    }
+
+    /// One way to start Claude Code with the config dir `dir`.
+    fn start(profile: Option<(&str, Profile)>, dir: &str) -> Start {
+        Start {
+            profile: profile.map(|(name, profile)| (name.to_owned(), profile)),
+            config_dir: Some(dir.into()),
+        }
+    }
+
+    #[test]
+    fn resuming_uses_the_profile_it_was_found_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut profile = Profile::new(ToolId::Claude);
+        profile.args = vec!["--verbose".into()];
+        profile.cwd = Some(PathBuf::from("D:/work"));
+        // Relative: another directory once the tool starts in the session's.
+        profile
+            .env
+            .insert("CLAUDE_CONFIG_DIR".into(), "claude-work".into());
+        profile.env.insert("FOO".into(), "bar".into());
+        let session = SavedSession {
+            starts: vec![start(Some(("work", profile)), "D:/work/claude-work")],
+            ..saved("0a1b", Some(tmp.path()))
+        };
+        let spec = resume_plan(&session, found).unwrap();
+        assert_eq!(spec.profile.as_deref(), Some("work"));
+        assert_eq!(
+            spec.args,
+            ["--verbose", "--resume", "0a1b"].map(OsString::from)
+        );
+        assert_eq!(spec.cwd.as_deref(), Some(tmp.path()));
+        assert_eq!(
+            spec.env,
+            [
+                ("FOO".to_owned(), "bar".into()),
+                ("CLAUDE_CONFIG_DIR".to_owned(), "D:/work/claude-work".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn resuming_never_chooses_between_ways_to_start_that_share_a_config_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = |starts: Vec<Start>| SavedSession {
+            starts,
+            ..saved("0a1b", Some(tmp.path()))
+        };
+        let work = || start(Some(("work", Profile::new(ToolId::Claude))), "/work");
+        let home = start(Some(("home", Profile::new(ToolId::Claude))), "/work");
+        let refused = |starts| {
+            let err = resume_plan(&session(starts), found).unwrap_err();
+            err.to_string()
+        };
+        let err = refused(vec![home, work()]);
+        for text in [
+            "Claude Code",
+            &tmp.path().display().to_string(),
+            "cliws run claude -p home -- --resume 0a1b",
+            "cliws run claude -p work -- --resume 0a1b",
+        ] {
+            assert!(err.contains(text), "no {text:?} in: {err}");
+        }
+        assert!(!err.contains("cliws run claude -- "), "{err}");
+
+        // The usual place is another account's too, so it isn't a default.
+        let err = refused(vec![start(None, "/work"), work()]);
+        for text in [
+            "cliws run claude -- --resume 0a1b",
+            "cliws run claude -p work -- --resume 0a1b",
+        ] {
+            assert!(err.contains(text), "no {text:?} in: {err}");
+        }
     }
 
     #[test]
