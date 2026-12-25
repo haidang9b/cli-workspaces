@@ -8,8 +8,8 @@ A workspace is a **name for a folder**, plus an icon and a color. Opening a work
 |---|---|
 | `cliws ws add <name> [DIR] [--folder F] [--icon I] [--color C] [--layout L] [--pane P]...` | Save a folder on disk. `DIR` defaults to the current one; `--folder work/clients` files it in a [folder](#folders). |
 | `cliws ws list [FOLDER]` | All workspaces as a tree of folders, most recently used first, with repository, branch and status. With a folder, just that part. |
-| `cliws ws show <name>` | Everything about one: dir, folder, icon, color, layout and panes, repository, repo root, subfolder, branch. |
-| `cliws ws set <name> [--dir D] [--folder F \| --no-folder] [--icon I \| --no-icon] [--color C \| --no-color] [--layout L] [--pane P]... [--no-layout]` | Change a workspace. `--folder` moves it to another folder, `--no-folder` to the top level. |
+| `cliws ws show <name>` | Everything about one: dir, folder, icon, color, layout and panes, saved commands, repository, repo root, subfolder, branch. |
+| `cliws ws set <name> [--dir D] [--folder F \| --no-folder] [--icon I \| --no-icon] [--color C \| --no-color] [--layout L] [--pane P]... [--no-layout] [--command N=LINE]... [--no-command N]...` | Change a workspace. `--folder` moves it to another folder, `--no-folder` to the top level. `--command` saves a [command](#commands), `--no-command` removes one. |
 | `cliws ws rename <old> <new>` | Rename. Settings and recent-use history move with it. |
 | `cliws ws rm <name>` | Forget it. The folder is not touched. |
 | `cliws ws path <name>` | Print the folder, for scripts. |
@@ -70,12 +70,13 @@ A workspace can save a **layout**: how the desktop window splits its tab, and wh
 | `main-side` | 3: 1 big on the left, 2 stacked on the right |
 | `grid` | 4: 2 × 2 |
 
-A pane runs `shell`, a CLI (`claude`, `copilot`, `gemini`, `codex`), or a CLI with one of your [profiles](running-clis.md#profiles) (`claude:work`). Give one `--pane` per pane, left to right then top to bottom, or none to make every pane a shell:
+A pane runs `shell`, a CLI (`claude`, `copilot`, `gemini`, `codex`), a CLI with one of your [profiles](running-clis.md#profiles) (`claude:work`), or a [command](#commands) saved in the workspace (`run:dev`). Give one `--pane` per pane, left to right then top to bottom, or none to make every pane a shell:
 
 ```cmd
 cliws ws add api --layout main-side --pane claude:work --pane shell --pane gemini
 cliws ws set api --layout grid                     :: four shells
 cliws ws set api --pane claude --pane shell --pane shell --pane codex   :: same layout, new panes
+cliws ws set api --command dev="npm run dev" --layout columns --pane claude --pane run:dev   :: the dev server next to Claude Code
 cliws ws set api --no-layout                       :: back to one plain shell
 cliws ws layouts                                   :: list the layouts
 ```
@@ -89,7 +90,33 @@ layout = "grid"
 panes = ["claude:work", "shell", "gemini", "shell"]
 ```
 
-Layouts are used by the desktop window. `cliws tui` and `cliws ws open` still open one shell. If a pane names a profile you've since removed, only that pane fails to start, with a message saying why; `cliws profile rm` tells you which workspaces use the profile.
+Layouts are used by the desktop window. `cliws tui` and `cliws ws open` still open one shell. If a pane names a profile you've since removed, only that pane fails to start, with a message saying why; `cliws profile rm` tells you which workspaces use the profile. A command can't be removed while a pane runs it: change the layout first, or in the same call (`--no-layout --no-command dev`).
+
+## Commands
+
+A workspace can save **commands**, such as the dev server and the tests you start in it every day, each with a name of your choice:
+
+```cmd
+cliws ws set api --command dev="npm run dev" --command test="npm test -- --watch"
+cliws ws set api --command dev="npm start"     :: the same name again changes it
+cliws ws set api --no-command test             :: remove one
+cliws ws show api                              :: lists them
+```
+
+In the desktop window you edit them in [the workspace's dialog](desktop-window.md) (**⋯**, then **Edit…**), under **Commands**. They are in the workspace's menu below the CLIs, in the desktop window and in [`cliws tui`](tui.md). The window also has them in the **+** menu once you've picked the workspace, and in an empty pane's list. A command starts only when you pick it, or open a [layout](#layouts) with a pane that runs it (`--pane run:dev`). It runs in the workspace's folder, through the same shell as a shell tab (`cmd`, unless you set another one in [`config.toml`](configuration.md)), so `&&`, quotes and `%VARIABLES%` work as they do there. When it ends, the tab says so, and **Enter** runs it again (`r` in `cliws tui`).
+
+Two kinds are refused:
+
+- **Secrets.** A command with a token in it, an option such as `--api-key`, or `API_KEY=...`. Set those in your own environment: `%API_KEY%` in a command is fine.
+- **The AI CLIs**, such as `claude -p "..."`. Pick a CLI in the menu instead, and keep its options in a [profile](running-clis.md#profiles).
+
+In `config.toml`:
+
+```toml
+[workspaces.api.commands]
+dev = "npm run dev"
+test = "npm test -- --watch"
+```
 
 ## Repository and branch
 

@@ -1,0 +1,9 @@
+{"sessionId":"0a000000-0000-4000-8000-000000000001","projectHash":"0000000000000000000000000000000000000000000000000000000000000000","startTime":"2026-03-01T10:00:00.000Z","lastUpdated":"2026-03-01T10:00:00.000Z","kind":"main"}
+{"id":"m0","timestamp":"2026-03-01T10:00:00.100Z","type":"user","content":[{"text":"<session_context>\nMade up for this fixture.\n</session_context>"}]}
+{"$set":{"lastUpdated":"2026-03-01T10:00:00.200Z"}}
+{"id":"m1","timestamp":"2026-03-01T10:00:05.000Z","type":"user","content":[{"text":"the login test fails on Windows\nplease have a look"}]}
+{"$set":{"lastUpdated":"2026-03-01T10:00:05.100Z"}}
+{"id":"m2","timestamp":"2026-03-01T10:00:20.000Z","type":"gemini","content":"Looking.","thoughts":[{"subject":"Reading","description":"Made up.","timestamp":"2026-03-01T10:00:19.000Z"}],"tokens":{"input":1,"output":1,"cached":0,"thoughts":1,"tool":0,"total":3},"model":"made-up-model"}
+{"$set":{"lastUpdated":"2026-03-01T10:00:20.500Z"}}
+{"$set":{"sessionId":"0a000000-0000-4000-8000-000000000001"}}
+{"$set":{"summary":"Fix the login test","memoryScratchpad":{"version":1,"workflowSummary":"made up"}}}

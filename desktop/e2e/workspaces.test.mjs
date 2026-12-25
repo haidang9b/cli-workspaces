@@ -1,6 +1,8 @@
 // End to end in the real window. Run with `build.cmd e2e`.
 
 import assert from 'node:assert/strict';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import { withProject } from './project.mjs';
@@ -46,8 +48,7 @@ test('a workspace made in the window opens a shell, and is there next time', asy
     await window.click('.dialog-confirm .dialog-cancel');
     assert.equal((await window.tabs())[0].running, true);
     await window.click('#win-close');
-    await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-    assert.equal(await window.exited, 0);
+    assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
 
     window = await openWindow(home);
     await window.waitFor(
@@ -103,5 +104,160 @@ test('a terminal that is still starting leaves the keys where the user went', as
     await prompt(1);
     await window.type('mo');
     assert.deepEqual(await searched(), ['ws-search', 'demo']);
+  });
+});
+
+test('a saved command starts when it is picked, and Enter runs it again', async () => {
+  // Every run adds a line to the file, which tells one run from the next.
+  const commands = { note: 'echo "ran in %CLIWS_WORKSPACE%" >> runs.txt && type runs.txt' };
+  await withProject({ files: {}, repo: false, shell: false, commands }, async (window, project) => {
+    const ran = (tab, pane, times) =>
+      window.waitFor(
+        `run ${times} to end in pane ${pane} of tab ${tab}`,
+        (tab, pane, times) => {
+          const shown = window.cliws.tabs()[tab]?.panes[pane];
+          return shown?.exitCode === 0 && shown.screen.split('"ran in demo"').length === times + 1;
+        },
+        tab,
+        pane,
+        times,
+      );
+    assert.deepEqual(await window.tabs(), [], 'nothing starts by itself');
+
+    await window.click('#workspace-list li', 'demo');
+    await window.hover('.menu-item', 'note');
+    await window.waitFor('the menu to be there', () => getComputedStyle(document.querySelector('.menu')).opacity === '1');
+    await window.screenshot('saved-command-menu');
+    await window.click('.menu-item', 'note');
+    await ran(0, 0, 1);
+    await window.screenshot('saved-command-ended');
+    assert.match(await window.look(() => document.querySelector('.exit-bar').textContent), /exited with code 0/);
+    await window.press('Enter');
+    await ran(0, 0, 2);
+
+    await window.press('l', { ctrl: true, shift: true });
+    await window.click('.menu-item', '2 side by side');
+    await window.hover('.pane-choice', 'note');
+    await window.screenshot('saved-command-pane');
+    const [name, line, button] = await window.look(() => {
+      const choice = [...document.querySelectorAll('.pane-choice')].at(-1);
+      const [, name, line] = choice.children;
+      return [name.scrollWidth <= name.clientWidth, line.getBoundingClientRect().right, choice.getBoundingClientRect().right];
+    });
+    assert.ok(name && line <= button, 'a long command must leave room for its name');
+    await window.click('.pane-choice', 'note');
+    await ran(0, 1, 3);
+    assert.equal((await window.tabs())[0].panes[1].launch, 'run:note');
+
+    await window.click('#new-tab');
+    await window.click('.menu-item', 'demo');
+    await window.click('.menu-item', 'note');
+    await ran(1, 0, 4);
+    const runs = (await project.read('runs.txt')).trim().split(/\s*\r?\n/);
+    assert.deepEqual(runs, Array(4).fill('"ran in demo"'), 'one run for every pick and Enter');
+    // cmd's title is its own path, which says less than the name the command was given.
+    assert.deepEqual((await window.tabs()).map((tab) => tab.name), ['demo: note', 'demo: note']);
+
+    // A tab follows its workspace to another name, and so does the command.
+    await window.click('#workspace-list li', 'demo', { button: 'right' });
+    await window.click('.menu-item', 'Edit…');
+    await window.fill(`${DIALOG} input[id$="-name"]`, 'site');
+    await window.click(`${DIALOG} button[type="submit"]`);
+    await window.waitFor('the new name on the tab', () => window.cliws.tabs()[1].name === 'site: note');
+    await window.click('.terminal-pane');
+    await window.press('Enter');
+    await window.waitFor('the run in site', () => window.cliws.tabs()[1].screen.includes('"ran in site"'));
+
+    const logs = path.join(project.dir, '..', 'cliws', 'data', 'logs');
+    const log = (await Promise.all((await readdir(logs)).map((name) => readFile(path.join(logs, name), 'utf8')))).join('');
+    assert.match(log, /run:note/);
+    assert.doesNotMatch(log, /runs\.txt/, 'the log has the name of a command, not its text');
+    assert.deepEqual(window.problems, []);
+  });
+});
+
+test('a layout with a saved command is made in the window, and runs it only when it is opened', async () => {
+  // Every run adds a line to the file, which tells one run from the next.
+  const commands = { note: 'echo ran in %CLIWS_WORKSPACE%>> runs.txt && type runs.txt' };
+  await withProject({ files: {}, repo: false, shell: false, commands }, async (first, project) => {
+    let window = first;
+    const runs = async () => (await project.read('runs.txt').catch(() => '')).split(/\s*\r?\n/).filter(Boolean);
+    const ended = (tab) =>
+      window.waitFor(`the command to end in tab ${tab}`, (tab) => window.cliws.tabs()[tab]?.panes[0].exitCode === 0, tab);
+    const prompt = (tab) =>
+      window.waitFor(
+        `a prompt next to it in tab ${tab}`,
+        (tab) => /[>$#%]$/.test(window.cliws.tabs()[tab]?.panes[1]?.screen.trim() ?? ''),
+        tab,
+      );
+    const launches = async (tab) => (await window.tabs())[tab].panes.map((pane) => pane.launch);
+    const edit = async (name) => {
+      await window.click('#workspace-list li', name, { button: 'right' });
+      await window.click('.menu-item', 'Edit…');
+      await window.waitFor('the dialog', (dialog) => document.querySelector(dialog), DIALOG);
+      return window.look((dialog) => {
+        const selects = [...document.querySelectorAll(`${dialog} .layout-pane-select`)].filter((n) => n.getClientRects().length);
+        return {
+          runs: selects.map((select) => select.selectedOptions[0].textContent),
+          commands: [...selects[1].querySelectorAll('optgroup[label="Commands"] option')].map((n) => n.textContent),
+        };
+      }, DIALOG);
+    };
+    const save = async () => {
+      await window.click(`${DIALOG} button[type="submit"]`);
+      await window.waitFor('the dialog to close', (dialog) => !document.querySelector(dialog), DIALOG);
+    };
+    try {
+      await window.click('#workspace-list li', 'demo');
+      await window.click('.menu-item', 'note');
+      await ended(0);
+      await window.press('l', { ctrl: true, shift: true });
+      await window.click('.menu-item', '2 side by side');
+      await window.click('.pane-choice', 'Shell');
+      await prompt(0);
+      await window.press('l', { ctrl: true, shift: true });
+      await window.click('.menu-item', 'Save as the layout of demo');
+      await window.waitFor('the message', () =>
+        document.querySelector('#status-left').textContent.includes('Saved the layout of demo: run:note, shell'),
+      );
+      assert.match(await project.home.config(), /panes = \["run:note", "shell"\]/);
+
+      // The form saves every pane again, so it has to know what they run.
+      assert.deepEqual(await edit('demo'), { runs: ['note', 'Shell'], commands: ['note'] });
+      await window.hover(`${DIALOG} .layout-pane-label`, 'Pane 2'); // scrolls the panes into view
+      await window.screenshot('saved-command-layout-form');
+      await window.fill(`${DIALOG} input[id$="-name"]`, 'site');
+      await save();
+      assert.match(await project.home.config(), /\[workspaces\.site\][^[]*panes = \["run:note", "shell"\]/);
+      assert.deepEqual(await runs(), ['ran in demo'], 'saving a layout runs nothing');
+      assert.deepEqual(window.problems, []);
+      await window.stop();
+
+      window = await openWindow(project.home);
+      await window.click('#last-tabs button', 'Reopen 1 tab');
+      await prompt(0);
+      assert.deepEqual(await launches(0), [null, 'shell'], 'the tabs of last time start only shells');
+      assert.equal(await window.look(() => document.querySelector('.pane-choice-label').textContent), 'note');
+      assert.deepEqual(await runs(), ['ran in demo']);
+
+      await window.click('#workspace-list li', 'site', { count: 2 });
+      await ended(1);
+      await prompt(1);
+      assert.deepEqual(await launches(1), ['run:note', 'shell']);
+      assert.deepEqual(await runs(), ['ran in demo', 'ran in site']);
+      await window.screenshot('saved-command-layout');
+
+      // Taken out of config.toml by hand: the pane still says what it's for, and saving the form keeps it.
+      const config = path.join(project.home.root, 'cliws', 'config', 'config.toml');
+      const text = await readFile(config, 'utf8');
+      await writeFile(config, text.replace(/^note = .*\n/m, ''));
+      await window.reload();
+      assert.deepEqual(await edit('site'), { runs: ['(missing command note)', 'Shell'], commands: [] });
+      await save();
+      assert.match(await project.home.config(), /panes = \["run:note", "shell"\]/);
+      assert.deepEqual(window.problems, []);
+    } finally {
+      await window.stop();
+    }
   });
 });

@@ -16,30 +16,111 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TARGET = process.env.CARGO_TARGET_DIR ?? path.join(ROOT, 'target');
 const APP = path.join(TARGET, 'debug', process.platform === 'win32' ? 'cliws-app.exe' : 'cliws-app');
 const TIMEOUT = 20_000;
+/** How many tests of a file, so windows, run at the same time. Each is a whole browser, and someone may be working. */
+export const WINDOWS = Number(process.env.CLIWS_E2E_WINDOWS) || 2;
 
-/** A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. */
+/**
+ * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/`, `gemini/`
+ * and `copilot/` are where those CLIs keep their files, and `bin/` is the first place where programs are looked for
+ * (`stub`).
+ */
 export async function tempHome() {
   const root = await mkdtemp(path.join(tmpdir(), 'cliws-e2e-'));
   await mkdir(path.join(root, 'projects'));
   return {
     root,
     projects: path.join(root, 'projects'),
+    claude: path.join(root, 'claude'),
+    gemini: path.join(root, 'gemini'),
+    copilot: path.join(root, 'copilot'),
+    env: {}, // more variables for the window
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
-    // WebView2 lets go of its files a moment after the window has closed.
-    remove: () => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    stateFile: path.join(root, 'cliws', 'data', 'state.json'),
+    /**
+     * A stand-in for a CLI, found before the real one. It sets the terminal's title to `title`, says what it was
+     * started with, one "name=value;" a line, and ends when it's told `exit`.
+     */
+    async stub(name, title) {
+      const script = path.join(root, 'bin', `${name}.mjs`);
+      await mkdir(path.dirname(script), { recursive: true });
+      const said = {
+        args: "process.argv.slice(2).join(' ')",
+        cwd: 'process.cwd()',
+        workspace: 'process.env.CLIWS_WORKSPACE',
+        claude: 'process.env.CLAUDE_CONFIG_DIR',
+        gemini: 'process.env.GEMINI_CLI_HOME',
+      };
+      await writeFile(
+        script,
+        `import { createInterface } from 'node:readline';
+process.stdout.write(${JSON.stringify(`\x1b]0;${title}\x07`)});
+console.log(${JSON.stringify(`stub ${name}`)});
+${Object.entries(said).map(([what, value]) => `console.log('${what}=' + (${value} ?? '') + ';');`).join('\n')}
+for await (const line of createInterface({ input: process.stdin })) if (line.trim() === 'exit') break;
+process.exit(0);
+`,
+      );
+      const windows = process.platform === 'win32';
+      await writeFile(
+        path.join(root, 'bin', windows ? `${name}.cmd` : name),
+        windows ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+        { mode: 0o755 },
+      );
+    },
+    /**
+     * WebView2 lets go of its files a moment after the window has closed, on a busy computer much later. Not with
+     * `maxRetries`: rm tries that often again on every level, so one directory that stays in use would take hours.
+     * What can't be deleted says nothing about the app: it's left there, and named.
+     */
+    async remove() {
+      const deadline = Date.now() + 3 * TIMEOUT;
+      for (;;) {
+        try {
+          await rm(root, { recursive: true, force: true });
+          return;
+        } catch (err) {
+          if (Date.now() > deadline) {
+            console.warn(`Left behind, still in use: ${err.path ?? root}`);
+            return;
+          }
+        }
+        await sleep(250);
+      }
+    },
   };
 }
 
-/** Open the window on `home`. Close it with `window.stop()` (in a `finally`). */
-export async function openWindow(home) {
+/** The PATH with the stubs of `home` first. */
+function withStubs(home) {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+  return { [key]: [path.join(home.root, 'bin'), process.env[key]].join(path.delimiter) };
+}
+
+/**
+ * Open the window on `home`. Close it with `window.stop()` (in a `finally`).
+ * `browser`: another name for a second window that is open at the same time.
+ */
+export async function openWindow(home, { browser = 'webview' } = {}) {
   if (!existsSync(APP)) throw new Error(`${APP} isn't built; run: build.cmd e2e`);
-  const webview = path.join(home.root, 'webview');
+  const webview = path.join(home.root, browser);
+  // The browser ends a moment after its window. While it does, WebView2 refuses to start another on the same files
+  // ("The requested resource is in use"), and the app can't open its window. The browser deletes this file at its end.
+  const lock = path.join(webview, 'EBWebView', 'lockfile');
+  await until('the browser of the last window to end', () => !existsSync(lock));
   await rm(path.join(webview, 'EBWebView', 'DevToolsActivePort'), { force: true });
+  // CLIWS_WORKSPACE is there when the tests run in a tab of CLI Workspaces itself.
+  const { CLIWS_WORKSPACE: _, ...env } = process.env;
   const child = spawn(APP, [], {
     cwd: home.projects,
     stdio: 'ignore',
     env: {
-      ...process.env,
+      ...env,
+      ...withStubs(home),
+      // No window ever lists the conversations of the person running the tests.
+      CLAUDE_CONFIG_DIR: home.claude,
+      GEMINI_CLI_HOME: home.gemini,
+      COPILOT_HOME: home.copilot,
+      ...home.env,
       CLIWS_HOME: path.join(home.root, 'cliws'),
       CLIWS_LAUNCH_CWD: home.projects,
       WEBVIEW2_USER_DATA_FOLDER: webview,
@@ -63,8 +144,12 @@ class Window {
   #nextId = 1;
   #pending = new Map();
   #waiters = new Map(); // event name -> resolve
+  #watched = null; // the command `watchCalls` keeps
+  #held = 0; // 2 while Ctrl is held down
   /** What went wrong in the page: exceptions, console errors, things the CSP refused. */
   problems = [];
+  /** The arguments of each call that `watchCalls` saw. */
+  calls = [];
 
   constructor(child) {
     this.#child = child;
@@ -99,7 +184,7 @@ class Window {
       else waiting.resolve(message.result);
     };
     this.#socket.onclose = () => {
-      for (const { reject } of this.#pending.values()) reject(new Error('the window closed'));
+      for (const { reject } of this.#pending.values()) reject(new Closed('the window closed'));
       this.#pending.clear();
     };
     // Focus works even when another window is in front.
@@ -121,6 +206,12 @@ class Window {
       this.problems.push(params.args.map((arg) => arg.description ?? arg.value).join(' '));
     } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
       this.problems.push(`${params.entry.text} ${params.entry.url ?? ''}`.trim());
+    } else if (method === 'Network.requestWillBeSent' && this.#watched) {
+      // A command is a request to Tauri's own ipc protocol (ipc://localhost/name, http://ipc.localhost/name).
+      const { url, method: verb, postData } = params.request;
+      if (verb === 'POST' && /^(http:\/\/ipc\.|ipc:\/\/)localhost\//.test(url) && url.endsWith(`/${this.#watched}`)) {
+        this.calls.push(JSON.parse(postData));
+      }
     }
     this.#waiters.get(method)?.(params);
     this.#waiters.delete(method);
@@ -132,6 +223,8 @@ class Window {
   }
 
   #send(method, params = {}) {
+    // It would never be answered: a closed socket takes a message and drops it.
+    if (this.#socket.readyState !== WebSocket.OPEN) return Promise.reject(new Closed('the window closed'));
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
@@ -203,21 +296,66 @@ class Window {
 
   /** Point at it, for what only shows under the pointer. */
   async hover(selector, text = '') {
-    await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    await this.#aim([selector, text], (at) =>
+      this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, modifiers: this.#held }),
+    );
   }
 
   /**
-   * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click.
+   * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click, `first`: 2 for only its second half.
    * `aimed`: what happens when the pointer is there, just before the button goes down.
    * `holding`: what happens while the button is down.
    */
-  async click(selector, text = '', { button = 'left', count = 1, aimed = null, holding = null } = {}) {
+  async click(selector, text = '', { button = 'left', count = 1, first = 1, aimed = null, holding = null } = {}) {
     const at = await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
     await aimed?.();
-    for (let clickCount = 1; clickCount <= count; clickCount++) {
+    for (let clickCount = first; clickCount <= count; clickCount++) {
       await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount });
       await holding?.();
       await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount });
+    }
+  }
+
+  /** Do `during` with Ctrl held down. */
+  async holdingCtrl(during) {
+    const key = { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17 };
+    this.#held = 2;
+    await this.#send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, modifiers: 2 });
+    try {
+      await during();
+    } finally {
+      this.#held = 0;
+      await this.#send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    }
+  }
+
+  /** Point at the last `text` on the screen of a terminal in the tab in front. Resolves to where that is. */
+  async pointAt(text, { pane = 0 } = {}) {
+    const at = await this.waitFor(
+      `${text} in the terminal`,
+      (text, pane) => {
+        const { screen, size } = window.cliws.tabs().find((tab) => tab.active).panes[pane];
+        const lines = screen.split('\n');
+        const row = lines.findLastIndex((line) => line.includes(text));
+        if (row < 0) return null;
+        const box = document.querySelectorAll('.tab-view:not([hidden]) .xterm-screen')[pane].getBoundingClientRect();
+        const column = lines[row].indexOf(text) + text.length / 2;
+        return { x: box.x + (column * box.width) / size.cols, y: box.y + ((row + 0.5) * box.height) / size.rows };
+      },
+      text,
+      pane,
+    );
+    await this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, modifiers: this.#held });
+    return at;
+  }
+
+  /** Click `text` in a terminal, as `pointAt` finds it. */
+  async clickOutput(text, { pane = 0, count = 1 } = {}) {
+    const at = await this.pointAt(text, { pane });
+    for (let clickCount = 1; clickCount <= count; clickCount++) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await this.#send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount, modifiers: this.#held });
+      }
     }
   }
 
@@ -255,6 +393,8 @@ class Window {
       await send('dragOver', at);
     });
     await holding?.();
+    // A browser goes on saying where the pointer is until it's let go: what is there may have been drawn anew.
+    await send('dragOver', at);
     await send('drop', at);
     return at;
   }
@@ -267,8 +407,8 @@ class Window {
     }
   }
 
-  /** Press one key: `press('Enter')`, `press('a', { ctrl: true })`. */
-  async press(key, { ctrl = false, shift = false, alt = false } = {}) {
+  /** Press one key: `press('Enter')`, `press('a', { ctrl: true })`. `held`: how often the keyboard repeats it. */
+  async press(key, { ctrl = false, shift = false, alt = false, held = 0 } = {}) {
     const known = {
       Enter: 13,
       Escape: 27,
@@ -277,6 +417,8 @@ class Window {
       Delete: 46,
       End: 35,
       Home: 36,
+      PageUp: 33,
+      PageDown: 34,
       ArrowLeft: 37,
       ArrowUp: 38,
       ArrowRight: 39,
@@ -291,7 +433,9 @@ class Window {
       modifiers: (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0),
     };
     const text = key === 'Enter' ? '\r' : letter && !ctrl && !alt ? event.key : undefined;
-    await this.#send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, text });
+    for (let times = 0; times <= held; times++) {
+      await this.#send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, text, autoRepeat: times > 0 });
+    }
     await this.#send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   }
 
@@ -301,6 +445,47 @@ class Window {
     await this.press('a', { ctrl: true });
     await this.press('Backspace');
     await this.type(text);
+  }
+
+  /** From now on keep what the page asks of the backend with `command`: `calls` gets its arguments, one by one. */
+  async watchCalls(command) {
+    this.calls = [];
+    this.#watched = command;
+    await this.#send('Network.enable');
+  }
+
+  /** Go to another program. The window is minimized, so it isn't in front, whatever else is on the screen. */
+  async leave() {
+    await this.click('#win-min');
+    await this.#send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await this.look(async () => {
+      for (let i = 0; i < 20 && document.hasFocus(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!document.hasFocus()) return;
+      // Clicked while another window was in front (another test's), it can miss that the focus is gone: tell it.
+      document.hasFocus = () => false;
+      window.dispatchEvent(new Event('blur'));
+    });
+  }
+
+  /** Come back to the window: the maximize button also brings a minimized window back on the screen. */
+  async comeBack() {
+    await this.#send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await this.look(() => {
+      if (!Object.hasOwn(document, 'hasFocus')) return;
+      delete document.hasFocus;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await this.waitFor('the window to be in front', () => document.hasFocus());
+    await this.click('#win-max');
+    // Everything moves while it grows, and a click would miss.
+    await this.waitFor('the window at its full size', () => window.innerWidth >= window.screen.availWidth);
+  }
+
+  /** Give the page the size it has in a window of that size, up to `resize()`. */
+  async resize(width = 0, height = 0) {
+    if (width) await this.#send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    else await this.#send('Emulation.clearDeviceMetricsOverride');
+    await this.waitFor('the new size', (width) => !width || window.innerWidth === width, width);
   }
 
   /** From now on the page copies into `copied()` instead of the clipboard, which is the user's. */
@@ -314,6 +499,27 @@ class Window {
   /** The text copied last, once there are `count` of them. */
   async copied(count) {
     return this.waitFor(`copy ${count}`, (count) => window.copies.length === count && window.copies.at(-1), count);
+  }
+
+  /**
+   * From now on "Open in browser" only adds to `opened()`. No test opens a page in the browser of the person running
+   * it, so this comes before anything that offers one.
+   */
+  async catchOpens() {
+    await this.look(async () => {
+      const { api } = await import('./api.js');
+      const loaded = performance.getEntriesByType('resource').filter(({ name }) => name.endsWith('/api.js')).length;
+      if (loaded !== 1) throw new Error('that is another api than the one of the window');
+      const answer = await api.openWebAddress('none:').catch((error) => error);
+      if (!/only http and https/.test(answer)) throw new Error(`the backend didn't refuse "none:": ${answer}`);
+      window.opens = [];
+      api.openWebAddress = async (address) => void window.opens.push(address);
+    });
+  }
+
+  /** The addresses that "Open in browser" was picked for. */
+  opened() {
+    return this.look(() => window.opens);
   }
 
   /** Load the page again: what it only had in memory is gone. */
@@ -336,12 +542,35 @@ class Window {
     return file;
   }
 
-  /** End the process we started, if it's still there. Only ever ours. */
+  /**
+   * Do `act`, the last thing before the window closes, and return the program's exit code. The page is
+   * often gone before it has answered that last click, which says nothing about whether it worked.
+   */
+  async closes(act) {
+    try {
+      await act();
+    } catch (error) {
+      if (!(error instanceof Closed)) throw error;
+    }
+    return this.exited;
+  }
+
+  /**
+   * End the process we started, if it's still there, and what runs in its tabs. Only ever ours. On Windows a shell
+   * can outlive a window that is killed, and its directory then can't be deleted.
+   */
   async stop() {
-    if (this.#child.exitCode === null) this.#child.kill();
+    const { pid, exitCode, signalCode } = this.#child;
+    if (exitCode === null && signalCode === null) {
+      if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      else this.#child.kill();
+    }
     await this.exited;
   }
 }
+
+/** The window went away while it still owed an answer. */
+class Closed extends Error {}
 
 /** An error that waiting longer won't fix. */
 class Fatal extends Error {}

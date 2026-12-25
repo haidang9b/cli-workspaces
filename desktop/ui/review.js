@@ -75,8 +75,8 @@ export function createReview({ root, api, host, fontSize }) {
     bases: null,
     worktrees: null,
     listKey: null,
-    diffKey: null,
-    again: false, // refresh once more when the running one is done
+    diffKey: null, // of the diff on show
+    diffWanted: null, // of the one asked for last
     acting: null, // the name of the git action that is running
     carry: null, // paths that stay looked at while they're staged or unstaged
   };
@@ -520,25 +520,29 @@ export function createReview({ root, api, host, fontSize }) {
     refresh();
   }
 
-  /** The refresh that is running, if any. */
+  /** The load that is running, and the one after it, if any. */
   let running = null;
+  let next = null;
 
-  /** Load what the open view shows. One at a time; asked again meanwhile, it runs once more. */
+  /**
+   * Load what the open view shows. One at a time; asked again meanwhile, it runs once more. Done when a load
+   * that began after the question is: in a big repository the timer asks again before each one ends, so
+   * waiting until nobody asks anymore could take forever.
+   */
   function refresh() {
     if (!state.open || !state.dir) return Promise.resolve();
-    if (running) {
-      state.again = true;
+    if (!running) {
+      running = load().finally(() => {
+        running = null;
+      });
       return running;
     }
-    running = (async () => {
-      do {
-        state.again = false;
-        await load();
-      } while (state.again);
-    })().finally(() => {
-      running = null;
-    });
-    return running;
+    const again = () => {
+      next = null;
+      return refresh();
+    };
+    next ??= running.then(again, again);
+    return next;
   }
 
   async function load() {
@@ -795,14 +799,19 @@ export function createReview({ root, api, host, fontSize }) {
     const source = sourceOf(entry);
     const same = `${section}:${file.path}`;
     const key = JSON.stringify([source, file, state.changes.commit]);
+    state.diffWanted = key;
     if (key !== state.diffKey?.key) {
       const answer = await api.gitDiff(dir, source, file.path, file.oldPath);
       if (dir !== state.dir || own.section !== section || own.path !== file.path) return;
-      const keepScroll = state.diffKey?.same === same;
-      state.diffKey = { key, same };
-      paintDiffHead(file);
-      const shown = { root: repoRoot(), scope: source.kind === 'commit' ? source.id : 'work', path: file.path, diff: answer };
-      diff.show({ ...shown, ...diffActions(section, file, answer) }, { keepScroll });
+      if (key !== state.diffWanted) return; // it changed meanwhile, and the newer one is on its way
+      // A click on the file and the timer can both have asked. Drawn twice, the buttons would move under the pointer.
+      if (key !== state.diffKey?.key) {
+        const keepScroll = state.diffKey?.same === same;
+        state.diffKey = { key, same };
+        paintDiffHead(file);
+        const shown = { root: repoRoot(), scope: source.kind === 'commit' ? source.id : 'work', path: file.path, diff: answer };
+        diff.show({ ...shown, ...diffActions(section, file, answer) }, { keepScroll });
+      }
     }
     // Seen only when it really was on screen.
     if (document.hasFocus() && !document.hidden && freshness(section, file)) {
@@ -1203,6 +1212,7 @@ export function createReview({ root, api, host, fontSize }) {
         folder: state.worktrees.folder,
         workspaceName: like ?? main.split(/[\\/]/).pop() ?? '',
         like: like !== null,
+        files: () => api.worktreeFiles(dir),
         save: async (values) => {
           made = await api.addWorktree(dir, { ...values, like });
         },
@@ -1212,9 +1222,19 @@ export function createReview({ root, api, host, fontSize }) {
     }
     if (!made) return;
     await host.workspacesChanged();
-    await refresh();
-    host.message(made.workspace ? `Saved workspace ${made.workspace} for the new worktree.` : 'The worktree is ready.', 'good');
+    refresh(); // not waited for: where git is slow it can go on and on
+    const { files = 0, problem = null } = made.copied ?? {};
+    const ready = made.workspace ? `Saved workspace ${made.workspace} for the new worktree.` : 'The worktree is ready.';
+    host.message(files ? `${ready} Copied ${plural(files, 'file')}.` : ready, 'good');
     try {
+      // Before something starts there that needs them.
+      const goOn = !problem || (await confirmDialog({
+        title: 'Some files are missing',
+        message: `The worktree is ready, but not every file could be copied into it.\n\n${problem}`,
+        confirmLabel: 'Open it anyway',
+        cancelLabel: 'Not now',
+      }));
+      if (!goOn) return;
       await host.openMenu(made.dir, newWorktreeButton);
     } catch (err) {
       showError(err);
@@ -1262,6 +1282,13 @@ export function createReview({ root, api, host, fontSize }) {
     show(view) {
       setView(view);
       toggle(true);
+    },
+    /** Open the file `path` of the directory `dir` in Files. `options`: like Documents.open. */
+    openFile(dir, path, options) {
+      setDir(dir); // the tab's; the panel may not have caught up with it yet
+      setView('files');
+      toggle(true);
+      return filesView.open(path, options);
     },
     setDir,
     refresh,

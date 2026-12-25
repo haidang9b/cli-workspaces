@@ -21,11 +21,13 @@ ratatui = "0.30.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["parsing"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unicode-normalization = "0.1.24"
 unicode-width = "0.2.3"
 vt100 = "0.18.1"
 which = "8.0.7"
@@ -49,4 +51,4 @@ codegen-units = 1
 strip = true
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

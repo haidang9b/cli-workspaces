@@ -30,8 +30,13 @@ export function git(dir, ...args) {
  * `shell: false`: only select the workspace, and start nothing.
  * `also`: more workspaces, { name: directory inside this one }.
  * `profiles`: [{ name, tool, env: { VARIABLE: directory inside this one } }].
+ * `commands`: the workspace's saved commands, { name: line }.
+ * `before(project)`: what has to be there when the window opens, such as saved sessions.
  */
-export async function withProject({ files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [] }, check) {
+export async function withProject(
+  { files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [], commands = {}, before = null },
+  check,
+) {
   const home = await tempHome();
   const dir = home.projects;
   const project = {
@@ -55,6 +60,12 @@ export async function withProject({ files, repo = true, uncommitted = {}, shell 
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, content);
     },
+    /** End the window, whatever runs in it, and open it again. Resolves to the new one. */
+    async restart() {
+      await window.stop();
+      window = await openWindow(home);
+      return window;
+    },
   };
   let window;
   try {
@@ -76,7 +87,10 @@ export async function withProject({ files, repo = true, uncommitted = {}, shell 
       const lines = Object.entries(env).map(([key, inside]) => `${key} = ${JSON.stringify(path.join(dir, inside))}\n`);
       return `[profiles.${name}]\ntool = "${tool}"\n[profiles.${name}.env]\n${lines.join('')}`;
     });
+    const lines = Object.entries(commands).map(([name, line]) => `${name} = ${JSON.stringify(line)}\n`);
+    if (lines.length) saved.push(`[workspaces.demo.commands]\n${lines.join('')}`);
     await writeFile(path.join(config, 'config.toml'), [...workspaces, ...saved].join('\n'));
+    await before?.(project);
     window = await openWindow(home);
     await window.click('#workspace-list li', 'demo');
     if (shell) {

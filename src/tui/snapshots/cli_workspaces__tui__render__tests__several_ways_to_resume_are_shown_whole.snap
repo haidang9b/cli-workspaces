@@ -1,0 +1,20 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+›+ New workspace           │
+                           │
+┌ Resume ─────────────────────────────────────────────────────────────────────┐
+│ 2 of your ways to start Claude Code share the config folder this saved      │
+│ session is in: claude:home, claude:work. CLI Workspaces doesn't choose      │
+│ between them for you. Go to /code/shop[2J and run the one you mean:         │
+│                                                                             │
+│   cliws run claude -p home -- --resume 0a000000-0000-4000-8000-000000000001 │
+│   cliws run claude -p work -- --resume 0a000000-0000-4000-8000-000000000001 │
+│                                                                             │
+│ Enter or Esc close                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                           │
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

@@ -7,7 +7,9 @@
 // to terminal queries (ConPTY asks for the cursor position at startup and waits
 // for the answer, so onData is wired before any output can arrive).
 
+import { FindBar } from './findbar.js';
 import { askFocus } from './focus.js';
+import { OutputLinks } from './outputlinks.js';
 
 /** Output newer than this many ms counts as "busy"; older unseen output as "waiting". */
 export const QUIET_MS = 1500;
@@ -83,17 +85,20 @@ export class TerminalSession {
    * @param {HTMLElement} options.pane      the tab's `.terminal-pane` (in the DOM, owned by app.js)
    * @param {string} options.dir            folder to start in
    * @param {string|null} options.workspace workspace name, or null
-   * @param {object} options.launch         { kind: 'shell' } or { kind: 'tool', tool, profile }
+   * @param {object} options.launch         { kind: 'shell' }, { kind: 'tool', tool, profile } or { kind: 'command', name }
    * @param {number} options.fontSize       px
    * @param {number|null} options.windowsBuild  Windows build number, or null
    * @param {(code: number) => void} [options.onExit]       the program ended
    * @param {() => void} [options.onCloseRequest]           the close button in the exit bar
    * @param {string} [options.closeLabel]                   its text: 'Close tab' (default) or 'Close pane'
    * @param {(title: string) => void} [options.onTitle]     the program set its title ('' after a restart)
+   * @param {(file: object) => void} [options.onOpenFile]   Ctrl+click on a path: { path in `dir`, line, column }
+   * @param {(address: string, at: { x, y }) => void} [options.onWebAddress]  Ctrl+click on a web address, as the
+   *   program wrote it
    */
   constructor({
     api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null,
-    onExit, onCloseRequest, onTitle, closeLabel = 'Close tab',
+    onExit, onCloseRequest, onTitle, onOpenFile, onWebAddress, closeLabel = 'Close tab',
   }) {
     this._api = api;
     this._pane = pane;
@@ -105,6 +110,8 @@ export class TerminalSession {
     this._onExit = onExit;
     this._onCloseRequest = onCloseRequest;
     this._onTitle = onTitle;
+    this._onOpenFile = onOpenFile;
+    this._onWebAddress = onWebAddress;
     this._closeLabel = closeLabel;
 
     this._state = 'new';
@@ -130,6 +137,7 @@ export class TerminalSession {
     this._exitBar = null;
     this._exitText = null;
     this._closeButton = null;
+    this._findBar = null;
     this._disposables = [];
     this._domListeners = [];
   }
@@ -179,6 +187,7 @@ export class TerminalSession {
     if (!this._term) return;
     this._applyFontSize();
     this.fit();
+    this._findBar?.lookAgain();
     this.focus();
   }
 
@@ -187,7 +196,22 @@ export class TerminalSession {
   }
 
   focus() {
+    if (this._findBar?.hasKeyboard) return; // what is typed there is never for the program
     if (this._term && this._state !== 'closed') this._term.focus();
+  }
+
+  /** Find in what the terminal still has: opens the find bar, or gives the open one the keyboard. */
+  find() {
+    if (!this._term) return;
+    this._findBar ??= new FindBar({
+      term: this._term,
+      host: this._mount,
+      onClose: () => {
+        this._findBar = null;
+        this.focus();
+      },
+    });
+    this._findBar.focus();
   }
 
   /** Fit the terminal to the pane (only when visible); tells the backend when rows/cols change. */
@@ -210,6 +234,16 @@ export class TerminalSession {
   setCloseLabel(label) {
     this._closeLabel = String(label);
     if (this._closeButton) this._closeButton.textContent = this._closeLabel;
+  }
+
+  /** The workspace has another name now. A saved command is looked up in it at the next restart. */
+  setWorkspace(name) {
+    this._workspace = name;
+  }
+
+  /** What it runs has another name now (a saved command): that one starts at the next restart. */
+  setLaunch(launch) {
+    this._launch = launch;
   }
 
   setFontSize(px) {
@@ -290,6 +324,8 @@ export class TerminalSession {
     this._pendingSize = 0;
     if (id !== null) ignoreFailure(() => this._api.close(id)); // it may be gone already
     live.delete(this);
+    this._findBar?.dispose();
+    this._findBar = null;
 
     for (const disposable of this._disposables) {
       try {
@@ -344,6 +380,11 @@ export class TerminalSession {
    * 'busy': unseen output within the last QUIET_MS. 'seen': nothing new.
    * `now` is Date.now() (milliseconds since the epoch).
    */
+  /** { cols, rows } of the terminal, or null without one, for diagnostics. */
+  get size() {
+    return this._term && { cols: this._term.cols, rows: this._term.rows };
+  }
+
   /** The visible screen as plain text (trailing spaces trimmed), for diagnostics. */
   screenText() {
     const term = this._term;
@@ -401,8 +442,8 @@ export class TerminalSession {
       allowProposedApi: true,
       allowTransparency: seeThrough,
       theme: themeFor(seeThrough),
-      // OSC 8 hyperlinks: the default handler would open the URL in a browser
-      // window. A program's output shouldn't open anything, so a click does nothing.
+      // OSC 8 hyperlinks: the default handler would open the URL in a browser window. A program's
+      // output shouldn't open anything: OutputLinks sets one that asks for a Ctrl+click.
       linkHandler: { activate() {}, allowNonHttpProtocols: false },
     };
     if (this._windowsBuild) {
@@ -455,12 +496,36 @@ export class TerminalSession {
       console.warn('WebGL renderer unavailable, using the DOM renderer', err);
     }
 
+    this._disposables.push(
+      new OutputLinks({
+        term,
+        find: (text) => this._findLinks(text),
+        open: ({ address, path, line, column }, { clientX: x, clientY: y }) => {
+          if (address) this._onWebAddress?.(address, { x, y });
+          else this._onOpenFile?.({ path, line, column });
+        },
+      }),
+    );
+
     this._listen(this._pane, 'contextmenu', (event) => {
+      if (event.target.closest('.find-bar')) return;
       event.preventDefault();
       if (this._term && this._term.hasSelection()) this._copySelection(true);
     });
 
     if (this._isVisible()) this.focus();
+  }
+
+  /** The web addresses in one line of the output, and the files it names. */
+  async _findLinks(text) {
+    const web = async () => {
+      if (!text.includes('://')) return [];
+      const links = await this._api.webLinks(text);
+      return links.map(({ start, end }) => ({ start, end, address: text.slice(start, end) }));
+    };
+    const links = await Promise.allSettled([web(), this._api.outputLinks(this._dir, text)]);
+    for (const { reason } of links) if (reason) console.warn('links in the output', reason);
+    return links.flatMap(({ value }) => value ?? []);
   }
 
   /** Open a backend session for generation `gen`. Resolves quietly if superseded (closed). */

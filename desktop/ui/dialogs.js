@@ -10,7 +10,9 @@
 // form) sits on top of it until it closes. Only the top overlay gets keys, and
 // focus can't leave it.
 
+import { createCommandList } from './commands.js';
 import { icon } from './icons.js';
+import { plural, sizeText } from './reviewparts.js';
 
 const EDGE = 8; // keep menus this far from the window edges
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -20,6 +22,7 @@ const NAME_HINT = 'Letters, digits, - and _';
 const MAX_FOLDER_CHARS = 40; // same limit as the backend (config::MAX_FOLDER_CHARS)
 const TOP_LEVEL = 'None (top level)';
 const FALLBACK_ERROR = 'Something went wrong.';
+const COMMANDS_HINT = "Pick them in the workspace's menu, or in a pane of the layout below. Saving starts nothing.";
 const LAYOUT_HINT = 'Opening this workspace starts these panes. With 1 pane and Shell, it just opens a shell.';
 const MAX_PANES = 9; // sanity cap on a layout's pane count from the backend
 /** The backend's layout presets, used when overview.layouts is missing. */
@@ -56,8 +59,9 @@ export function isDialogOpen() {
 /**
  * Show a menu and resolve to the picked item's `value`, or null when it's
  * dismissed (Esc, a click outside, the window losing focus or resizing).
+ * `details`: an element with more to read, under the title.
  */
-export function showMenu({ anchor = null, title = '', subtitle = '', items = [] } = {}) {
+export function showMenu({ anchor = null, title = '', subtitle = '', details = null, items = [] } = {}) {
   return new Promise((resolve) => {
     const list = Array.isArray(items) ? items.filter(Boolean) : [];
     const menu = attrs(make('div', 'menu'), {
@@ -66,10 +70,11 @@ export function showMenu({ anchor = null, title = '', subtitle = '', items = [] 
       'aria-label': title || null,
     });
 
-    if (title || subtitle) {
+    if (title || subtitle || details) {
       const head = make('div', 'menu-header');
       if (title) head.append(make('div', 'menu-title', title));
       if (subtitle) head.append(make('div', 'menu-subtitle', subtitle));
+      if (details) head.append(details);
       menu.append(head);
     }
 
@@ -153,6 +158,7 @@ export function showMenu({ anchor = null, title = '', subtitle = '', items = [] 
       if (index >= 0 && index !== active && !rows[index].disabled) activate(index, false);
     });
     body.addEventListener('click', (event) => {
+      if (event.detail > 1) return; // the second half of a double click on what opened this menu
       const index = rowIndex(event.target);
       if (index >= 0) pick(index);
     });
@@ -304,7 +310,7 @@ export function confirmDialog({
 /**
  * Create or edit a workspace. Resolves true once `save` succeeded, false when
  * cancelled. `save` is the authority on what's valid: when it rejects, its
- * message is shown and the dialog stays open.
+ * message is shown and the dialog stays open. `checkCommands`: api.checkCommands.
  */
 export function workspaceDialog({
   overview = null,
@@ -313,6 +319,7 @@ export function workspaceDialog({
   defaultName = '',
   defaultFolder = null,
   pickFolder = null,
+  checkCommands,
   save,
 } = {}) {
   return new Promise((resolve) => {
@@ -416,6 +423,25 @@ export function workspaceDialog({
     preview.append(previewIcon, previewName);
     body.append(group('Preview', `${base}-preview-label`, preview));
 
+    // The saved commands, before the layout, whose panes can run them.
+    const commandList = createCommandList({
+      saved: existing?.commands ?? [],
+      check: checkCommands,
+      panesRunning: (id) => paneRows.flatMap((pane, index) => (!pane.row.hidden && pane.launch().id === id ? [index + 1] : [])),
+      changed: () => {
+        offerCommands();
+        changed();
+      },
+    });
+    const commandsField = group(
+      'Commands',
+      `${base}-commands-label`,
+      ...commandList.nodes,
+      make('div', 'field-hint', COMMANDS_HINT),
+    );
+    commandsField.classList.add('commands-field');
+    body.append(commandsField);
+
     // Layout: a preset (radio group of small diagrams) and what each pane runs.
     const layoutGroup = attrs(make('div', 'layout-choices'), {
       role: 'radiogroup',
@@ -442,12 +468,17 @@ export function workspaceDialog({
     const paneRows = [];
     for (let index = 0; index < Math.max(...layouts.map((layout) => layout.panes)); index += 1) {
       const id = `${base}-pane-${index + 1}`;
-      const { select, values } = paneSelect(id, launches, savedPanes[index]);
+      const { select, launch, offer } = paneSelect(id, launches, savedPanes[index]);
       const row = make('div', 'layout-pane');
       row.append(attrs(make('label', 'layout-pane-label', `Pane ${index + 1}`), { for: id }), select);
       paneList.append(row);
-      paneRows.push({ row, select, values });
+      paneRows.push({ row, select, launch, offer });
     }
+    const offerCommands = () => {
+      const commands = commandList.commands();
+      for (const pane of paneRows) pane.offer(commands);
+    };
+    offerCommands();
     const layoutHint = make('div', 'field-hint', LAYOUT_HINT);
     const layoutField = group('Layout', `${base}-layout-label`, layoutGroup, paneList, layoutHint);
     layoutField.classList.add('layout-field');
@@ -500,7 +531,7 @@ export function workspaceDialog({
     const currentPanes = () =>
       paneRows
         .slice(0, currentLayout().panes)
-        .map((pane) => normalizeLaunch(pane.values.get(pane.select.value)));
+        .map((pane) => normalizeLaunch(pane.launch()));
 
     const nameError = () => {
       const name = nameInput.value.trim();
@@ -555,6 +586,7 @@ export function workspaceDialog({
       paneRows.forEach((pane, index) => {
         pane.row.hidden = index >= layout.panes;
       });
+      commandList.refresh();
 
       const hex = currentHex();
       if (hex) form.style.setProperty('--ws-color', hex);
@@ -642,21 +674,29 @@ export function workspaceDialog({
         color: colorName ?? normalizeHex(colorCustom.value),
         layout: currentLayout().id,
         panes: currentPanes(),
+        ...commandList.changes(),
       };
       const hadFocus = document.activeElement;
       saving = true;
       form.setAttribute('aria-busy', 'true');
       update();
       let failure = null;
+      let refused = null;
       try {
         if (typeof save !== 'function') throw new Error('Saving is not available.');
-        await save(payload);
+        refused = await commandList.refused();
+        if (!refused) await save(payload);
       } catch (error) {
         failure = errorText(error);
       }
       saving = false;
       if (closed) return;
       form.removeAttribute('aria-busy');
+      if (refused) {
+        update();
+        refused.focus(); // what is wrong is said below it
+        return;
+      }
       if (failure === null) {
         entry.close(true);
         return;
@@ -806,6 +846,7 @@ export function workspaceDialog({
 
     update();
     open(entry);
+    commandList.refresh(); // now that it's on the screen, it knows which lines don't fit
     nameInput.focus();
     if (editing) nameInput.select();
   });
@@ -1006,13 +1047,79 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
 // ---------------------------------------------------------------------------
 // Worktree form
 
+/** "a, b, c and 4 more", of { count, first }. */
+function someOf({ count, first }) {
+  const shown = first.slice(0, 3);
+  const more = count - shown.length;
+  return shown.join(', ') + (more ? ` and ${more} more` : '');
+}
+
+/**
+ * The files a new worktree gets besides what's in git, with a box to leave them out. `look()` finds out
+ * which (api.worktreeFiles); `changed()` is called when that's known. Nothing shows if there are none.
+ */
+function worktreeFiles(id, look, changed) {
+  const box = attrs(make('input'), { id, type: 'checkbox' });
+  const title = make('span');
+  const label = attrs(make('label', 'check-row'), { for: id });
+  label.append(box, title);
+  const names = make('ul', 'worktree-file-names');
+  const notes = make('div', 'worktree-file-notes');
+  const element = attrs(make('div', 'field worktree-files'), { 'aria-live': 'polite' });
+  element.hidden = true;
+  const self = { element, box, looking: Boolean(look) };
+  const show = (...parts) => {
+    element.replaceChildren(...parts);
+    element.hidden = false;
+  };
+  const note = (text, warn = false) => {
+    if (text) notes.append(make('div', `field-hint${warn ? ' warn' : ''}`, text));
+  };
+
+  const slow = setTimeout(() => {
+    if (self.looking) show(make('div', 'field-hint', 'Looking for files to copy…'));
+  }, 400);
+  const found = ({ files, bytes, large, logins, outside, other }) => {
+    if (large) note("That's a lot, so it starts off.", true);
+    note(files.count ? 'Listed in .worktreeinclude, and copied from the main worktree.' : 'No file that git ignores matches .worktreeinclude.');
+    if (logins.count) note(`Left out: ${someOf(logins)}. ${logins.count > 1 ? 'They' : 'It'} can hold a CLI's login, which is never copied.`);
+    if (outside.count) note(`Left out: ${someOf(outside)}. A link leads out of the repository there.`);
+    if (other.count) note(`Left out: ${someOf(other)}. Only plain files are copied.`);
+    if (!files.count) return show(notes);
+    box.checked = !large;
+    title.textContent = `Copy ${plural(files.count, 'file')} git ignores (${sizeText(bytes)})`;
+    names.replaceChildren(...files.first.map((name) => make('li', '', name)));
+    const more = files.count - files.first.length;
+    if (more) names.append(make('li', 'more', `and ${more} more`));
+    return show(label, names, notes);
+  };
+  if (look) {
+    look()
+      .then((files) => {
+        if (files) found(files);
+        else element.hidden = true;
+      })
+      .catch((error) => {
+        note(`No files will be copied: ${errorText(error)}`, true);
+        show(notes);
+      })
+      .finally(() => {
+        clearTimeout(slow);
+        self.looking = false;
+        changed();
+      });
+  }
+  return self;
+}
+
 /**
  * Make a worktree: another folder of the repository, on its own branch. Resolves true once
- * `save({ branch, base, path, workspace })` succeeded, false when cancelled.
+ * `save({ branch, base, path, workspace, copy })` succeeded, false when cancelled.
  * `current`: the branch checked out now; `branches`: the others; `folder`: where worktrees go;
- * `workspaceName`: the workspace it's made from (`like`), or the repository's name.
+ * `workspaceName`: the workspace it's made from (`like`), or the repository's name;
+ * `files()`: which files git ignores it would get (`copy`: it gets them).
  */
-export function worktreeDialog({ current = null, branches = [], folder = '', workspaceName = '', like = false, save } = {}) {
+export function worktreeDialog({ current = null, branches = [], folder = '', workspaceName = '', like = false, files = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-worktree-${++nextId}`;
     let closed = false;
@@ -1062,6 +1169,9 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
     const nameHint = hint(`${base}-name-hint`, nameInput);
     body.append(field('Save as workspace', nameInput.id, nameInput, nameHint));
 
+    const extra = worktreeFiles(`${base}-copy`, files, () => update());
+    body.append(extra.element);
+
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
@@ -1088,8 +1198,10 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
       baseSelect.disabled = exists;
       showHint(nameHint, nameInput, nameError(), like ? `Listed next to ${workspaceName}, with its icon and color.` : null);
       saveButton.textContent = saving ? 'Creating…' : 'Create';
-      saveButton.disabled = saving || !branch || /\s/.test(branch) || !pathInput.value.trim() || Boolean(nameError());
+      // Nobody can say yes to files that aren't on show yet.
+      saveButton.disabled = saving || extra.looking || !branch || /\s/.test(branch) || !pathInput.value.trim() || Boolean(nameError());
       cancelButton.disabled = saving;
+      extra.box.disabled = saving;
     };
     const changed = () => {
       errorBox.hidden = true;
@@ -1108,6 +1220,7 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
           base: baseSelect.value || null,
           path: pathInput.value.trim(),
           workspace: nameInput.value.trim() || null,
+          copy: extra.box.checked,
         });
       } catch (error) {
         failure = errorText(error);
@@ -1187,12 +1300,13 @@ const BACKDROPS = [
 ];
 
 /**
- * Appearance settings: the window's backdrop and opacity, and the default folder color.
+ * Settings: the window's backdrop and opacity, the default folder color, and whether the
+ * taskbar button flashes (`flash`: as it is now).
  * `preview({ backdrop, opacity })` is called on every change so the window can show it;
- * resolves true once `save({ folderColor, backdrop, opacity })` succeeded, false when
+ * resolves true once `save({ folderColor, backdrop, opacity, flash })` succeeded, false when
  * cancelled (the caller then puts the saved look back).
  */
-export function settingsDialog({ overview = null, preview = null, save } = {}) {
+export function settingsDialog({ overview = null, flash = true, preview = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-settings-${++nextId}`;
     const appearance = overview?.appearance ?? {};
@@ -1262,6 +1376,19 @@ export function settingsDialog({ overview = null, preview = null, save } = {}) {
     });
     body.append(color.field);
     body.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
+
+    const flashInput = attrs(make('input'), { id: `${base}-flash`, type: 'checkbox' });
+    flashInput.checked = flash;
+    const flashLabel = make('label', 'check-row');
+    flashLabel.append(flashInput, make('span', '', 'Flash when a session starts waiting for you'));
+    body.append(
+      group(
+        'Taskbar button',
+        `${base}-flash-label`,
+        flashLabel,
+        make('div', 'field-hint', 'Only while you are in another program. How many tabs are waiting shows either way.'),
+      ),
+    );
 
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
@@ -1345,7 +1472,7 @@ export function settingsDialog({ overview = null, preview = null, save } = {}) {
       let failure = null;
       try {
         if (typeof save !== 'function') throw new Error('Saving is not available.');
-        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity() });
+        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity(), flash: flashInput.checked });
       } catch (error) {
         failure = errorText(error);
       }
@@ -1554,8 +1681,9 @@ function layoutDiagram(layout) {
   return { diagram, boxes };
 }
 
-/** A launch in its plain shape: { kind: 'shell' } or { kind: 'tool', tool, profile: null | name }. */
+/** A launch in its plain shape: { kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }. */
 function normalizeLaunch(launch) {
+  if (launch?.kind === 'command' && launch.name) return { kind: 'command', name: String(launch.name) };
   if (!launch || launch.kind !== 'tool' || !launch.tool) return { kind: 'shell' };
   return { kind: 'tool', tool: String(launch.tool), profile: launch.profile ? String(launch.profile) : null };
 }
@@ -1563,12 +1691,13 @@ function normalizeLaunch(launch) {
 /** Identifies a launch; used as a <select> option value and never parsed back. */
 function launchKey(launch) {
   const plain = normalizeLaunch(launch);
+  if (plain.kind === 'command') return `run:${plain.name}`;
   return plain.kind === 'shell' ? 'shell' : JSON.stringify([plain.tool, plain.profile]);
 }
 
 /**
- * What a pane can run: Shell, each tool, each profile ("Claude Code · work").
- * Ones whose tool isn't installed are disabled. [{ key, label, launch, disabled, group }]
+ * What a pane can run: Shell, each tool, each profile ("Claude Code · work"). Ones whose tool isn't
+ * installed are disabled. [{ key, label, launch, disabled, group }]. The commands come later: `paneSelect`.
  */
 function launchChoices(overview) {
   const tools = (Array.isArray(overview?.tools) ? overview.tools : []).filter((tool) => tool && tool.id);
@@ -1600,23 +1729,21 @@ function launchChoices(overview) {
 
 /**
  * A pane's <select>, set to `saved` (Shell when there's none). The saved choice
- * stays selectable even when its tool isn't installed, and a profile or tool
- * that's gone gets its own "(missing …)" option, so opening and saving the
- * dialog never changes a pane by itself. `values` maps option values to launches.
+ * stays selectable even when its tool isn't installed, and a profile, tool or
+ * command that's gone gets its own "(missing …)" option, so opening and saving the
+ * dialog never changes a pane by itself. Returns { select, launch, offer }:
+ * - `launch()`: what's chosen; a command has the `id` of its row in the dialog too.
+ * - `offer(commands)`: the workspace's commands as they are now, [{ id, name, settled }]. A pane goes on running
+ *   its command under another name. One whose command was missing takes a new one with its name once that is settled.
  */
 function paneSelect(id, choices, saved) {
   const select = attrs(make('select', 'layout-pane-select'), { id });
   const initial = normalizeLaunch(saved);
   const initialKey = launchKey(initial);
   const own = choices.map((choice) => (choice.key === initialKey ? { ...choice, disabled: false } : choice));
-  if (!own.some((choice) => choice.key === initialKey)) {
-    own.push({
-      key: initialKey,
-      launch: initial,
-      label: initial.profile ? `(missing profile ${initial.profile})` : `(missing tool ${initial.tool})`,
-      disabled: false,
-      group: initial.profile ? 'Profiles' : 'Tools',
-    });
+  if (initial.kind === 'tool' && !own.some((choice) => choice.key === initialKey)) {
+    const [what, name, group] = initial.profile ? ['profile', initial.profile, 'Profiles'] : ['tool', initial.tool, 'Tools'];
+    own.push({ key: initialKey, launch: initial, label: `(missing ${what} ${name})`, disabled: false, group });
   }
   const groups = new Map();
   const values = new Map();
@@ -1639,7 +1766,39 @@ function paneSelect(id, choices, saved) {
     optgroup.append(option);
   }
   select.value = initialKey;
-  return { select, values };
+
+  const launch = () => values.get(select.value) ?? initial; // a command isn't in the list before the first `offer`
+  const commandGroup = make('optgroup');
+  commandGroup.label = 'Commands';
+  let listed = '[]';
+  const offer = (commands) => {
+    const now = launch();
+    const same = (command) => (now.id ? command.id === now.id : command.settled && command.name === now.name);
+    const mine = now.kind === 'command' ? commands.find(same) : undefined;
+    const offered = commands
+      .filter((command) => command.name || command === mine)
+      .map(({ id: command, name }) => ({ key: `command ${command}`, label: name || '(no name)', launch: { kind: 'command', name, id: command } }));
+    if (now.kind === 'command' && !now.id && !mine) {
+      offered.push({ key: launchKey(now), label: `(missing command ${now.name})`, launch: now });
+    }
+    // Only a pane that isn't in the chosen layout can lose its command: then it's a shell again.
+    const commandKey = () => (mine ? `command ${mine.id}` : now.id ? 'shell' : launchKey(now));
+    const key = now.kind === 'command' ? commandKey() : select.value;
+    const names = JSON.stringify(offered.map((choice) => [choice.key, choice.label]));
+    if (names === listed && select.value === key) return; // the list may be open: leave it alone
+    listed = names;
+    for (const option of commandGroup.children) values.delete(option.value);
+    commandGroup.replaceChildren(
+      ...offered.map((choice) => {
+        values.set(choice.key, choice.launch);
+        return Object.assign(make('option', '', choice.label), { value: choice.key });
+      }),
+    );
+    if (offered.length) select.append(commandGroup);
+    else commandGroup.remove();
+    select.value = key;
+  };
+  return { select, launch, offer };
 }
 
 // ---------------------------------------------------------------------------
@@ -1702,15 +1861,38 @@ function viewportSize() {
   return `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`;
 }
 
+/** The key that went down last, and what was on top then. */
+let pressed = { code: '', entry: null };
+
+// A key that opened or closed an overlay has done its work, also when it's held a moment too long. Its
+// repeats would pick something in the menu that just opened, or answer the program that has the keyboard again.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!event.repeat) {
+      pressed = { code: event.code, entry: topEntry() };
+    } else if (event.code === pressed.code && topEntry() !== pressed.entry) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },
+  true,
+);
+
+/** The same for the key that is down now, when it closed something of another module (the find bar). */
+export function spendKey() {
+  pressed.entry = false;
+}
+
 document.addEventListener(
   'keydown',
   (event) => {
     const entry = topEntry();
     if (!entry) return;
     // app.js turns its shortcuts off while an overlay is open, so keep the
-    // page from reloading here.
+    // page from reloading here, and from being printed (Ctrl+Shift+P again).
     const key = String(event.key ?? '');
-    if (key === 'F5' || ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'r')) {
+    if (key === 'F5' || ((event.ctrlKey || event.metaKey) && /^[rp]$/i.test(key))) {
       event.preventDefault();
       event.stopPropagation();
       return;

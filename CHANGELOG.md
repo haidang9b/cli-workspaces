@@ -15,6 +15,128 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.5 (unreleased)
 
+- **Find a past conversation**: `cliws history` lists the sessions Claude Code
+  saved, the most recently used first, with title, age and folder on disk.
+  Add words to search titles, first prompts and paths, `--project .` for one
+  folder on disk, or `--json` for scripts. It only reads.
+  Guide: `docs/history.md`.
+- **Go on with one**: `cliws resume 7d1f` starts Claude Code's own resume in the
+  folder on disk that conversation belongs to, wherever you are. The start of
+  its id is enough. When something is missing, it says what and starts nothing,
+  and it asks first when the conversation may still be running somewhere.
+- **Get your tabs back.** The window remembers which tabs were open, and the
+  next time it opens, the start screen offers **Reopen 4 tabs**: in the same
+  order, with their layouts and the names you gave them. Nothing opens until
+  you click. Shells start again; a pane that ran a CLI comes back empty with
+  that CLI first in its list, so no new conversation starts by itself. It works
+  after a crash too. What a program said it was doing is never saved.
+- **Go anywhere with Ctrl+Shift+P.** One box finds your open tabs, workspaces
+  and recent folders by a few letters of their name, their folder or what a
+  program says it's doing. Enter goes to the tab, or shows what you can run in
+  the workspace. Tabs that wait for you come first, so Ctrl+Shift+P and Enter
+  takes you to the next one. Enter or Esc held a moment too long in a menu or
+  dialog no longer goes on to the program behind it.
+- **Save the commands you start in a workspace**, such as the dev server:
+  `cliws ws set api --command dev="npm run dev"`. In the window they are in
+  the workspace's menu and in an empty pane's list. A command runs in the
+  workspace's folder, in your usual shell, and only when you pick it; when it
+  ends, Enter runs it again. Tokens and options like `--api-key` are refused.
+  So are the CLIs themselves, which have profiles. Once you've saved one, 0.2.4
+  and older can't read `config.toml` anymore.
+- **The conversations of your profiles are in the list too.** Those of a
+  profile with its own config folder are marked with it, such as `claude:work`,
+  and `cliws resume` goes on with that profile. When several profiles share the
+  folder it doesn't choose for you: it shows the command for each. Without a
+  profile, resuming also works when your own `CLAUDE_CONFIG_DIR` is a relative
+  path.
+- **See from another program that a session is waiting.** The window's taskbar
+  button shows how many tabs are waiting for you, and flashes when a session
+  starts to while you're elsewhere: once, until you've looked at it. The flash
+  can be turned off in Settings. Only the number shows there, never what a
+  session says.
+- Fixed: `cliws profile add --env` without a name (`--env <value>`) repeated the
+  whole value in its error message, and that could be a token.
+- Fixed: in a repository where git takes more than three seconds, the review
+  panel never caught up after some actions: **Stashing…** and renaming a branch
+  stayed open, and **Undo last commit** didn't bring the message back.
+- Fixed: a click on **Stage** or **Discard** for a block or a line could do
+  nothing, or say the file had changed when it hadn't, right after its diff
+  appeared.
+- **Gemini CLI's conversations are in the list too.** `cliws history` shows
+  them between Claude Code's, and `cliws resume` goes on with exactly the one
+  you picked, in its own folder on disk. That needs a Gemini CLI that takes a
+  whole id after `--resume`, as 0.73.0 does. The other CLIs come next.
+- **Files, too, with Ctrl+Shift+P.** The same box finds files in the folder of
+  the tab you're in, by parts of the name or the path: `tui render` finds
+  `src/tui/render.rs`, and Enter opens it in Files. What git ignores and the
+  CLIs' logins aren't listed.
+- **Open the file the output names.** Hold Ctrl and click a path in a terminal,
+  such as `src/main.rs:12`, and it opens in Files at that line. It works for
+  files in the folder the terminal was started in, and the keyboard stays in the
+  terminal. Without Ctrl, a click does what it always did.
+- **A new worktree can bring your `.env` along.** List the files git ignores
+  that your project needs in `.worktreeinclude`, at the top of the repository,
+  with patterns as in `.gitignore`. **+ New worktree** then shows which files
+  it copies and how big they are, with a box to leave them out. Nothing that
+  is already there is replaced, and a CLI's login file is never copied.
+- **Resume… in the window**: in a workspace's menu, the **+** menu and an empty
+  pane. It lists the conversations Claude Code and Gemini CLI saved in that
+  folder on disk; type to find one, or switch to every folder. The one you pick
+  opens in a new tab or in that pane, where it belongs, and Enter goes on with
+  the same one after it ended.
+- **A layout can run your saved commands**, such as Claude Code on the left and
+  the dev server on the right. Set the panes up in the window and choose
+  **Save as the layout of …**, or use `--pane run:dev` with `cliws ws set`. The
+  command starts when you open the workspace's layout, never before. While a
+  layout runs a command, it can't be removed: cliws says which pane runs it.
+- **GitHub Copilot CLI's conversations are in the list as well**, with those
+  you had in VS Code that are saved in the same place. They are only listed:
+  `cliws resume` and **Resume…** in the window can't go on with them yet, say so
+  and start nothing. A Copilot profile that sets `COPILOT_HOME` has its
+  conversations marked with it, and Files and the review panel keep the login in
+  there closed.
+- **Closed a tab by mistake? Ctrl+Shift+Z brings it back**, in its place, with
+  its layout and the names you gave. Press it again for the one closed before
+  that, up to ten. It's in a tab's right-click menu too. Shells start again; a
+  pane that ran a CLI waits for your choice. While you type in a text field or
+  a document, the key is still redo.
+- **Ctrl+Shift+A goes to the next session that's waiting for you**, in the
+  order of the tabs, and in a split tab to the right pane. Press it again for
+  the one after that. The sidebar shows the ● as well, on the workspace the
+  session is in, or on the closed folder around it.
+- **Resume… in `cliws tui` too**, at the end of a workspace's menu. It has the
+  same list as the window: type to find a conversation, press Tab for those of
+  every folder on disk, and Enter goes on with it in a new tab, with its
+  profile. After it ended, `r` goes on with the same one. The log no longer has
+  a tab's name when its program ends: that is the program's own title, and it
+  could quote a conversation.
+- **Find in a terminal's output with Ctrl+Shift+F.** A bar marks the matches in
+  everything the terminal still has and says which one of how many you're at.
+  Enter and Shift+Enter go to the next and the previous, **Aa** minds upper and
+  lower case, and Esc puts you back. The program keeps running and hears nothing
+  of it. Outside a terminal, the key still searches the sidebar.
+- **Go on with the conversation in a tab you brought back.** A pane that ran
+  Claude Code or Gemini CLI now offers **Resume…** first, before starting it
+  anew: press 1, and pick from what that CLI saved in this folder on disk, the
+  latest on top. It never picks one for you, and with several profiles it says
+  which one each conversation belongs to.
+- **Your saved commands in `cliws tui` too**, in a workspace's menu after the
+  CLIs. Enter starts one in a new tab with its name, such as `api: dev`, and
+  `r` runs it again after it ended. A menu that is longer than your terminal
+  now says how many more there are. The log no longer quotes a line of a
+  `config.toml` that can't be read, or the options of a program that couldn't
+  be started.
+- **Edit a workspace's commands in the window.** The dialog for a new workspace
+  or **Edit…** has them under **Commands**: add `dev` for `npm run dev`, change,
+  rename or remove it, and pick it for a pane of the layout right below. One
+  that can't be saved, such as one with a token in it, says why below its field.
+  Renaming a command takes the panes and tabs that run it along.
+- **Open or copy a web address from the output.** Ctrl+click on one in a
+  terminal, such as `http://localhost:5173`, shows all of it, with **Open in
+  browser** and **Copy address**. Nothing opens until you pick, and you see
+  where it really leads: also when a program put the address behind another
+  text, a user name in front, or letters that only look like the ones you know.
+
 ## 0.2.4 (2026-12-25)
 
 - **What you type stays where you clicked.** A file or terminal that was still

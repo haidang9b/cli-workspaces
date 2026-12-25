@@ -16,12 +16,15 @@ use unicode_width::UnicodeWidthStr;
 use crate::color::Rgb;
 use crate::config::folder_name;
 use crate::folders::{self, TreeRow};
+use crate::history::{self, Page, without_codes};
 use crate::state;
+use crate::term::truncate;
 
 use super::activity::Activity;
-use super::app::{App, Confirm, Focus, Popup, Tab, Tone};
+use super::app::{App, Confirm, Focus, Popup, Tab, Target, Tone};
 use super::form::{Field, FormValues, Menu, TextInput, WorkspaceForm};
 use super::layout::{self, MenuBox};
+use super::resume::ResumeList;
 
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const BAR_BG: Color = Color::Indexed(236);
@@ -69,26 +72,8 @@ fn tone_color(tone: Tone) -> Color {
     }
 }
 
-/// `text` cut to `max` screen cells, ending in "…" if it was cut.
 /// Screen cells a tab's name may take; longer names end in "…".
 const TAB_TITLE_MAX: usize = 36;
-
-fn truncate(text: &str, max: usize) -> String {
-    if text.width() <= max {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for c in text.chars() {
-        if out.width() + c.to_string().width() + 1 > max {
-            break;
-        }
-        out.push(c);
-    }
-    if max > 0 {
-        out.push('…');
-    }
-    out
-}
 
 /// `text` cut from the left to `max` cells: "…ning\bash-workspace".
 fn truncate_left(text: &str, max: usize) -> String {
@@ -101,14 +86,6 @@ fn truncate_left(text: &str, max: usize) -> String {
         start += 1;
     }
     format!("…{}", chars[start..].iter().collect::<String>())
-}
-
-fn short_ago(then: Option<u64>) -> String {
-    match state::ago(then, state::now()).as_str() {
-        "never" => String::new(),
-        "just now" => "now".to_owned(),
-        other => other.trim_end_matches(" ago").to_owned(),
-    }
 }
 
 fn spans_width(spans: &[Span]) -> usize {
@@ -210,7 +187,7 @@ fn draw_sidebar(app: &App, area: Rect, buf: &mut Buffer) {
                 let color = ws.rgb().map(rgb);
                 let icon = truncate(symbol(index), icon_col);
                 let icon = format!("{icon}{}", " ".repeat(icon_col - icon.width()));
-                let ago = short_ago(app.state.last_used(name));
+                let ago = state::short_ago(app.state.last_used(name));
                 let used = 1 + indent + icon_col + 1;
                 let name_room = width.saturating_sub(used + ago.width() + 1);
                 let shown = truncate(name, name_room);
@@ -614,8 +591,9 @@ fn menu_width<T>(menu: &Menu<T>, header: &str) -> u16 {
         .max()
         .unwrap_or(0)
         .max(header.width() + 2);
+    let width = u16::try_from(longest + 2).unwrap_or(u16::MAX);
     // Wide enough for the hint line at the bottom.
-    (longest as u16 + 2).clamp(52, 90)
+    width.clamp(52, 90)
 }
 
 fn open_header(app_cwd_target: &std::path::Path) -> String {
@@ -684,12 +662,21 @@ fn draw_menu<T>(buf: &mut Buffer, geometry: &MenuBox, title: Line, header: &str,
         let used = spans_width(&spans) + 2;
         if !item.detail.is_empty() && width > used + 4 {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(
-                truncate_left(&item.detail, width - used - 1),
-                DIM,
-            ));
+            let cut = if item.detail_from_start {
+                truncate
+            } else {
+                truncate_left
+            };
+            spans.push(Span::styled(cut(&item.detail, width - used - 1), DIM));
         }
         buf.set_line(row.x, row.y, &Line::from(spans), row.width);
+    }
+    // On the empty line above the keys.
+    let shown = geometry.first + usize::from(geometry.items.height);
+    let below = menu.items.len().saturating_sub(shown);
+    if below > 0 && geometry.items.bottom() < geometry.hint.y {
+        let text = truncate(&format!(" ↓ {below} more"), width);
+        buf.set_string(geometry.items.x, geometry.items.bottom(), text, DIM);
     }
     buf.set_string(
         geometry.hint.x + 1,
@@ -702,25 +689,30 @@ fn draw_menu<T>(buf: &mut Buffer, geometry: &MenuBox, title: Line, header: &str,
     );
 }
 
+/// The title of a popup about `target`: "Open in ★ api".
+fn target_title(before: &'static str, target: &Target) -> Line<'static> {
+    let mut title = vec![Span::raw(before)];
+    if let Some(icon) = &target.icon {
+        title.push(Span::styled(
+            format!("{icon} "),
+            target.rgb.map_or(Style::new(), |c| Style::new().fg(rgb(c))),
+        ));
+    }
+    title.push(Span::styled(
+        format!("{} ", target.name),
+        Style::new().add_modifier(Modifier::BOLD),
+    ));
+    Line::from(title)
+}
+
 fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
     match app.popup.as_ref()? {
         Popup::Open { target, menu } => {
             let geometry = open_menu_box(area, menu);
-            let mut title = vec![Span::raw(" Open in ")];
-            if let Some(icon) = &target.icon {
-                title.push(Span::styled(
-                    format!("{icon} "),
-                    target.rgb.map_or(Style::new(), |c| Style::new().fg(rgb(c))),
-                ));
-            }
-            title.push(Span::styled(
-                format!("{} ", target.name),
-                Style::new().add_modifier(Modifier::BOLD),
-            ));
             draw_menu(
                 buf,
                 &geometry,
-                Line::from(title),
+                target_title(" Open in ", target),
                 &open_header(&target.dir),
                 menu,
             );
@@ -735,6 +727,18 @@ fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
                 WHERE_HEADER,
                 menu,
             );
+            None
+        }
+        Popup::Resume(list) => draw_resume(list, area, buf),
+        Popup::Message(text) => {
+            let keys = Line::from(Span::styled("Enter or Esc close", DIM));
+            draw_text(" Resume ", text, keys, area, buf);
+            None
+        }
+        Popup::Confirm(Confirm::Resume { found, .. }) => {
+            let title = truncate(&found.session.title(), QUESTION_TITLE_MAX);
+            let question = history::may_be_running_question(&title);
+            draw_text(" Resume ", &question, yes_or_no(), area, buf);
             None
         }
         Popup::NewWorkspace(form) => draw_form(form, area, buf),
@@ -763,27 +767,13 @@ fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
                         .map_or_else(String::new, Tab::title);
                     (" Close tab ", format!("{name} is still running. End it?"))
                 }
+                Confirm::Resume { .. } => return None, // drawn above
             };
             let outer = layout::centered(area, 52, 6);
             let inner = popup_frame(buf, outer, Line::from(title));
-            Paragraph::new(vec![
-                Line::from(text),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled(
-                        "y",
-                        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(" yes   "),
-                    Span::styled(
-                        "n",
-                        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(" no"),
-                ]),
-            ])
-            .wrap(Wrap { trim: true })
-            .render(inner.inner(ratatui::layout::Margin::new(1, 0)), buf);
+            Paragraph::new(vec![Line::from(text), Line::from(""), yes_or_no()])
+                .wrap(Wrap { trim: true })
+                .render(inner.inner(ratatui::layout::Margin::new(1, 0)), buf);
             None
         }
         Popup::Help => {
@@ -794,6 +784,63 @@ fn draw_popup(app: &App, area: Rect, buf: &mut Buffer) -> Option<Position> {
             None
         }
     }
+}
+
+fn yes_or_no() -> Line<'static> {
+    let key = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+    Line::from(vec![
+        Span::styled("y", key),
+        Span::raw(" yes   "),
+        Span::styled("n", key),
+        Span::raw(" no"),
+    ])
+}
+
+/// A box around a text of any length, with `keys` below it.
+fn draw_text(title: &'static str, text: &str, keys: Line, area: Rect, buf: &mut Buffer) {
+    let room = usize::from(area.width.saturating_sub(4)).clamp(1, 90);
+    let lines = wrapped(text, room);
+    let width = lines.iter().map(|line| line.width()).max().unwrap_or(0);
+    let width = u16::try_from(width.max(keys.width())).unwrap_or(u16::MAX);
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let outer = layout::centered(area, width.saturating_add(4), height.saturating_add(4));
+    let inner = popup_frame(buf, outer, Line::from(title));
+    if inner.width < 3 || inner.height == 0 {
+        return;
+    }
+    let last = inner.bottom() - 1;
+    for (y, line) in (inner.y..last).zip(&lines) {
+        buf.set_string(inner.x + 1, y, line, Style::new());
+    }
+    buf.set_line(inner.x + 1, last, &keys, inner.width - 2);
+}
+
+/// `text` in lines of at most `width` cells, cut between words where it can be.
+/// A line keeps the spaces it starts with.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let mut now = String::new();
+        for word in without_codes(line).split_inclusive(' ') {
+            if !now.trim().is_empty() && now.width() + word.trim_end().width() > width {
+                lines.push(std::mem::take(&mut now));
+            }
+            for c in word.chars() {
+                if now.width() + c.to_string().width() > width {
+                    if c == ' ' {
+                        continue; // the next word starts a line anyway
+                    }
+                    lines.push(std::mem::take(&mut now));
+                }
+                now.push(c);
+            }
+        }
+        lines.push(now);
+    }
+    lines
+        .iter()
+        .map(|line| line.trim_end().to_owned())
+        .collect()
 }
 
 pub fn help_lines(key: &str) -> Vec<Line<'static>> {
@@ -855,23 +902,11 @@ fn draw_rename(
         return None;
     }
     let room = usize::from(inner.width.saturating_sub(2));
-    let value = input.value();
-    // Keep the end (and the cursor) in view when the name is longer than the box.
-    let (shown, dropped) = if value.width() <= room {
-        (value.to_owned(), 0)
-    } else {
-        let shown = truncate_left(value, room);
-        (shown.clone(), value.width() + 1 - shown.width())
-    };
     let field = Rect::new(inner.x, inner.y, inner.width, 1);
-    buf.set_style(field, Style::new().add_modifier(Modifier::UNDERLINED));
-    buf.set_string(inner.x + 1, inner.y, &shown, Style::new());
-    if value.is_empty() {
-        buf.set_string(inner.x + 1, inner.y, "automatic name", DIM);
-    }
+    let cursor = draw_field(input, "automatic name", field, buf);
     if let Some(tab) = tab {
         let mut about = tab.started();
-        let program = super::app::tidy_title(tab.session.title());
+        let program = tab.program();
         if !program.is_empty() {
             about.push_str(" · ");
             about.push_str(&program);
@@ -884,15 +919,138 @@ fn draw_rename(
         truncate("Enter keep · Esc cancel · empty: automatic name", room),
         DIM,
     );
+    Some(cursor)
+}
+
+/// A line to type in, with `hint` while it's empty. Returns where the cursor is.
+fn draw_field(input: &TextInput, hint: &str, field: Rect, buf: &mut Buffer) -> Position {
+    let room = usize::from(field.width.saturating_sub(2));
+    let value = input.value();
+    // Keep the end (and the cursor) in view when the text is longer than the field.
+    let (shown, dropped) = if value.width() <= room {
+        (value.to_owned(), 0)
+    } else {
+        let shown = truncate_left(value, room);
+        (shown.clone(), value.width() + 1 - shown.width())
+    };
+    buf.set_style(field, Style::new().add_modifier(Modifier::UNDERLINED));
+    buf.set_string(field.x + 1, field.y, &shown, Style::new());
+    if value.is_empty() {
+        buf.set_string(field.x + 1, field.y, truncate(hint, room), DIM);
+    }
     let x = if dropped > 0 {
         (input.cursor_width() + 1).saturating_sub(dropped)
     } else {
         input.cursor_width()
     };
-    Some(Position::new(
-        (inner.x + 1 + x as u16).min(inner.right() - 1),
-        inner.y,
-    ))
+    Position::new(
+        (field.x + 1 + x as u16).min(field.right().saturating_sub(1)),
+        field.y,
+    )
+}
+
+/// Screen cells of a title in the question whether to resume it.
+const QUESTION_TITLE_MAX: usize = 60;
+
+fn draw_resume(list: &ResumeList, area: Rect, buf: &mut Buffer) -> Option<Position> {
+    let geometry = layout::resume_box(area, list.selected);
+    let title = target_title(" Resume in ", &list.target);
+    let inner = popup_frame(buf, geometry.outer, title);
+    if inner.width < 12 || inner.height < 3 {
+        return None;
+    }
+    let room = usize::from(inner.width.saturating_sub(2));
+    let text = |buf: &mut Buffer, line: Rect, text: &str, style: Style| {
+        if !line.is_empty() {
+            buf.set_string(line.x + 1, line.y, truncate(text, room), style);
+        }
+    };
+    let hint = "a word of the title, the first prompt or the path";
+    let cursor = draw_field(&list.input, hint, geometry.field, buf);
+    let mark = if list.everywhere { "x" } else { " " };
+    let name = &list.target.name;
+    let switch = format!("[{mark}] Tab: every folder on disk, not only {name}");
+    text(buf, geometry.switch, &switch, Style::new());
+
+    let first_row = Rect {
+        height: geometry.rows.height.min(1),
+        ..geometry.rows
+    };
+    match &list.page {
+        None => text(buf, first_row, "Reading the saved sessions…", DIM),
+        Some(page) if page.items.is_empty() => {
+            let place = if list.everywhere {
+                String::new()
+            } else {
+                format!(" in {name}")
+            };
+            let none = if list.input.value().trim().is_empty() {
+                format!("No saved sessions{place}.")
+            } else {
+                format!("No saved session{place} has those words.")
+            };
+            text(buf, first_row, &none, DIM);
+        }
+        Some(page) => draw_saved_sessions(page, list.selected, geometry.first, geometry.rows, buf),
+    }
+    let more = list.page.as_ref().map_or(0, |page| page.more);
+    if list.checking {
+        text(buf, geometry.note, "Looking at it…", DIM);
+    } else if more > 0 {
+        text(
+            buf,
+            geometry.note,
+            &format!("{more} more. Type to find them."),
+            DIM,
+        );
+    }
+    let keys = "↑↓ choose · Enter resume · Tab every folder on disk · Esc cancel";
+    text(buf, geometry.hint, keys, DIM);
+    Some(cursor)
+}
+
+/// Screen cells of what a saved session is marked with, such as `claude:work`.
+const LABEL_MAX: usize = 24;
+
+/// A line for each: its CLI, how long ago it was used, its title and its directory.
+fn draw_saved_sessions(page: &Page, selected: usize, first: usize, rows: Rect, buf: &mut Buffer) {
+    // As wide as the widest in the whole list, so that scrolling moves nothing.
+    let widest = |cell: fn(&history::Item) -> &str| {
+        let widths = page.items.iter().map(|item| cell(item).width());
+        widths.max().unwrap_or(0)
+    };
+    let label_width = widest(|item| &item.label).min(LABEL_MAX);
+    let used_width = widest(|item| &item.used);
+    let left = usize::from(rows.width).saturating_sub(1 + label_width + 2 + used_width + 2 + 1);
+    // The title comes first: a directory gets what is over, up to two fifths.
+    let dir_width = if left < 30 {
+        0
+    } else {
+        widest(|item| &item.dir).min(left * 2 / 5)
+    };
+    let title_width = left.saturating_sub(dir_width + 2);
+    for (y, (index, item)) in (rows.y..rows.bottom()).zip(page.items.iter().enumerate().skip(first))
+    {
+        let label = truncate(&item.label, label_width);
+        let title = truncate(&item.title, title_width);
+        let (label_gap, title_gap) = (label_width - label.width(), title_width - title.width());
+        let dir = if dir_width == 0 {
+            String::new()
+        } else {
+            truncate_left(&item.dir, dir_width)
+        };
+        let line = Line::from(vec![
+            Span::styled(format!(" {label}{}  ", " ".repeat(label_gap)), DIM),
+            Span::styled(format!("{:>used_width$}  ", item.used), DIM),
+            Span::raw(format!("{title}{}  ", " ".repeat(title_gap))),
+            Span::styled(dir, DIM),
+        ]);
+        if index == selected {
+            let row = Rect::new(rows.x, y, rows.width, 1);
+            buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+        }
+        buf.set_line(rows.x, y, &line, rows.width);
+    }
 }
 
 fn draw_form(form: &WorkspaceForm, area: Rect, buf: &mut Buffer) -> Option<Position> {
@@ -1253,6 +1411,269 @@ mod tests {
         insta::assert_snapshot!(render(&app));
     }
 
+    /// A workspace whose directory is the same on every computer.
+    fn shop() -> Target {
+        Target {
+            workspace: Some("shop".into()),
+            dir: "/code/shop".into(),
+            name: "shop".into(),
+            icon: Some("★".into()),
+            rgb: None,
+        }
+    }
+
+    fn popup(size: (u16, u16), popup: Popup) -> (tempfile::TempDir, App) {
+        let (tmp, mut app) = app(&[]);
+        app.size = size;
+        app.popup = Some(popup);
+        (tmp, app)
+    }
+
+    #[test]
+    fn a_workspaces_menu() {
+        let (_tmp, mut app) = app(&[]);
+        app.popup = Some(app.open_menu(shop()));
+        // The shell of the computer that runs the test.
+        if let Some(Popup::Open { menu, .. }) = &mut app.popup {
+            menu.items[0].detail = "a-shell".into();
+        }
+        insta::assert_snapshot!(render(&app));
+    }
+
+    /// The menu of a workspace with `commands`, on a computer with three CLIs.
+    fn menu_with(
+        size: (u16, u16),
+        commands: impl IntoIterator<Item = (String, String)>,
+    ) -> (tempfile::TempDir, App) {
+        let (tmp, mut app) = app(&[]);
+        app.size = size;
+        for (i, (_, installed)) in app.tools.iter_mut().enumerate() {
+            *installed = i < 3;
+        }
+        let mut shop_in_config = crate::config::Workspace::new("/code/shop".into());
+        shop_in_config.commands.extend(commands);
+        app.config.workspaces.insert("shop".into(), shop_in_config);
+        app.popup = Some(app.open_menu(shop()));
+        // The shell of the computer that runs the test.
+        if let Some(Popup::Open { menu, .. }) = &mut app.popup {
+            menu.items[0].detail = "a-shell".into();
+        }
+        (tmp, app)
+    }
+
+    fn ten_commands() -> impl Iterator<Item = (String, String)> {
+        (0..10).map(|i| (format!("task-{i}"), format!("npm run task-{i}")))
+    }
+
+    #[test]
+    fn a_menu_with_ten_commands_fits_24_rows() {
+        let long = "docker compose --file docker-compose.dev.yml up --build --remove-orphans";
+        let commands = ten_commands().chain([("task-3".to_owned(), long.to_owned())]);
+        let (_tmp, app) = menu_with((80, 24), commands);
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn a_menu_that_is_too_long_says_so_and_shows_what_is_chosen() {
+        let (_tmp, mut app) = menu_with((80, 16), ten_commands());
+        assert!(render(&app).contains("↓ 5 more"), "{}", render(&app));
+        let mut seen = Vec::new();
+        loop {
+            let Some(Popup::Open { menu, .. }) = &mut app.popup else {
+                unreachable!("nothing closes it");
+            };
+            let chosen = menu.items[menu.selected].text.clone();
+            menu.step(1);
+            if seen.contains(&chosen) {
+                break;
+            }
+            seen.push(chosen);
+        }
+        // Around once: the last one is Resume…, and nothing is below it.
+        assert_eq!(seen.len(), 15, "all but the CLI that isn't installed");
+        for text in seen {
+            if let Some(Popup::Open { menu, .. }) = &mut app.popup {
+                menu.selected = menu.items.iter().position(|i| i.text == text).unwrap();
+            }
+            let shown = render(&app);
+            assert!(shown.contains(&format!(" {text}  ")), "{text}: {shown}");
+            assert_eq!(shown.contains("more"), text != "Resume…", "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_command_of_any_length_shows_its_start_in_a_menu_as_wide_as_can_be() {
+        for length in [200, 65_530] {
+            let line = format!("npm run dev {}", "x".repeat(length));
+            let (_tmp, app) = menu_with((120, 24), [("dev".to_owned(), line)]);
+            let shown = render(&app);
+            let row = shown.lines().find(|row| row.contains(" dev  ")).unwrap();
+            let (_, row) = row.split_once("6 dev  ").expect("it's the sixth");
+            assert!(row.starts_with("npm run dev xxx"), "{shown}");
+            assert!(row.contains("x… │"), "{shown}");
+            assert!(row.width() > 70, "{shown}");
+        }
+    }
+
+    fn saved(label: &str, used: &str, title: &str, dir: &str) -> history::Item {
+        history::Item {
+            tool: crate::adapters::ToolId::Claude,
+            label: label.into(),
+            id: "7d1f".into(),
+            title: title.into(),
+            dir: dir.into(),
+            used: used.into(),
+        }
+    }
+
+    fn resume_list(app: &App) -> ResumeList {
+        ResumeList::open(1, app.paths.clone(), shop(), |_| {}).unwrap()
+    }
+
+    #[test]
+    fn the_list_of_saved_sessions() {
+        let (_tmp, mut app) = app(&[]);
+        app.size = (110, 16);
+        let mut list = resume_list(&app);
+        list.input.set("the");
+        list.selected = 1;
+        list.page = Some(Page {
+            items: vec![
+                saved("claude", "5m", "Fix the login test", "/code/shop"),
+                saved(
+                    "claude:work",
+                    "3h",
+                    "Sửa trang Đà Nẵng 🚀 for the summer sale, with the pictures of last year and a map",
+                    "/code/shop/api",
+                ),
+                saved(
+                    "gemini",
+                    "12d",
+                    "why is the start page so slow?",
+                    "/code/shop/a/directory/that/is/far/too/deep/to/show/all/of/it",
+                ),
+            ],
+            more: 12,
+        });
+        app.popup = Some(Popup::Resume(list));
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn the_list_says_that_it_reads_that_there_is_nothing_and_that_it_looks() {
+        let (_tmp, mut app) = app(&[]);
+        let says = |app: &mut App, change: &dyn Fn(&mut ResumeList), what: &str| {
+            let mut list = resume_list(app);
+            change(&mut list);
+            app.popup = Some(Popup::Resume(list));
+            let text = render(app);
+            assert!(text.contains(what), "{what}\n{text}");
+        };
+        let nothing = || {
+            Some(Page {
+                items: Vec::new(),
+                more: 0,
+            })
+        };
+        says(&mut app, &|_| {}, "Reading the saved sessions…");
+        says(
+            &mut app,
+            &|list| list.page = nothing(),
+            "No saved sessions in shop.",
+        );
+        says(
+            &mut app,
+            &|list| {
+                list.page = nothing();
+                list.input.set("login");
+            },
+            "No saved session in shop has those words.",
+        );
+        says(
+            &mut app,
+            &|list| {
+                list.page = nothing();
+                list.everywhere = true;
+            },
+            "No saved sessions.",
+        );
+        says(
+            &mut app,
+            &|list| list.everywhere = true,
+            "[x] Tab: every folder on disk",
+        );
+        says(&mut app, &|list| list.checking = true, "Looking at it…");
+    }
+
+    #[test]
+    fn a_saved_session_that_may_be_running_is_a_question() {
+        let session = history::SavedSession {
+            tool: crate::adapters::ToolId::Claude,
+            id: "7d1f".into(),
+            name: Some(format!(
+                "Fix the login \u{1b}[2Jtest {}",
+                "again and ".repeat(9)
+            )),
+            prompt: None,
+            dir: None,
+            used: 0,
+            changed: 0,
+            starts: Vec::new(),
+        };
+        let found = Box::new(history::Resumable {
+            session,
+            launch: Launch::Shell,
+            dir: "/code/shop".into(),
+            may_be_running: true,
+        });
+        let question = Popup::Confirm(Confirm::Resume {
+            target: shop(),
+            found,
+        });
+        let (_tmp, app) = popup((90, 16), question);
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn several_ways_to_resume_are_shown_whole() {
+        let text = "2 of your ways to start Claude Code share the config folder this saved session is in: \
+                    claude:home, claude:work. CLI Workspaces doesn't choose between them for you. Go to \
+                    /code/shop\u{1b}[2J and run the one you mean:\n\
+                    \n  cliws run claude -p home -- --resume 0a000000-0000-4000-8000-000000000001\
+                    \n  cliws run claude -p work -- --resume 0a000000-0000-4000-8000-000000000001";
+        // On 80 columns too, so that a command can be copied from one line.
+        let (_tmp, app) = popup((80, 16), Popup::Message(text.into()));
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn a_long_text_is_cut_between_words() {
+        let lines = |text| wrapped(text, 7);
+        assert_eq!(lines("one two three"), ["one two", "three"]);
+        assert_eq!(lines("one\n\n  two of"), ["one", "", "  two", "of"]);
+        assert_eq!(lines("a C:/code/shop"), ["a", "C:/code", "/shop"]);
+    }
+
+    #[test]
+    fn popups_about_saved_sessions_fit_any_terminal() {
+        let (_tmp, mut app) = app(&[]);
+        let long = "a/path/without/spaces/".repeat(20);
+        for size in [(1, 1), (5, 3), (20, 5), (24, 8), (40, 10), (200, 60)] {
+            app.size = size;
+            let mut list = resume_list(&app);
+            list.input.set(&long);
+            list.selected = 29;
+            list.page = Some(Page {
+                items: vec![saved("claude:home, claude:work", "300d", &long, &long); 30],
+                more: 1,
+            });
+            for popup in [Popup::Resume(list), Popup::Message(long.clone())] {
+                app.popup = Some(popup);
+                render(&app);
+            }
+        }
+    }
+
     #[test]
     fn help_popup_fits() {
         let (_tmp, mut app) = app(&[]);
@@ -1277,10 +1698,7 @@ mod tests {
 
     #[test]
     fn truncation_by_screen_width() {
-        assert_eq!(truncate("workspace", 5), "work…");
-        assert_eq!(truncate("🚀🚀🚀", 4), "🚀…");
         assert_eq!(truncate_left(r"D:\Learning\bash", 8), "…ng\\bash");
-        assert_eq!(truncate("ok", 5), "ok");
     }
 
     #[test]

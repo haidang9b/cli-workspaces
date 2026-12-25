@@ -6,6 +6,8 @@
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::color::Rgb;
 
 /// Whether to print colors. Decided once per run.
@@ -27,6 +29,30 @@ pub fn paint(text: &str, rgb: Option<Rgb>, on: bool) -> String {
 /// A block of color, for previews: `██`.
 pub fn swatch(rgb: Rgb, on: bool) -> String {
     paint("██", Some(rgb), on)
+}
+
+/// `text` cut to `max` screen cells, ending in "…" if it was cut.
+pub fn truncate(text: &str, max: usize) -> String {
+    if text.width() <= max {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.width() + c.to_string().width() + 1 > max {
+            break;
+        }
+        out.push(c);
+    }
+    if max > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// `text` followed by spaces up to `target` screen cells. `width` is the
+/// width of `text` as shown, which excludes any color codes in it.
+pub fn pad(text: &str, width: usize, target: usize) -> String {
+    format!("{text}{}", " ".repeat(target.saturating_sub(width)))
 }
 
 #[cfg(windows)]
@@ -56,6 +82,15 @@ fn enable_ansi() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_cut_and_filled_up_by_screen_width() {
+        assert_eq!(truncate("workspace", 5), "work…");
+        assert_eq!(truncate("🚀🚀🚀", 4), "🚀…");
+        assert_eq!(truncate("ok", 5), "ok");
+        assert_eq!(pad("🚀", 2, 4), "🚀  ");
+        assert_eq!(pad("too long", 8, 4), "too long");
+    }
 
     #[test]
     fn paint_wraps_in_truecolor_codes_only_when_on() {

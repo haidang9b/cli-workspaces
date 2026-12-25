@@ -6,7 +6,7 @@ inside (xterm.js). Plain HTML,
 CSS and JavaScript served by Tauri from this folder. There is no bundler and
 no npm step. Our files are ES modules; xterm.js is vendored as UMD globals
 (`Terminal`, `FitAddon.FitAddon`, `WebglAddon.WebglAddon`,
-`Unicode11Addon.Unicode11Addon`).
+`Unicode11Addon.Unicode11Addon`, `SearchAddon.SearchAddon`).
 
 ## Hard rules
 
@@ -33,6 +33,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `api.js` | done | every backend call (`import { api } from './api.js'`) |
 | `style.css` | agent A | all styles |
 | `dialogs.js` | agent A | menus, confirm, the workspace form |
+| `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see dialogs.js) |
 | `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
 | `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
 | `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
@@ -42,11 +43,19 @@ These come from the project's CLAUDE.md and are not optional.
 | `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
-| `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
+| `prompts.js` | done | `pickDialog` (pick from a list by typing: `items` it filters by label, `find` for one that answers at once and can change while it's open, `search` for one that is asked elsewhere, with `toggle` for a switch), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons, or only Close) |
+| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces, recent folders and the active tab's files (see below) |
+| `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
+| `resume.js` | done | `pickSavedSession`: Resume…, the list of what the CLIs saved, and the question before one that may still be running |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
+| `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
+| `webaddress.js` | done | `showWebAddress`: the menu of a web address in the output, with all of it, to open or copy |
+| `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
+| `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
+| `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen; brings back closed ones (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
 
 ## Backend data (from `api.js`)
@@ -55,7 +64,8 @@ These come from the project's CLAUDE.md and are not optional.
 
 ```js
 {
-  workspaces: [{ name, dir, folder, icon, symbol, color, hex, used, exists, layout, panes, hasLayout }],
+  workspaces: [{ name, dir, folder, icon, symbol, color, hex, used, exists, layout, panes, hasLayout,
+                 commands }],
   //   folder: the sidebar folder it's in ('work/clients') or null (top level)
   //   icon: as saved (built-in name like "star", or custom text) or null
   //   symbol: what to draw ("★", "AP", "🧪") or null
@@ -63,6 +73,7 @@ These come from the project's CLAUDE.md and are not optional.
   //   used: "now" | "5m" | "3h" | "2d" | "" (never); exists: folder exists
   //   layout: 'single' | 'columns' | 'rows' | 'main-side' | 'grid' ('single' when none is saved)
   //   panes: one launch per pane of that layout (shells where nothing is saved); hasLayout: one is saved
+  //   commands: the saved commands, [{ name: 'dev', value: 'npm run dev' }]
   //   Already ordered most recently used first.
   folders: [{ path, name, parent, depth, color, hex, count }],   // parents before children
   //   path 'work/clients', name 'clients', parent 'work' | null; color: its own as saved or null;
@@ -85,24 +96,41 @@ These come from the project's CLAUDE.md and are not optional.
 }
 ```
 
-- `launch` values: `{ kind: 'shell' }` or `{ kind: 'tool', tool: 'claude', profile: null | 'work' }`.
+- `launch` values: `{ kind: 'shell' }`, `{ kind: 'tool', tool: 'claude', profile: null | 'work' }` or
+  `{ kind: 'command', name: 'dev' }` (one of the workspace's `commands`; the backend looks its line up). A tool's with
+  `resume: '<id>'` too goes on with that saved session of it, also on every restart. It's only ever in a pane: a
+  saved layout and a remembered tab keep the CLI and its profile, never the id (`savedLaunch`).
+- `api.readSavedSessions()` reads the CLIs' files when the list opens; `api.savedSessions(query, dir | null, tool | null)` →
+  `{ items: [{ tool, label, id, title, dir, used }], more }`; `api.checkSavedSession(tool, label, id)` →
+  `{ launch, dir, mayBeRunning }`, or rejects with what is missing. `label` is `claude`, or with the profile it belongs
+  to, `claude:work`: a copy with the same id can be in another profile's config directory, and that is another account.
+  `launch` has that profile; add `resume` to it. Shared by several profiles it's refused, with a command for each.
+  A title is untrusted text, and never goes into localStorage, a tab's name or a message that is kept.
 - `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
-- `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees` read;
+- `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees /
+  worktreeFiles` read;
   `gitStage / gitUnstage / gitDiscard / gitCommit / gitPush / gitPull / gitFetch / addWorktree / removeWorktree`
   change something, so they're called only from their button's click. Shapes: `api.js` and `src/git/`.
   The same goes for branches, stash, merging, tags and remotes; those that only read are `gitBranches`,
   `gitStashes`, `gitStashFiles` and `gitRebaseRewrites`.
 - `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
-- `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes })`: `layout` null keeps the saved
-  layout; 'single' with one shell means "no layout". `folder` is always sent (null: top level).
+- `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes, commands = [], removeCommands = [] })`:
+  `layout` null keeps the saved layout; 'single' with one shell means "no layout". `folder` is always sent (null: top
+  level). `commands` ([{ name, value }]) are added or changed, `removeCommands` (names) go, the others stay.
+- `api.checkCommands(commands)` → for each of them `{ name, line }`: what is wrong with that field, or null. The rules
+  are in `src/config.rs`; a refused line is shown only in the field it was typed in, and never logged or kept.
 - `api.moveWorkspace(name, folder)`; `api.saveFolder({ original, path, color })` → the saved path (create, or
   rename / move + recolor); `api.removeFolder(path)` → `{ workspaces, folders, into }` (contents move up).
 - `api.forgetDir(dir)`: drop a folder from `recentDirs`. The backend records a folder there whenever a session
   starts without a workspace.
+- `api.rememberedTabs()`, `api.rememberTabs(tabs)`: the window's tabs in `state.json`, as `RememberedTab` in
+  `src/tabs.rs`. `api.returningTabs(tabs)`: what can come back of them now; it opens and starts nothing.
 - `api.previewBackdrop(backdrop)` shows a backdrop without saving; `api.saveAppearance({ folderColor, backdrop,
   opacity })` saves `[appearance]` and shows the backdrop.
+- `api.showWaiting(tabs, flash)`: the taskbar button's number (0: none), and whether it flashes now. Only ever a
+  number and a yes or no.
 - Errors from `invoke` are plain strings, ready to show to the user.
 - Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`.
 
@@ -131,7 +159,8 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
     main#main            flex column
       #tabbar.tabbar > #tabs.tabs (role=tablist), button#new-tab.icon-button "+"
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
-        #welcome.welcome (h1, p#welcome-text, p.welcome-keys with <kbd>, p.welcome-note)
+        #welcome.welcome (h1, p#welcome-text, section#last-tabs.last-tabs [hidden], p.welcome-keys with <kbd>,
+                          p.welcome-note)
         …one .terminal-pane per tab, appended by app.js
     aside#review.review [hidden] [.wide]   filled by review.js; body.review-open gives it a grid column
     footer#statusbar.statusbar > #status-left.status-left, #status-right.status-right
@@ -149,6 +178,7 @@ Sidebar items (a flat list in tree order, indented by `--depth`; both are dragga
   <span class="folder-chevron"><svg class="chevron-svg"/></span>
   <span class="folder-icon"><svg class="folder-svg"/></span>   <!-- open or closed folder -->
   <span class="folder-name">clients</span>
+  <span class="tab-badge [waiting]"></span>   <!-- "●" while the folder is closed and a workspace in it has a waiting tab -->
   <span class="folder-count">3</span>
   <button class="ws-more icon-button">⋯</button>
 </li>
@@ -156,6 +186,7 @@ Sidebar items (a flat list in tree order, indented by `--depth`; both are dragga
     aria-level="1" aria-selected="true|false" style="--depth:0; --ws-color:#3b82f6" title="D:\code\api">
   <span class="ws-icon">★</span>          <!-- empty span when there's no icon -->
   <span class="ws-name">api</span>
+  <span class="tab-badge [waiting]"></span>   <!-- "●" while one of its tabs is waiting -->
   <span class="ws-used">2h</span>
   <button class="ws-more icon-button" title="Edit or remove">⋯</button>
 </li>
@@ -225,9 +256,10 @@ Mono font: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace
 ## dialogs.js (agent A)
 
 ```js
-export function showMenu({ anchor, title, subtitle, items }) // → Promise<value | null>
+export function showMenu({ anchor, title, subtitle, details, items }) // → Promise<value | null>
 //   anchor: an Element (menu opens below it, or beside it for sidebar items; kept on screen)
 //           or { x, y } client coordinates.
+//   details: an element with more to read, under the title.
 //   items: [{ label, detail?, icon?: { symbol, hex? }, disabled?, value, separatorBefore? }]
 //   ↑/↓ move (skipping disabled), Enter picks, 1-9 pick the Nth item, Esc or a click outside → null.
 //   Shows the item number (1-9) faintly at the left; `detail` dim at the right.
@@ -237,30 +269,36 @@ export function confirmDialog({ title, message, confirmLabel = 'OK', cancelLabel
 
 // prompts.js has the other questions: pickDialog, promptDialog, choiceDialog.
 
-export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, save })
+export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, checkCommands, save })
 // → Promise<boolean> (true when saved).
 //   pickFolder(start) → Promise<string | null>
-//   save({ original, name, dir, icon, color, layout, panes }) → Promise<void>; rejects with an error
-//   string, which the dialog shows (and stays open). original = existing?.name ?? null.
+//   save({ original, name, dir, icon, color, layout, panes, commands, removeCommands, renamedCommands }) →
+//   Promise<void>; rejects with an error string, which the dialog shows (and stays open).
+//   original = existing?.name ?? null. renamedCommands: [{ from, to }], for the tabs that run them.
 //   layout: a layout id ('single', …), always set; panes: one launch value per pane of that layout
-//   ({ kind: 'shell' } or { kind: 'tool', tool, profile: null | name }), always that many.
+//   ({ kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
 //     Name (hint: letters, digits, - and _), In folder (select: None (top level) + every folder by its
 //     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), Icon, Color, live
-//     Preview, Layout. `defaultName` pre-fills the name of a new workspace.
+//     Preview, Commands, Layout. `defaultName` pre-fills the name of a new workspace.
 //     Icon: "None" + a grid of overview.icons (each drawn in the chosen color, tooltip = name) + a
 //           "Custom" text box (1-8 characters, e.g. AP or an emoji). Built-ins are saved by name ("star").
 //     Color: "None" + swatches of overview.colors (tooltip = name) + a custom "#RRGGBB" box with a native
 //           <input type="color">. Named colors are saved by name ("blue"), custom ones as "#rrggbb".
 //     Preview: the icon symbol and the name, in the color, like the sidebar shows it.
+//     Commands (commands.js): a row per saved command: name, line, remove; "Add a command" adds an empty one, which
+//           doesn't count until something is typed. checkCommands (api.checkCommands) says what is wrong, below the
+//           field once it was left, and for all of them before saving. A command that a shown pane runs isn't removed.
 //     Layout: overview.layouts ([{ id, name, panes }]; a built-in copy of the 5 presets when missing) as a
 //           radio group of small CSS diagrams (tooltip and label = name; arrows/Home/End move and select,
 //           one Tab stop). The chosen diagram numbers its boxes 1-4 left to right, top to bottom
 //           (main-side: 1 = big left, 2 = top right, 3 = bottom right) to match the rows below.
 //           Then one "Pane N" <select> per pane: Shell, each tool (disabled + " (not installed)" when
-//           missing), each profile "Claude Code · work" (disabled when its tool isn't installed). A saved
-//           choice stays selectable even when disabled, and a saved profile or tool that's gone shows as
-//           "(missing profile work)" / "(missing tool x)", so opening and saving never changes a pane.
+//           missing), each profile "Claude Code · work" (disabled when its tool isn't installed), each of
+//           the commands above as they're named now (a pane keeps its command under another name).
+//           A saved choice stays selectable even when disabled, and a saved profile, tool or
+//           command that's gone shows as "(missing profile work)" / "(missing tool x)" / "(missing command dev)",
+//           so opening and saving never changes a pane.
 //           Switching layouts keeps the first N choices (rows past N are hidden, not cleared, while the
 //           dialog is open); new panes start as Shell. Hint below: opening the workspace starts these
 //           panes; 1 pane + Shell just opens a shell. Classes: style.css "workspace form: layout".
@@ -274,31 +312,38 @@ export function folderDialog({ overview, existing = null, parent = null, save })
 //   folders, minus the folder itself and its subfolders), Color ("Auto" = inherit + swatches + custom),
 //   Preview (folder icon + name in the color it will have).
 
-export function settingsDialog({ overview, preview, save })   // → Promise<boolean>
+export function worktreeDialog({ current, branches, folder, workspaceName, like, files, save })   // → Promise<boolean>
+//   save({ branch, base, path, workspace, copy }). files() → api.worktreeFiles: the files git ignores that the
+//   worktree would get, shown as .worktree-files with a box (`copy`). Create waits until they're known.
+
+export function settingsDialog({ overview, flash, preview, save })   // → Promise<boolean>
 //   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);
 //   Background opacity: input.opacity-range (minOpacity-100, disabled with no backdrop);
 //   Default folder color: swatches. preview({ backdrop, opacity }) on every change;
-//   save({ folderColor, backdrop, opacity }).
+//   Taskbar button: a checkbox, on when `flash` is. save({ folderColor, backdrop, opacity, flash }).
 
 export function isDialogOpen() // → boolean; app.js ignores its shortcuts while true.
 ```
 
 All of them render into `#overlay-root`, trap focus while open, and give focus back to the element that had it
-before (often a terminal) when they close.
+before (often a terminal) when they close. The key that opened or closed one does nothing more while it's held
+down: its repeats would pick something in a menu that just opened, or answer the program in the terminal.
 
 ## terminals.js (agent B)
 
 ```js
 export class TerminalSession {
   constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle,
-                closeLabel = 'Close tab' })
+                onOpenFile, onWebAddress, closeLabel = 'Close tab' })
   setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (app.js calls show() first).
   show(); hide()         // pane.hidden = false/true; show() fits and focuses
-  focus()
+  focus()                // leaves the keyboard in the find bar if it's there
+  find()                 // opens the find bar, or gives the open one the keyboard
   fit()                  // fit to the pane; sends api.resize when rows/cols changed
   setFontSize(px)
+  setWorkspace(name)     // the workspace got another name; used at the next restart
   // module function: setSeeThrough(on): see-through terminals draw no background (allowTransparency +
   // a clear theme background); live ones switch too.
   async restart()        // after exit: clear the screen, start the same launch again
@@ -325,6 +370,19 @@ export class TerminalSession {
   browser's own paste reaches xterm's textarea and xterm pastes (bracketed when the program asked for it).
   Everything else → true. app.js handles its shortcuts in a capture-phase listener before xterm sees them.
 - Right-click in the pane: preventDefault; with a selection, copy and clear it.
+- Links (outputlinks.js): with Ctrl held, and only then, the line under the pointer goes to `api.outputLinks(dir, text)`,
+  which says what in it names a file (`src/files/output.rs`; the page never decides). One lookup at a time, for a line
+  that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; app.js opens it with `review.openFile`.
+  The press on a link is kept from the program and from the selection.
+- Web addresses: `api.webLinks(text)` finds them in the same line (`src/web.rs`). Links a program makes itself (OSC 8)
+  come from xterm.js through `linkHandler`, which it asks for `http` and `https` only. Ctrl+click on either calls
+  `onWebAddress(address, at)` with the program's own text; app.js gives it to `showWebAddress`, and only what
+  `api.webAddress` makes of it is ever shown, copied or opened.
+- Finding (findbar.js): one `FindBar` per terminal, made by `find()` and gone when it closes; nothing of it is kept.
+  It lies over `.xterm-mount`, so the terminal keeps its size and no program draws anew, and goes to the bottom when
+  the match it stands on would be under it. `@xterm/addon-search` finds and marks, but sees the terminal through
+  `SearchedTerminal`: by itself it keeps its place in the user's selection, so Ctrl+C would copy the match instead of
+  stopping the program. The bar looks again at most every 250 ms while output comes in, and not in a hidden tab.
 - Copy: `navigator.clipboard.writeText`, falling back to `document.execCommand('copy')` with a temporary textarea.
 - After exit: show `.exit-bar` ("Process exited with code N" + Restart + Close tab). Restart → `restart()`;
   Close tab → `onCloseRequest()`. Enter in the terminal restarts; other input is ignored. Call `onExit(code)`.
@@ -335,7 +393,7 @@ export class TerminalSession {
 
 ## review.js
 
-`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), setDir, refresh, restore }`. app.js calls
+`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), openFile(dir, path, options), setDir, refresh, restore }`. app.js calls
 `setDir` with the folder the status bar follows, and `refresh` every 3 s and on window focus. `host` is what the
 panel needs from app.js (status messages, the Open menu, focus); the panel never sees a `TerminalSession`.
 
@@ -359,10 +417,47 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   list beside the diff from 900px.
 - Everything from git is untrusted text: `textContent` only.
 
+## lasttabs.js
+
+`createLastTabs({ root, api, host })` → `{ load, changed, quitting, closing, reopenClosed }`. Spec: `specs/reopen-tabs/spec.md`.
+
+- app.js calls `load()` once at the start, `changed()` whenever a tab changed (at the end of `renderTabs`), and
+  `quitting()` before `api.quit()`. `changed` saves only what differs from `state.json`, one save at a time.
+- What is saved is what the next start should offer: the open tabs, or with none open, what is still on offer.
+- The offer is drawn when it changes, never on a timer. **Reopen** asks `api.returningTabs`, then calls
+  `host.open` (`reopenTabs` in app.js); tabs whose directory is gone stay on offer. **Forget** drops it.
+- Only `rememberedTab` in app.js says what is remembered of a tab. Never a program's title: it can quote a
+  conversation.
+- Closed tabs (Ctrl+Shift+Z): `closeTab` calls `closing(tab, place)` before the tab goes, and `reopenClosed()` brings
+  back the last one, one at a time. The last ten are kept, only in memory. `place` (`placeOf` in app.js) has the
+  tab's id, which it gets back, and the ids left of it: it goes right of the nearest one that is still open. One
+  whose directory is gone goes behind the others, and is tried again after them.
+
+## jump.js
+
+`createJump({ host })` → `{ open(), refresh() }`. app.js calls `open` for Ctrl+Shift+P, and `refresh` when a tab
+closed. `host` is what the box needs from app.js: the tabs, workspaces and recent folders as plain data, the search for
+files, and going to one. What is listed, in which order and what matches is decided here; the list itself is `pickDialog`'s.
+
+- Order: waiting tabs, the other tabs, workspaces, recent folders, each by last use (`tab.lastUsed`, set by
+  `activateTab`). It's taken when the box opens and then stays: only tabs that close leave it. The tab the user is in
+  is listed ("current"), but another place is selected first, so Enter alone goes to a waiting tab or the last one.
+- Every typed word has to be in what the row shows: a tab's name, its workspace, or what one of its programs says it's
+  doing; a workspace's name, folder, or the last name of its directory; a recent folder's name.
+- A tab is known by its id, never by its position. When the selected row's tab closes, nothing is selected.
+- **Files** are those of the active tab's directory (`api.fileFind`, the search of the Files view), listed below the rest
+  when they come in. The files on show are always of the text in the box: an older answer is dropped. One search runs at
+  a time, 150 ms after the last key; at most 50 are listed. `review.openFile` opens one. Its path is matched by the
+  backend, so accents count, unlike in the other places.
+- Enter before anything is listed opens the first file that comes in, unless something else is typed.
+- Picking a workspace or recent folder opens its Open menu in the middle of the window (the sidebar may be hidden).
+- One more kind of place: add it to `places()`, with a `heading` and a `go()`. The top of the file says what a place
+  is. One that comes in later calls `redraw()`, which adds rows without moving the selected one.
+
 ## app.js (agent C)
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
-  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, programTitle, error }`),
+  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, before, programTitle, error }`),
   active index, selected workspace name, font size (localStorage `cliws.fontSize`, default 14, 9-28),
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
@@ -375,7 +470,7 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
   steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
   edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
-  **Search** (`#ws-search`, Ctrl+Shift+F, or Ctrl+F outside a terminal, or just type a letter in the list):
+  **Search** (`#ws-search`, Ctrl+Shift+F or Ctrl+F outside a terminal, or just type a letter in the list):
   filters as you type, `#sidebar.searching` while it does. Words are matched case- and accent-insensitively
   ("da nang" finds "Đà Nẵng"); every word must be in the workspace's name, its sidebar folder's path, or the
   name of its folder on disk (not the whole path: "d" would match everything on D:). A folder matches by its
@@ -388,7 +483,8 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   creating or moving an item the search would hide ends the search.
   Workspaces: Click a workspace → select it and
   open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
-  "not installed" when missing), then each profile ("Claude Code · profile work"). Picking opens a tab there.
+  "not installed" when missing), then each profile ("Claude Code · profile work"),
+  then the workspace's saved commands, then Resume…. Picking opens a tab there.
   A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
   Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
   "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
@@ -415,21 +511,32 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `dblclick` comes), its right-click menu, or Ctrl+Shift+R; double-click or right-click a pane header for a pane.
   An `input.rename-input` replaces the title in place (`state.renaming`; `renderTabs` moves it, with its text and
   caret, across rebuilds). Enter or blur keeps (unchanged text keeps the tab automatic), Esc cancels, empty = the
-  automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live in memory on
-  the tab or pane and survive restarts of its program. Nothing is sent to the session.
+  automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live on the tab or
+  pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
-  workspace (with icon) → then the Open menu for that folder.
+  workspace (with icon) → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
+- **Resume…** (`resumeSaved(target, pane = null, only = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
+  It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
+  directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
+  that empty pane moves along. `only`, `{ id, name }` of a CLI: the list starts with that one's, and the switch shows
+  every CLI's in every directory.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
   left to right, top to bottom, `main-side` pane 1 = the big one). Each tab has a `.tab-view` in
   `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
   the view minus a 2px gap) and `.pane-divider.x|.y` grab bars that drag the split (15-85%, double-click = even).
   A pane is either a `.terminal-pane` with its `TerminalSession`, or empty: a `.pane-picker` listing Shell, the
-  tools and the profiles (keys 1-9, arrows). Nothing starts in a pane unless the user picks it or saved it.
+  tools, the profiles, the workspace's commands and Resume… (keys 1-9, arrows). Nothing starts in a pane unless the
+  user picks it or saved it.
 - Opening a tab (`openLayoutTab`): build the view and panes, activate it, then start every pane at once. A
   one-pane tab that fails is removed and the error goes to the status bar; in a split tab a failed pane becomes a
   picker that says why. Split tabs show a `.pane-header` per pane (number, label = the pane's name or
-  "Shell"/"Claude Code · work", dim `.pane-title` = its program's tidied title, badge, ×); × ends that pane's
-  session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close pane" there.
+  "Shell"/"Claude Code · work"/"dev" for a saved command, dim `.pane-title` = its program's tidied title, badge,
+  ×); × ends that pane's session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close
+  pane" there. A saved command's title doesn't count while it is only the path of its shell.
+- Reopening tabs (`reopenTabs`): all of them are built in one go, before anything is waited for, so none flashes
+  by. A pane gets a shell, or a picker with `pane.before`, the CLI that ran there, on top. Before that comes
+  Resume… for only that CLI's saved sessions (`pane.resumeFrom`, from `returning` in `src/tabs.rs`), if it is installed.
+  The first output of reopened tabs counts as seen.
 - Layout button `#tab-layout` (and Ctrl+Shift+L) → menu: the 5 layouts, "Even sizes", and "Save as the layout of
   <workspace>" (calls `saveWorkspace` with the tab's layout and each pane's launch; empty panes save as shell).
   A smaller layout drops empty panes first, then ended ones, then the last ones, asking before ending any.
@@ -443,12 +550,17 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
 - Title bar: the version next to "CLI Workspaces" and on the welcome screen, from `api.about()`.
-- Every 500 ms: re-render tab and pane badges; if `document.hasFocus()`, `markSeen` the active tab's focused pane.
+- Every 500 ms: re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
+  active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
+  Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
+  window doesn't have the focus (`cliws.flashTaskbar` in localStorage turns the flash off). On `blur` the focused
+  pane counts as seen for another 500 ms, because a program may draw its screen anew when it loses the focus.
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
-  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
-  other text fields),
+  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
+  find bar: `session.find()`; elsewhere search the sidebar; Ctrl+F too, outside terminals and other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
   outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.

@@ -1,5 +1,5 @@
 //! Command-line interface. Only commands that actually work are listed here;
-//! later milestones add the TUI, `history`, `resume` and `sync`.
+//! a later milestone adds `sync`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -9,7 +9,6 @@ use clap::{Args, Parser, Subcommand};
 use crate::adapters::ToolId;
 use crate::launcher::Launch;
 use crate::layout::Layout;
-use crate::profiles::parse_env_pair;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,9 +46,40 @@ pub enum Command {
     /// Folders that group your workspaces, such as work/ and learning/ (nested ok)
     #[command(subcommand)]
     Folder(FolderCommand),
+    /// List the conversations your CLIs saved, the most recently used first
+    /// (Claude Code's, Gemini CLI's and GitHub Copilot CLI's for now)
+    History(HistoryArgs),
+    /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
+    /// and with its profile (not GitHub Copilot CLI's yet)
+    Resume(ResumeArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    /// Only those with all these words in their title, first prompt or folder on disk
+    pub query: Vec<String>,
+    /// Only this CLI's
+    #[arg(long, value_enum)]
+    pub tool: Option<ToolId>,
+    /// Only those of this folder on disk, or of one inside it
+    #[arg(long, value_name = "DIR")]
+    pub project: Option<PathBuf>,
+    /// How many to show at most
+    #[arg(short = 'n', long, value_name = "N", default_value_t = 20,
+          value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: u32,
+    /// Print them as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ResumeArgs {
+    /// Its id, or the start of it, as `cliws history` shows it
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
@@ -102,8 +132,10 @@ pub struct ProfileAddArgs {
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
     /// Plain env var, KEY=VALUE (repeatable). Keys, tokens and passwords are refused
-    #[arg(long = "env", value_parser = parse_env_pair)]
-    pub env: Vec<(String, String)>,
+    // Taken apart by `profiles::parse_env_pair`, not here: clap's own message
+    // would repeat a value it can't parse, and that may be a token.
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
     /// Extra argument for the CLI (repeatable)
     #[arg(long = "arg", allow_hyphen_values = true)]
     pub args: Vec<String>,
@@ -126,7 +158,7 @@ pub enum WorkspaceCommand {
         /// Only this folder (and the folders inside it)
         folder: Option<String>,
     },
-    /// Show one workspace: folder, icon, color, layout, repository, branch
+    /// Show one workspace: folder, icon, color, layout, commands, repository, branch
     Show { name: String },
     /// Preview the built-in icons
     Icons,
@@ -158,7 +190,7 @@ pub enum WorkspaceCommand {
         #[arg(long = "pane", value_name = "PROGRAM")]
         panes: Vec<Launch>,
     },
-    /// Change a workspace's folder on disk, place in the tree, icon, color or layout
+    /// Change a workspace's folder on disk, place in the tree, icon, color, layout or commands
     Set {
         name: String,
         /// Point it at another folder on disk
@@ -183,13 +215,22 @@ pub enum WorkspaceCommand {
         /// New pane layout (see `ws layouts`); without --pane every pane is a shell
         #[arg(long, value_enum, conflicts_with = "no_layout")]
         layout: Option<Layout>,
-        /// What a pane runs: shell, a CLI (claude) or <cli>:<profile> (claude:work).
+        /// What a pane runs: shell, a CLI (claude), <cli>:<profile> (claude:work) or a
+        /// command saved in this workspace (run:dev).
         /// Give one per pane, left to right then top to bottom
         #[arg(long = "pane", value_name = "PROGRAM", conflicts_with = "no_layout")]
         panes: Vec<Launch>,
         /// Remove the layout: the workspace opens one plain shell again
         #[arg(long)]
         no_layout: bool,
+        /// Save a command to start in this workspace, such as dev="npm run dev" (repeatable).
+        /// Keys, tokens and passwords are refused, and so are the CLIs: they have profiles
+        // Not parsed here: clap repeats what it can't parse, and that could be a token.
+        #[arg(long = "command", value_name = "NAME=COMMAND")]
+        commands: Vec<String>,
+        /// Remove a saved command (repeatable), unless a pane of the layout runs it
+        #[arg(long = "no-command", value_name = "NAME")]
+        no_commands: Vec<String>,
     },
     /// Rename a workspace
     Rename { old: String, new: String },

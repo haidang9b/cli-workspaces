@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 use cli_workspaces::config::Config;
 use cli_workspaces::detect;
 use cli_workspaces::files::{
-    self, Document, Edit, FilesError, Found, FoundText, Listing, Marks, Query, Root, Saved,
-    TablePage,
+    self, Document, Edit, FilesError, Found, FoundText, Listing, Marks, OutputLink, Query, Root,
+    Saved, TablePage,
 };
 use cli_workspaces::git::{Blame, Git, GitError};
 use serde::Serialize;
@@ -246,6 +246,20 @@ pub async fn file_search(desk: State<'_, Desktop>, dir: String, query: Query) ->
     at(desk, dir, move |place| {
         let git = place.git.as_deref().ok_or(GitError::NotInstalled)?;
         files::search(&place.root, &query, git, place.repo().is_some())
+    })
+    .await
+}
+
+/// The files that `text`, one line of what a program in `dir` printed, names.
+#[tauri::command]
+pub async fn output_links(
+    desk: State<'_, Desktop>,
+    dir: String,
+    text: String,
+) -> Reply<Vec<OutputLink>> {
+    let started_in = PathBuf::from(&dir);
+    at(desk, dir, move |place| {
+        Ok(files::output_links(&place.root, &started_in, &text))
     })
     .await
 }

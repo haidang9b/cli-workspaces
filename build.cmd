@@ -93,7 +93,8 @@ exit /b 0
 :e2e
 rem Not part of check: it opens the window. Screenshots go to target\e2e.
 cargo build -p cli-workspaces-app || exit /b 1
-node --test --test-reporter=spec "desktop/e2e/*.test.mjs"%ARGS%
+rem One file at a time, each with a few windows (WINDOWS in desktop\e2e\window.mjs). Options must come before the files.
+node --test --test-reporter=spec --test-concurrency=1%ARGS% "desktop/e2e/*.test.mjs"
 exit /b %errorlevel%
 
 :eval

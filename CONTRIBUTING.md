@@ -34,7 +34,7 @@ cd cli-workspaces
 .\build.cmd test [name]   :: tests, optionally filtered by name
 .\build.cmd fmt           :: format
 .\build.cmd check         :: fmt check + clippy (warnings are errors) + all tests
-.\build.cmd e2e           :: end-to-end tests in the real window (opens it for a few seconds)
+.\build.cmd e2e           :: end-to-end tests in the real window (a few minutes, two windows at a time)
 .\build.cmd dist          :: release build of both programs, zipped, with release notes, in dist\ (no installer)
 ```
 

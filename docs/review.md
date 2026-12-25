@@ -97,7 +97,25 @@ Two CLIs in the same folder overwrite each other's work. A **worktree** is anoth
 - Each one shows its changes and what there is to push or pull. **Open…** starts something in it.
 - **Remove…** deletes the folder. The branch and its commits stay. It refuses while there are uncommitted changes, or while a tab is open in it.
 
-A new worktree has only what's in git: run `npm install` (or the like) and copy files such as `.env` yourself.
+A new worktree has only what's in git, so run `npm install` (or the like) there.
+
+### Files git ignores, such as `.env`
+
+List them once in a file called `.worktreeinclude`, at the top of the repository, and every new worktree gets its own copy:
+
+```gitignore
+# What the project needs to run
+.env*
+!.env.example
+config/*.local.json
+```
+
+- The lines are patterns, as in `.gitignore`. Only files that match one **and** that git ignores are copied. What's in git is there already.
+- **+ New worktree** shows which files it will copy, how many and how big. Untick the box to leave them out. Above 200 MB or 5,000 files it starts unticked.
+- They come from the main worktree (the repository's first folder), whichever one you're in, and go to the same place. A file that's already in the new one is never replaced.
+- They're copies: changing `.env` in one worktree leaves the others as they are.
+- **Left out**, also when a line matches: a CLI's login file (such as `.codex/auth.json`), what a link leads to outside the repository, and repositories inside this one.
+- If a file can't be copied, the worktree and the other files are still there, and a message names it.
 
 ## Keys
 

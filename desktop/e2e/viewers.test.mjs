@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { waitForDocument, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 /** A PNG of one color. */
 function png(width, height, [r, g, b]) {
@@ -75,7 +76,7 @@ async function openFile(window, name) {
   await waitForDocument(window, name);
 }
 
-describe('Viewers', { concurrency: 5 }, () => {
+describe('Viewers', { concurrency: WINDOWS }, () => {
   test('Markdown reads as a page, and a block is edited in place', async () => {
     const text = [
       '---',
@@ -201,8 +202,7 @@ describe('Viewers', { concurrency: 5 }, () => {
       await window.press('End', { ctrl: true });
       await window.type(' Half');
       // Alt+F4 goes to the system, not to the page. This is the same close request, and leaves the focus alone.
-      await window.look(() => void window.__TAURI__.window.getCurrentWindow().close());
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.look(() => void window.__TAURI__.window.getCurrentWindow().close())), 0);
       assert.equal(await project.read('README.md'), '# Title\n\nText. Half\n');
       assert.deepEqual(window.problems, []);
     });
@@ -265,8 +265,7 @@ describe('Viewers', { concurrency: 5 }, () => {
       await window.press('End');
       await window.type(' L');
       await window.click('#win-close');
-      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
       assert.equal(await project.read('people.csv'), csv.replace('Bob', '"Bo;b"').replace('"Ada"', '"Ada L"'));
       assert.deepEqual(window.problems, []);
     });
@@ -497,8 +496,7 @@ describe('Viewers', { concurrency: 5 }, () => {
       await window.click('.table-canvas .table-cell', 'row 3'); // it stayed at the row that was selected
       await window.press('a', { ctrl: true });
       await window.press('Delete');
-      await window.look(() => void window.__TAURI__.window.getCurrentWindow().close());
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.look(() => void window.__TAURI__.window.getCurrentWindow().close())), 0);
       assert.equal(await project.read('big.csv'), ',,\n'.repeat(301));
       assert.deepEqual(window.problems, []);
     });

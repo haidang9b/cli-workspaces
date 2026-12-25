@@ -7,6 +7,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+use cli_workspaces::pty::{Event, Session, Size, SpawnSpec};
 
 struct Home {
     tmp: tempfile::TempDir,
@@ -27,35 +31,113 @@ impl Home {
         self.tmp.path().join(relative)
     }
 
-    /// Run `cliws <args>` in `projects/`.
-    fn cliws(&self, args: &[&str]) -> Ran {
-        // Our stubs come first; the rest of PATH is still needed for git.
+    /// What every run gets. PATH isn't in it.
+    fn env(&self) -> Vec<(String, OsString)> {
+        let env = |name: &str, value: OsString| (name.to_owned(), value);
+        vec![
+            env("CLIWS_HOME", self.path("cliws-home").into()),
+            env("CLIWS_LOG", "debug".into()),
+            // On Windows the home dir can't be moved, but the CLIs' own ones can:
+            // no test sees the user's own sessions.
+            env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
+            env("COPILOT_HOME", self.path("copilot").into()),
+            env("GEMINI_CLI_HOME", self.path("gemini").into()),
+        ]
+    }
+
+    /// Our stubs come first; the rest of PATH is still needed for git.
+    fn search_path(&self) -> OsString {
         let mut search = vec![self.path("bin")];
         search.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
+        std::env::join_paths(search).unwrap()
+    }
+
+    /// Run `cliws <args>` in `projects/`.
+    fn cliws(&self, args: &[&str]) -> Ran {
+        self.cliws_with("PATH", self.search_path(), args)
+    }
+
+    /// The same with another PATH.
+    fn cliws_finding(&self, search_path: OsString, args: &[&str]) -> Ran {
+        self.cliws_with("PATH", search_path, args)
+    }
+
+    /// The same with another value for one variable.
+    fn cliws_with(&self, name: &str, value: OsString, args: &[&str]) -> Ran {
         let output = Command::new(env!("CARGO_BIN_EXE_cliws"))
             .args(args)
             .current_dir(self.path("projects"))
-            .env("CLIWS_HOME", self.path("cliws-home"))
-            .env("PATH", std::env::join_paths(search).unwrap())
+            .envs(self.env())
+            .env("PATH", self.search_path())
+            .env(name, value)
             .output()
             .expect("start cliws");
         Ran::new(args, output)
     }
 
-    /// Put a program called `name` on PATH that prints its folder, one env var
+    /// The same in a terminal: wait for `question`, type `answer` and Enter.
+    /// `out` is what the screen shows at the end.
+    fn cliws_answering(&self, args: &[&str], question: &str, answer: &str) -> Ran {
+        const TIMEOUT: Duration = Duration::from_secs(30);
+        let mut env = self.env();
+        env.push(("PATH".to_owned(), self.search_path()));
+        let spec = SpawnSpec {
+            program: env!("CARGO_BIN_EXE_cliws").into(),
+            args: args.iter().map(OsString::from).collect(),
+            cwd: self.path("projects"),
+            env,
+        };
+        let (tx, rx) = mpsc::channel();
+        let mut session = Session::spawn(&spec, Size::new(30, 200), None, move |event| {
+            let _ = tx.send(event);
+        })
+        .expect("start cliws in a terminal");
+        let deadline = Instant::now() + TIMEOUT;
+        let mut answered = false;
+        let mut code = None;
+        // Once it's gone, until it has been quiet for a moment.
+        loop {
+            match rx.recv_timeout(Duration::from_millis(300)) {
+                Ok(Event::Output(bytes)) => session.feed(&bytes),
+                Ok(Event::Closed) | Err(_) if code.is_some() => break,
+                _ => {}
+            }
+            let screen = session.screen().contents();
+            if !answered && screen.contains(question) {
+                assert!(
+                    !screen.contains("args="),
+                    "started before the answer:\n{screen}"
+                );
+                session.send(format!("{answer}\r").into_bytes());
+                answered = true;
+            }
+            code = code.or_else(|| session.try_wait());
+            assert!(Instant::now() < deadline, "timed out; screen:\n{screen}");
+        }
+        let screen = session.screen().contents();
+        assert!(answered, "never asked {question:?}; screen:\n{screen}");
+        Ran {
+            what: format!("cliws {}, then {answer:?}", args.join(" ")),
+            code: code.map(|code| code as i32),
+            err: screen.clone(),
+            out: screen,
+        }
+    }
+
+    /// Put a program called `name` on PATH that prints its folder, some env vars
     /// and its arguments, then exits with 7.
     fn stub(&self, name: &str) {
         let (file, script) = if cfg!(windows) {
             (
                 format!("{name}.cmd"),
-                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho args=%*\r\nexit /b 7\r\n",
+                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho home=%GEMINI_CLI_HOME%\r\necho copilot=%COPILOT_HOME%\r\necho args=%*\r\nexit /b 7\r\n",
             )
         } else {
             (
                 name.to_owned(),
-                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"args=$*\"\nexit 7\n",
+                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"home=$GEMINI_CLI_HOME\"\necho \"copilot=$COPILOT_HOME\"\necho \"args=$*\"\nexit 7\n",
             )
         };
         let path = self.path("bin").join(file);
@@ -65,6 +147,96 @@ impl Home {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    /// A conversation as Claude Code saves it, about `prompt`, in `projects/<dir>`.
+    fn saved_session(&self, id: &str, dir: &str, prompt: &str, title: &str, day: u32) -> PathBuf {
+        self.saved_session_in("claude", id, dir, prompt, title, day)
+    }
+
+    /// The same in another config directory.
+    fn saved_session_in(
+        &self,
+        config_dir: &str,
+        id: &str,
+        dir: &str,
+        prompt: &str,
+        title: &str,
+        day: u32,
+    ) -> PathBuf {
+        let project = self.path(config_dir).join("projects").join(dir);
+        std::fs::create_dir_all(&project).unwrap();
+        let cwd = self.path("projects").join(dir);
+        let lines = [
+            serde_json::json!({
+                "type": "user", "entrypoint": "cli", "cwd": cwd, "sessionId": id,
+                "timestamp": format!("2026-03-{day:02}T10:00:00.000Z"),
+                "message": { "role": "user", "content": prompt },
+            }),
+            serde_json::json!({ "type": "ai-title", "aiTitle": title, "sessionId": id }),
+        ];
+        let file = project.join(format!("{id}.jsonl"));
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
+    }
+
+    /// The same as Gemini CLI saves it, in its own directory for `projects/<dir>`.
+    fn saved_by_gemini(&self, id: &str, dir: &str, prompt: &str, day: u32) -> PathBuf {
+        let project = self.path("gemini/.gemini/tmp").join(dir);
+        std::fs::create_dir_all(project.join("chats")).unwrap();
+        let root = self.path("projects").join(dir).display().to_string();
+        let root = if cfg!(windows) {
+            root.to_lowercase()
+        } else {
+            root
+        };
+        std::fs::write(project.join(".project_root"), root).unwrap();
+        let at = format!("2026-03-{day:02}T10:00:00.000Z");
+        let lines = [
+            serde_json::json!({
+                "sessionId": id, "projectHash": "00", "startTime": at, "lastUpdated": at, "kind": "main",
+            }),
+            serde_json::json!({
+                "id": "m1", "timestamp": at, "type": "user", "content": [{ "text": prompt }],
+            }),
+            serde_json::json!({ "$set": { "lastUpdated": at } }),
+        ];
+        let short: String = id.chars().take(8).collect();
+        let name = format!("session-2026-03-{day:02}T10-00-{short}.jsonl");
+        let file = project.join("chats").join(name);
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
+    }
+
+    /// The same as Copilot saves it. It has no title of its own when `title` is empty.
+    fn saved_by_copilot(
+        &self,
+        id: &str,
+        dir: &str,
+        prompt: &str,
+        title: &str,
+        day: u32,
+    ) -> PathBuf {
+        let session = self.path("copilot/session-state").join(id);
+        std::fs::create_dir_all(&session).unwrap();
+        let cwd = self.path("projects").join(dir);
+        let at = format!("2026-03-{day:02}T10:00:00.000Z");
+        let mut about = format!("id: {id}\ncwd: {}\n", cwd.display());
+        if !title.is_empty() {
+            about += &format!("name: {title}\n");
+        }
+        std::fs::write(session.join("workspace.yaml"), about).unwrap();
+        let event = |kind: &str, data: serde_json::Value| serde_json::json!({ "type": kind, "data": data, "id": "e1", "timestamp": at, "parentId": null });
+        let lines = [
+            event(
+                "session.start",
+                serde_json::json!({ "sessionId": id, "startTime": at, "context": { "cwd": cwd } }),
+            ),
+            event("user.message", serde_json::json!({ "content": prompt })),
+        ];
+        let file = session.join("events.jsonl");
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
     }
 
     fn config(&self) -> String {
@@ -110,6 +282,23 @@ impl Ran {
     #[track_caller]
     fn ok(self) -> Self {
         assert_eq!(self.code, Some(0), "{}\n{}", self.what, self.err);
+        self
+    }
+
+    /// What the stub printed after `key`.
+    #[track_caller]
+    fn line(&self, key: &str) -> String {
+        let line = self.out.lines().find_map(|line| line.strip_prefix(key));
+        line.unwrap_or_else(|| panic!("no {key} in:\n{}\n{}", self.out, self.err))
+            .trim()
+            .to_owned()
+    }
+
+    #[track_caller]
+    fn started_nothing(self) -> Self {
+        for text in [&self.out, &self.err] {
+            assert!(!text.contains("args="), "{} started it:\n{text}", self.what);
+        }
         self
     }
 
@@ -193,18 +382,10 @@ fn run_starts_the_real_program_with_the_profile_and_passes_its_exit_code() {
         "the program's own exit code\n{}",
         ran.err
     );
-    let line = |key: &str| {
-        ran.out
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .unwrap_or_else(|| panic!("no {key} in:\n{}", ran.out))
-            .trim()
-            .to_owned()
-    };
-    assert_same_dir(&line("cwd="), &home.path("projects/api"));
-    assert_eq!(line("greeting="), "hello");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+    assert_eq!(ran.line("greeting="), "hello");
     // The profile's arguments first, then the user's. cmd keeps the quotes.
-    assert_eq!(line("args=").replace('"', ""), "--verbose --resume a b");
+    assert_eq!(ran.line("args=").replace('"', ""), "--verbose --resume a b");
 }
 
 #[test]
@@ -212,8 +393,12 @@ fn a_secret_is_refused_and_written_nowhere() {
     let home = Home::new();
     let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
     let env = format!("SETTING={secret}");
+    let nameless = format!("={secret}");
     for args in [
         ["--env", env.as_str()],
+        // The name forgotten: the message must not repeat what it got.
+        ["--env", secret],
+        ["--env", nameless.as_str()],
         ["--env", "ANTHROPIC_API_KEY=x"],
         ["--arg", "--api-key=x"],
     ] {
@@ -229,6 +414,684 @@ fn a_secret_is_refused_and_written_nowhere() {
     }
     assert!(!home.config().contains("work"), "{}", home.config());
     assert!(!home.everything_written().contains(secret));
+}
+
+#[test]
+fn saved_sessions_are_listed_and_narrowed_down() {
+    let home = Home::new();
+    assert!(
+        home.cliws(&["history"])
+            .ok()
+            .out
+            .contains("No saved sessions")
+    );
+
+    let ids = ["11111111-aaaa", "22222222-bbbb", "33333333-cccc"];
+    let files = [
+        home.saved_session(ids[0], "api", "the login fails", "Fix the login", 1),
+        home.saved_session(
+            ids[1],
+            "docs",
+            "translate the login page",
+            "Trang Đà Nẵng",
+            3,
+        ),
+        home.saved_session(ids[2], "api", "speed it up", "Faster start", 2),
+    ];
+    // A file cut off in the middle of a line, and one that can't be read at all.
+    let half = "{\"type\":\"user\",\"message\":{\"content\":\"half a sec";
+    let text = std::fs::read_to_string(&files[2]).unwrap();
+    std::fs::write(&files[2], format!("not json either\n{text}{half}")).unwrap();
+    std::fs::create_dir(files[0].with_file_name("unreadable.jsonl")).unwrap();
+    std::fs::write(home.path("claude/projects/stray.txt"), "a stray login").unwrap();
+    // One is still being written to, as by a CLI that runs.
+    let _running = std::fs::File::options()
+        .append(true)
+        .open(&files[0])
+        .unwrap();
+    let there = everything_in(&home.path("claude"));
+    let before = files.each_ref().map(|file| {
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (std::fs::read(file).unwrap(), modified)
+    });
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["claude", "22222222", "Trang Đà Nẵng", "docs"],
+        ["claude", "33333333", "Faster start", "api"],
+        ["claude", "11111111", "Fix the login", "api"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    assert!(list.trim_end().ends_with("3 saved sessions."), "{list}");
+
+    // Words of the title, the first prompt or the directory, in any order.
+    let titles = |args: &[&str]| {
+        let mut all = vec!["history", "--json"];
+        all.extend(args);
+        let out = home.cliws(&all).ok().out;
+        let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let sessions = listing["saved_sessions"].as_array().unwrap().clone();
+        let titles: Vec<String> = sessions
+            .iter()
+            .map(|session| session["title"].as_str().unwrap().to_owned())
+            .collect();
+        (listing["total"].as_u64().unwrap(), titles)
+    };
+    let out = home.cliws(&["history", "--json", "nang"]).ok().out;
+    let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let expected = serde_json::json!({
+        "total": 1,
+        "saved_sessions": [{
+            "tool": "claude",
+            "id": "22222222-bbbb",
+            "title": "Trang Đà Nẵng",
+            "dir": home.path("projects").join("docs"),
+            "used": 1_772_532_000,
+            "profiles": [],
+        }],
+    });
+    assert_eq!(listing, expected);
+    let (login, danang) = ("Fix the login".to_owned(), "Trang Đà Nẵng".to_owned());
+    assert_eq!(titles(&["LOGIN"]), (2, vec![danang.clone(), login.clone()]));
+    assert_eq!(titles(&["da", "nang"]), (1, vec![danang.clone()]));
+    assert_eq!(titles(&["login", "--project", "api"]), (1, vec![login]));
+    assert_eq!(
+        titles(&["--limit", "1", "--tool", "claude"]),
+        (3, vec![danang])
+    );
+    assert_eq!(titles(&["nothing like it"]), (0, vec![]));
+    let one = home.cliws(&["history", "--limit", "1"]).ok().out;
+    assert!(one.contains("1 of 3 saved sessions"), "{one}");
+    home.cliws(&["history", "--tool", "codex"])
+        .refused("can't list the saved sessions of Codex CLI yet");
+
+    // Claude Code's files are as they were, and what they say is in none of ours.
+    for (file, (bytes, modified)) in files.iter().zip(&before) {
+        assert_eq!(&std::fs::read(file).unwrap(), bytes);
+        assert_eq!(&file.metadata().unwrap().modified().unwrap(), modified);
+    }
+    assert_eq!(everything_in(&home.path("claude")), there);
+    let written = home.everything_written();
+    for skipped in ["unreadable.jsonl", "33333333-cccc.jsonl", "stray.txt"] {
+        assert!(written.contains(skipped), "no {skipped} in:\n{written}");
+    }
+    assert!(
+        !written.contains("22222222-bbbb"),
+        "nothing was wrong with it"
+    );
+    for text in ["login", "Faster", "speed it up", "half a sec", "not json"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn the_newest_20_saved_sessions_are_shown() {
+    let home = Home::new();
+    for day in 1..=21 {
+        home.saved_session(&format!("{day:08}"), "api", "hello", "Greeting", day);
+    }
+    let list = home.cliws(&["history"]).ok().out;
+    assert!(list.starts_with("claude  00000021  "), "{list}");
+    assert!(
+        list.contains("00000002") && !list.contains("00000001"),
+        "{list}"
+    );
+    assert!(list.contains("20 of 21 saved sessions"), "{list}");
+}
+
+/// As if `file` was last written to `seconds` ago.
+fn written_ago(file: &Path, seconds: u64) {
+    let file = std::fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[test]
+fn a_saved_session_is_resumed_in_its_directory_by_the_start_of_its_id() {
+    let home = Home::new();
+    home.stub("claude");
+    for (id, dir, title) in [
+        ("3f2a1111-aaaa", "api", "Fix the login"),
+        ("3f2a1111-bbbb", "docs", "Write the guide"),
+        ("7d1f0c52-cccc", "docs", "Trang Đà Nẵng"),
+        ("--version", "api", "Not an id"),
+    ] {
+        let file = home.saved_session(id, dir, "hello there", title, 1);
+        written_ago(&file, 61);
+    }
+    let there = everything_in(&home.path("claude"));
+
+    let ran = home.cliws(&["resume", "7d1f"]);
+    assert_eq!(
+        ran.code,
+        Some(7),
+        "the program's own exit code\n{}",
+        ran.err
+    );
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/docs"));
+    assert_eq!(ran.line("args="), "--resume 7d1f0c52-cccc");
+    let ran = home.cliws(&["resume", "3f2a1111-aaaa"]);
+    assert_eq!(ran.line("args="), "--resume 3f2a1111-aaaa");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+
+    // Several: which ones, with ids long enough to tell them apart.
+    let ran = home
+        .cliws(&["resume", "3f2a"])
+        .refused("2 saved sessions have an id that starts with \"3f2a\"")
+        .started_nothing();
+    for text in ["3f2a1111-aaaa", "Fix the login", "3f2a1111-bbbb", "docs"] {
+        assert!(ran.err.contains(text), "no {text} in:\n{}", ran.err);
+    }
+    assert!(!ran.err.contains("7d1f"), "{}", ran.err);
+
+    // Only what's in the list, and never as an option.
+    for id in ["9", "aaaa", ""] {
+        home.cliws(&["resume", id])
+            .refused("no saved session has an id that starts with")
+            .started_nothing();
+    }
+    home.cliws(&["resume", "--", "--version"])
+        .refused("can't resume a saved session with the id \"--version\"")
+        .started_nothing();
+
+    // What it needs is gone.
+    let only_stubs = home.path("bin").into_os_string();
+    std::fs::remove_dir_all(home.path("projects/docs")).unwrap();
+    home.cliws(&["resume", "7d1f"])
+        .refused(&home.path("projects").join("docs").display().to_string())
+        .started_nothing();
+    std::fs::remove_dir_all(home.path("bin")).unwrap();
+    home.cliws_finding(only_stubs, &["resume", "3f2a1111-a"])
+        .refused("claude isn't installed");
+
+    assert_eq!(everything_in(&home.path("claude")), there);
+    let written = home.everything_written();
+    for text in ["login", "guide", "Nẵng", "hello there"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_session_that_may_still_be_running_is_asked_about_first() {
+    let home = Home::new();
+    home.stub("claude");
+    let file = home.saved_session("3f2a1111-aaaa", "api", "hello", "Fix the login", 1);
+    let just_now = || written_ago(&file, 5);
+
+    just_now();
+    home.cliws(&["resume", "3f2a"])
+        .refused("may still be running")
+        .started_nothing();
+
+    let question = "Resume it anyway? [y/N]";
+    just_now();
+    let ran = home.cliws_answering(&["resume", "3f2a"], question, "");
+    assert!(ran.out.contains("Fix the login"), "{}", ran.out);
+    ran.refused("nothing was started").started_nothing();
+
+    just_now();
+    let ran = home.cliws_answering(&["resume", "3f2a"], question, "y");
+    assert_eq!(ran.code, Some(7), "{}", ran.out);
+    assert_eq!(ran.line("args="), "--resume 3f2a1111-aaaa");
+}
+
+#[test]
+fn a_saved_session_of_a_profile_is_listed_and_resumed_with_it() {
+    let home = Home::new();
+    home.stub("claude");
+    let (work, side) = (home.path("claude-work"), home.path("claude-side"));
+    let side_env = format!("CLAUDE_CONFIG_DIR={}", side.display());
+    let add = |name: &str, how: &[&str]| {
+        let mut all = vec!["profile", "add", name, "--tool", "claude"];
+        all.extend(how);
+        home.cliws(&all).ok();
+    };
+    let work_dir = work.to_str().unwrap();
+    add("work", &["--config-dir", work_dir, "--arg", "--verbose"]);
+    add("side", &["--env", &side_env]);
+    for (config_dir, id, dir, title, day) in [
+        ("claude", "11111111-aaaa", "docs", "Write the guide", 1),
+        ("claude-work", "22222222-bbbb", "api", "Fix the login", 2),
+        ("claude-side", "33333333-cccc", "docs", "Faster start", 3),
+    ] {
+        let file = home.saved_session_in(config_dir, id, dir, "hello there", title, day);
+        written_ago(&file, 61);
+        std::fs::write(home.path(config_dir).join(".credentials.json"), "sesame").unwrap();
+    }
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines[0].starts_with("claude:side  33333333  "), "{list}");
+    assert!(lines[1].starts_with("claude:work  22222222  "), "{list}");
+    assert!(
+        lines[2].starts_with("claude       11111111  "),
+        "found without a profile:\n{list}"
+    );
+    assert!(list.ends_with("\n3 saved sessions.\n"), "{list}");
+    let profiles = |home: &Home| {
+        let out = home.cliws(&["history", "--json"]).ok().out;
+        let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let sessions = listing["saved_sessions"].as_array().unwrap().clone();
+        let profiles: Vec<_> = sessions.iter().map(|s| s["profiles"].clone()).collect();
+        serde_json::Value::from(profiles)
+    };
+    assert_eq!(profiles(&home), serde_json::json!([["side"], ["work"], []]));
+
+    let ran = home.cliws(&["resume", "2222"]);
+    assert_eq!(ran.code, Some(7), "{}", ran.err);
+    assert_same_dir(&ran.line("config="), &work);
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+    assert_eq!(ran.line("args="), "--verbose --resume 22222222-bbbb");
+    let ran = home.cliws(&["resume", "3333"]);
+    assert_same_dir(&ran.line("config="), &side);
+    assert_eq!(ran.line("args="), "--resume 33333333-cccc");
+    let ran = home.cliws(&["resume", "1111"]);
+    assert_same_dir(&ran.line("config="), &home.path("claude"));
+    assert_eq!(ran.line("args="), "--resume 11111111-aaaa");
+    // Given as a relative path, it would be another one in the session's directory.
+    let ran = home.cliws_with("CLAUDE_CONFIG_DIR", "../claude".into(), &["resume", "1111"]);
+    assert_same_dir(&ran.line("config="), &home.path("claude"));
+
+    // Two profiles in one place: listed once, and which one is the user's choice.
+    add("boss", &["--config-dir", work_dir]);
+    let list = home.cliws(&["history", "login"]).ok().out;
+    assert!(
+        list.starts_with("claude:boss, claude:work  22222222  "),
+        "{list}"
+    );
+    assert!(list.ends_with("\n1 saved session.\n"), "{list}");
+    assert_eq!(
+        profiles(&home),
+        serde_json::json!([["side"], ["boss", "work"], []])
+    );
+    let ran = home.cliws(&["resume", "2222"]).started_nothing();
+    for name in ["boss", "work"] {
+        let command = format!("cliws run claude -p {name} -- --resume 22222222-bbbb");
+        assert!(ran.err.contains(&command), "no {command} in:\n{}", ran.err);
+        let by_hand: Vec<&str> = command.split(' ').skip(1).collect();
+        assert_same_dir(&home.cliws(&by_hand).line("config="), &work);
+    }
+    ran.refused("CLI Workspaces doesn't choose");
+
+    // The value of a profile's variable and the logins are in no log.
+    let mut logs = String::new();
+    for file in everything_in(&home.path("cliws-home/data/logs")) {
+        logs += &std::fs::read_to_string(file).unwrap();
+    }
+    assert!(logs.contains("launching"), "{logs}");
+    for text in ["claude-side", "sesame", "hello there", "login"] {
+        assert!(!logs.contains(text), "{text:?} is in the log:\n{logs}");
+    }
+
+    // Without the profiles some would be missing, so it says why instead.
+    let config = home.path("cliws-home/config/config.toml");
+    std::fs::write(&config, "[profiles.work\n").unwrap();
+    for args in [&["history"][..], &["resume", "1111"]] {
+        home.cliws(args).refused("config.toml").started_nothing();
+    }
+}
+
+#[test]
+fn a_session_gemini_saved_with_a_profile_is_listed_and_resumed_with_it() {
+    let home = Home::new();
+    home.stub("gemini");
+    written_ago(
+        &home.saved_by_gemini("5a10c3d2-aaaa", "api", "hello", 1),
+        61,
+    );
+    let work = home.path("gemini-work");
+    std::fs::rename(home.path("gemini"), &work).unwrap();
+    written_ago(
+        &home.saved_by_gemini("9b04e7f6-cccc", "docs", "hello", 2),
+        61,
+    );
+    let env = format!("GEMINI_CLI_HOME={}", work.display());
+    home.cliws(&["profile", "add", "work", "--tool", "gemini", "--env", &env])
+        .ok();
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines[0].starts_with("gemini       9b04e7f6  "), "{list}");
+    assert!(lines[1].starts_with("gemini:work  5a10c3d2  "), "{list}");
+
+    let ran = home.cliws(&["resume", "5a10"]);
+    assert_same_dir(&ran.line("home="), &work);
+    assert_eq!(ran.line("args="), "--resume 5a10c3d2-aaaa");
+    // Given as a relative path, it would be another one in the session's directory.
+    let ran = home.cliws_with("GEMINI_CLI_HOME", "../gemini".into(), &["resume", "9b04"]);
+    assert_same_dir(&ran.line("home="), &home.path("gemini"));
+}
+
+#[test]
+fn a_session_gemini_saved_is_listed_with_the_others_and_resumed_by_its_id() {
+    let home = Home::new();
+    home.stub("gemini");
+    let api = home.saved_by_gemini("5a10c3d2-aaaa", "api", "the login fails\nhelp", 1);
+    home.saved_session("7d1f0c52-bbbb", "api", "hello", "Fix the start page", 2);
+    home.saved_by_gemini("9b04e7f6-cccc", "docs", "translate the guide", 3);
+    // Of a directory Gemini has forgotten.
+    let lost = home.saved_by_gemini("c0de0000-dddd", "old", "tidy up", 4);
+    std::fs::remove_file(home.path("gemini/.gemini/tmp/old/.project_root")).unwrap();
+    let half = std::fs::read_to_string(&lost).unwrap() + "{\"id\":\"m2\",\"content\":\"half a sec";
+    std::fs::write(&lost, half).unwrap();
+    written_ago(&api, 61);
+    written_ago(&lost, 61);
+    let before = std::fs::read(&api).unwrap();
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["gemini", "c0de0000", "tidy up"],
+        ["gemini", "9b04e7f6", "translate the guide"],
+        ["claude", "7d1f0c52", "Fix the start page"],
+        ["gemini", "5a10c3d2", "the login fails"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    let api_dir = home.path("projects").join("api").display().to_string();
+    let in_api = lines[3].to_lowercase();
+    assert!(in_api.ends_with(&api_dir.to_lowercase()), "{list}");
+    let list = home
+        .cliws(&["history", "--tool", "gemini", "--project", "api"])
+        .ok()
+        .out;
+    assert!(
+        list.contains("5a10c3d2") && list.contains("1 saved session."),
+        "{list}"
+    );
+
+    // Its place in Gemini's own list has changed since it was picked; its id hasn't.
+    home.saved_by_gemini("ffff0000-eeee", "api", "a newer one", 5);
+    let there = everything_in(&home.path("gemini"));
+    let ran = home.cliws(&["resume", "5a10"]);
+    assert_eq!(ran.code, Some(7), "{}", ran.err);
+    assert_eq!(ran.line("args="), "--resume 5a10c3d2-aaaa");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+
+    home.cliws(&["resume", "c0de"])
+        .refused("Gemini CLI's file doesn't say which folder on disk")
+        .started_nothing();
+
+    assert_eq!(std::fs::read(&api).unwrap(), before);
+    assert_eq!(everything_in(&home.path("gemini")), there);
+    let written = home.everything_written();
+    assert!(written.contains("-c0de0000.jsonl"), "{written}");
+    for text in ["login", "translate", "tidy up", "a newer one", "half a sec"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+/// Keep everyone else from opening `file` until the result is dropped.
+fn closed_to_others(file: &Path) -> std::fs::File {
+    let mut options = std::fs::File::options();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let held = options.read(true).open(file).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        held.set_permissions(std::fs::Permissions::from_mode(0))
+            .unwrap();
+    }
+    assert!(std::fs::File::open(file).is_err(), "it can still be opened");
+    held
+}
+
+#[test]
+fn sessions_copilot_saved_are_listed_and_never_looked_for_in_its_database() {
+    let home = Home::new();
+    let api = home.saved_by_copilot("0c10c3d2-aaaa", "api", "the login fails\nhelp", "", 1);
+    home.saved_session("7d1f0c52-bbbb", "api", "hello", "Fix the start page", 2);
+    let guide = "Translate the guide";
+    let docs = home.saved_by_copilot("9b04e7f6-cccc", "docs", "translate it", guide, 3);
+    let unreadable = home.saved_by_copilot("dddd0000-dddd", "docs", "in use", "", 4);
+    // Opened once, and nothing said.
+    let lock = home.path("copilot/session-state/eeee0000-eeee/session.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    // Its databases, with something in them that would be listed.
+    let databases = [
+        home.path("copilot/session-store.db"),
+        home.path("copilot/session-state/0c10c3d2-aaaa/session.db"),
+    ];
+    for database in &databases {
+        std::fs::copy(&api, database).unwrap();
+    }
+    let _held: Vec<_> = databases
+        .iter()
+        .chain([&unreadable])
+        .map(|file| closed_to_others(file))
+        .collect();
+    let there = everything_in(&home.path("copilot"));
+    let before = [&api, &docs].map(|file| {
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (std::fs::read(file).unwrap(), modified)
+    });
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["copilot", "9b04e7f6", guide, "docs"],
+        ["claude", "7d1f0c52", "Fix the start page", "api"],
+        ["copilot", "0c10c3d2", "the login fails", "api"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    assert!(list.trim_end().ends_with("3 saved sessions."), "{list}");
+    let out = home
+        .cliws(&["history", "--tool", "copilot", "--project", "api", "--json"])
+        .ok()
+        .out;
+    let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let expected = serde_json::json!({
+        "total": 1,
+        "saved_sessions": [{
+            "tool": "copilot",
+            "id": "0c10c3d2-aaaa",
+            "title": "the login fails",
+            "dir": home.path("projects").join("api"),
+            "used": 1_772_359_200,
+            "profiles": [],
+        }],
+    });
+    assert_eq!(listing, expected);
+
+    for (file, (bytes, modified)) in [&api, &docs].iter().zip(&before) {
+        assert_eq!(&std::fs::read(file).unwrap(), bytes);
+        assert_eq!(&file.metadata().unwrap().modified().unwrap(), modified);
+    }
+    assert_eq!(everything_in(&home.path("copilot")), there);
+    // A file that couldn't be opened is in the log. No database is, so none was tried.
+    let written = home.everything_written();
+    assert!(written.contains("dddd0000-dddd"), "{written}");
+    for text in [".db", "eeee0000", "login", "guide", "in use"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn a_session_copilot_saved_with_a_profile_shows_it_and_resuming_starts_nothing_yet() {
+    let home = Home::new();
+    let work = home.path("copilot-work");
+    let side = home.path("copilot-side");
+    for (id, dir) in [
+        ("0c10c3d2-aaaa", Some(&work)),
+        ("5a10c3d2-bbbb", Some(&side)),
+        ("9b04e7f6-cccc", None),
+    ] {
+        let file = home.saved_by_copilot(id, "api", "the login fails", "", 1);
+        written_ago(&file, 61);
+        if let Some(dir) = dir {
+            std::fs::rename(home.path("copilot"), dir).unwrap();
+        }
+    }
+    // Two profiles that look like two accounts could have the same login.
+    let own = ["profile", "add", "own", "--tool", "copilot", "--config-dir"];
+    home.cliws(&[&own[..], &[&work.display().to_string()]].concat())
+        .refused("isn't known to give copilot its own login");
+    for (name, dir) in [("work", &work), ("side", &side)] {
+        let env = format!("COPILOT_HOME={}", dir.display());
+        home.cliws(&["profile", "add", name, "--tool", "copilot", "--env", &env])
+            .ok();
+    }
+    let list = home.cliws(&["history"]).ok().out;
+    for line in [
+        "copilot:work  0c10c3d2  ",
+        "copilot:side  5a10c3d2  ",
+        "copilot       9b04e7f6  ",
+    ] {
+        assert!(list.contains(line), "no {line:?} in:\n{list}");
+    }
+
+    // The CLI gets the same directory it is listed from.
+    home.stub("copilot");
+    let ran = home.cliws(&["run", "-p", "work"]);
+    assert_same_dir(&ran.line("copilot="), &work);
+
+    // Whether it would find the session again isn't known, installed or not.
+    let only_ours = home.path("bin").into_os_string();
+    let why = "can't resume the saved sessions of GitHub Copilot CLI yet";
+    for id in ["9b04", "0c10", "5a10c3d2-bbbb"] {
+        home.cliws(&["resume", id]).refused(why).started_nothing();
+    }
+    std::fs::remove_dir_all(home.path("bin")).unwrap();
+    home.cliws_finding(only_ours, &["resume", "9b04"])
+        .refused(why);
+}
+
+/// The paths of all there is in a directory.
+fn everything_in(dir: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        all.push(entry.path());
+        all.extend(everything_in(&entry.path()));
+    }
+    all.sort();
+    all
+}
+
+#[test]
+fn a_command_from_saving_it_to_removing_it() {
+    let home = Home::new();
+    home.cliws(&["ws", "add", "api", "api"]).ok();
+    let without = home.config();
+
+    home.cliws(&[
+        "ws",
+        "set",
+        "api",
+        "--command",
+        "dev=npm run dev -- --port=80",
+        "--command",
+        r#"check=npm test && echo "all good""#,
+    ])
+    .ok();
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    let listed = "  commands   check  npm test && echo \"all good\"\n             \
+                  dev    npm run dev -- --port=80\n";
+    assert!(shown.contains(listed), "{shown}");
+
+    // Refused: nothing is saved, and a secret is repeated nowhere.
+    let saved = home.config();
+    let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    let refuse = |command: &str, why: &str| {
+        let ran = home
+            .cliws(&["ws", "set", "api", "--command", command])
+            .refused(why);
+        for text in [&ran.out, &ran.err] {
+            assert!(!text.contains(&secret[..5]), "it shows the secret:\n{text}");
+        }
+        assert_eq!(home.config(), saved);
+    };
+    refuse(&format!("up=deploy {secret}"), "looks like a key");
+    refuse(&format!("up=deploy --api-key={secret}"), "looks like a key");
+    refuse(&format!("API_KEY={secret} npm start"), "looks like a key");
+    refuse(secret, "--command dev=\"npm run dev\"");
+    refuse("go=claude -p \"go on\"", "cliws profile add");
+    assert!(!home.everything_written().contains(secret));
+
+    home.cliws(&["ws", "set", "api", "--no-command", "deploy"])
+        .refused("has no command \"deploy\"");
+    home.cliws(&[
+        "ws",
+        "set",
+        "api",
+        "--no-command",
+        "dev",
+        "--no-command",
+        "check",
+    ])
+    .ok();
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    assert!(!shown.contains("commands"), "{shown}");
+    assert_eq!(home.config(), without);
+}
+
+#[test]
+fn a_layout_with_a_command_from_saving_it_to_removing_it() {
+    let home = Home::new();
+    home.cliws(&["ws", "add", "api", "api"]).ok();
+    let without = home.config();
+    let set = |args: &[&str]| home.cliws(&[&["ws", "set", "api"], args].concat());
+
+    // Every run would leave a file.
+    set(&["--command", "dev=echo ran> ran.txt"]).ok();
+    // The name alone isn't enough, and the message says how it's written.
+    let ran = set(&["--layout", "columns", "--pane", "shell", "--pane", "dev"]);
+    assert_eq!(ran.code, Some(2), "{}", ran.err);
+    assert!(ran.err.contains("run:<command>"), "{}", ran.err);
+    set(&[
+        "--layout", "columns", "--pane", "shell", "--pane", "run:dve",
+    ])
+    .refused(r#"workspace "api", pane 2: no command named "dve""#);
+    let set_up = set(&[
+        "--layout", "columns", "--pane", "shell", "--pane", "run:dev",
+    ])
+    .ok();
+    assert!(set_up.out.contains("shell, run:dev"), "{}", set_up.out);
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    assert!(shown.contains("  panes      shell, run:dev\n"), "{shown}");
+
+    set(&["--no-command", "dev"])
+        .refused(r#"command "dev" can't be removed, because pane 2 of its layout runs it"#);
+    // A terminal gets a plain shell, whatever the layout.
+    home.cliws(&["ws", "open", "api", "--here"]).ok();
+    assert!(
+        !home.path("projects/api/ran.txt").exists(),
+        "a command starts only when its layout is opened in the window"
+    );
+
+    set(&["--no-layout", "--no-command", "dev"]).ok();
+    assert_eq!(home.config(), without);
 }
 
 #[test]

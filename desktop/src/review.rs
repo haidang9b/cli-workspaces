@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use cli_workspaces::config::{Config, validate_workspace_name};
 use cli_workspaces::detect;
-use cli_workspaces::files::{self, FilesError, Root};
+use cli_workspaces::files::{self, Copied, FilesError, Root, ToCopy};
 use cli_workspaces::git::{
     Bases, Changes, CommitDetail, CommitOptions, Committed, FileChange, FileDiff, Git, GitError,
     History, NewWorktree, Pulled, Pushed, Source, Worktrees,
@@ -183,11 +183,23 @@ pub struct AddedWorktree {
     dir: String,
     /// The workspace saved for it, if one was asked for.
     workspace: Option<String>,
+    /// What became of the files git ignores, if they were asked for.
+    copied: Option<Copied>,
+}
+
+/// The files git ignores that a worktree made now would get, for the dialog.
+/// `None`: the repository has no list of them.
+#[tauri::command]
+pub async fn worktree_files(desk: State<'_, Desktop>, dir: String) -> Reply<Option<ToCopy>> {
+    in_guarded_repo(desk, dir, files::to_copy).await
 }
 
 /// Make a worktree at `path`, and save it as the workspace `workspace` if
-/// given: next to the workspace `like`, with its icon and color.
+/// given: next to the workspace `like`, with its icon and color. `copy`: with
+/// the files git ignores that the repository lists. Which ones is looked up
+/// here, not taken from the window.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn add_worktree(
     desk: State<'_, Desktop>,
     dir: String,
@@ -196,6 +208,7 @@ pub async fn add_worktree(
     base: Option<String>,
     workspace: Option<String>,
     like: Option<String>,
+    copy: bool,
 ) -> Reply<AddedWorktree> {
     let paths = desk.paths.clone();
     let workspace = optional(workspace);
@@ -212,7 +225,22 @@ pub async fn add_worktree(
         branch,
         base: optional(base),
     };
-    let made = in_repo(desk, dir, move |git| git.add_worktree(&new)).await?;
+    let (made, copied) = in_guarded_repo(desk, dir, move |root, git| {
+        let made = git.add_worktree(&new)?;
+        let copied = copy.then(|| files::copy_to_worktree(root, git, &made));
+        Ok((made, copied))
+    })
+    .await?;
+    if let Some(done) = &copied {
+        // Numbers only: a name can say what someone works on.
+        tracing::info!(
+            files = done.files,
+            bytes = done.bytes,
+            kept = done.kept,
+            failed = done.failed,
+            "copied files into a new worktree"
+        );
+    }
     if let Some(name) = &workspace {
         let like = like.and_then(|like| config.workspaces.get(&like).cloned());
         let options = WorkspaceOptions {
@@ -223,15 +251,20 @@ pub async fn add_worktree(
             ..WorkspaceOptions::default()
         };
         workspaces::create(&paths, name, options).map_err(|err| {
+            let problem = copied.as_ref().and_then(|done| done.problem.as_deref());
             format!(
-                "the worktree is ready at {}, but it couldn't be saved as a workspace: {err:#}",
-                made.display()
+                "the worktree is ready at {}, but it couldn't be saved as a workspace: {err:#}\n{}",
+                made.display(),
+                problem.unwrap_or_default()
             )
+            .trim_end()
+            .to_owned()
         })?;
     }
     Ok(AddedWorktree {
         dir: made.display().to_string(),
         workspace,
+        copied,
     })
 }
 

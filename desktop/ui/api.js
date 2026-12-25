@@ -17,10 +17,22 @@ export const api = {
    * send it, null moves the workspace out of its folder.
    * `layout`: a layout id ('single', 'columns', 'rows', 'main-side', 'grid'), or null to
    * leave the saved layout as it is (none for a new workspace). `panes`: one launch per
-   * pane ({kind:'shell'} or {kind:'tool', tool, profile}), or null for shells.
+   * pane ({kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}), or null for shells.
+   * `commands`: saved commands to add or change ([{ name, value }], `value` is the line). `removeCommands`: names to
+   * remove. Both in one go rename one, together with the panes that run it.
    */
-  saveWorkspace: ({ original = null, name, dir, folder, icon = null, color = null, layout = null, panes = null }) =>
-    invoke('save_workspace', { original, name, dir, folder: folder ?? null, icon, color, layout, panes }),
+  saveWorkspace: ({
+    original = null, name, dir, folder, icon = null, color = null, layout = null, panes = null, commands = [], removeCommands = [],
+  }) =>
+    invoke('save_workspace', {
+      original, name, dir, folder: folder ?? null, icon, color, layout, panes, commands, removeCommands,
+    }),
+
+  /**
+   * What is wrong with these commands of one workspace ([{ name, value }]), before they're saved: for each one
+   * { name, line }, a message or null. At most 4 characters of what looks like a secret are in it.
+   */
+  checkCommands: (commands) => invoke('check_commands', { commands }),
 
   /** Forget a workspace. The folder itself is never touched. */
   removeWorkspace: (name) => invoke('remove_workspace', { name }),
@@ -40,12 +52,30 @@ export const api = {
   /** Forget a folder from the recently opened ones (the folder itself is untouched). */
   forgetDir: (dir) => invoke('forget_dir', { dir }),
 
+  /** The tabs that were open last time: [{ dir, workspace, name, layout, panes: [{ launch, name }], front }]. */
+  rememberedTabs: () => invoke('remembered_tabs'),
+
+  /** Remember these tabs in place of the ones from before. Names the user gave only, never a program's title. */
+  rememberTabs: (tabs) => invoke('remember_tabs', { tabs }),
+
+  /**
+   * What can come back of remembered tabs, as things are now; it opens nothing. { tabs, missing }:
+   * tabs: [{ dir, workspace, name, layout, front, panes: [{ name, start, first, gone, resume }] }], with for each pane
+   * the launch to start (only ever a shell), or for one that comes back empty the launch to list first, or the profile
+   * that is gone. resume: the CLI that ran there, if it can resume its saved sessions. missing: the tabs whose
+   * directory is gone, as they were given.
+   */
+  returningTabs: (tabs) => invoke('returning_tabs', { tabs }),
+
   /** Show a backdrop ('none' | 'mica' | 'acrylic') now, without saving it. */
   previewBackdrop: (backdrop) => invoke('preview_backdrop', { backdrop }),
 
   /** Save { folderColor, backdrop, opacity } to config.toml and show the backdrop. */
   saveAppearance: ({ folderColor = null, backdrop, opacity }) =>
     invoke('save_appearance', { folderColor, backdrop, opacity }),
+
+  /** The window's taskbar button: how many tabs are waiting (0: no number), and whether to flash now. */
+  showWaiting: (tabs, flash) => invoke('show_waiting', { tabs, flash }),
 
   /** Native folder picker. Resolves to a path, or null if cancelled. */
   pickFolder: (start = null) => invoke('pick_folder', { start }),
@@ -143,9 +173,18 @@ export const api = {
 
   /** { all: [{ path, branch, commit, main, current, missing, changed, ahead, behind }], folder }. */
   gitWorktrees: (dir) => invoke('git_worktrees', { dir }),
-  /** Make a worktree, saved as `workspace` if given (looking `like` another one). → { dir, workspace } */
-  addWorktree: (dir, { path, branch, base = null, workspace = null, like = null }) =>
-    invoke('add_worktree', { dir, path, branch, base, workspace, like }),
+  /**
+   * What a new worktree would get besides what's in git, or null when the repository has no .worktreeinclude:
+   * { files, bytes, large, logins, outside, other }. All but `bytes` and `large` are { count, first: [names] };
+   * the last three are left out.
+   */
+  worktreeFiles: (dir) => invoke('worktree_files', { dir }),
+  /**
+   * Make a worktree, saved as `workspace` if given (looking `like` another one). `copy`: with those files.
+   * → { dir, workspace, copied: null | { files, bytes, kept, failed, problem: null | text } }
+   */
+  addWorktree: (dir, { path, branch, base = null, workspace = null, like = null, copy = false }) =>
+    invoke('add_worktree', { dir, path, branch, base, workspace, like, copy }),
   /** Remove a worktree's folder. Resolves to the names of the workspaces forgotten with it. */
   removeWorktree: (dir, path) => invoke('remove_worktree', { dir, path }),
 
@@ -204,6 +243,21 @@ export const api = {
    */
   fileSearch: (dir, { text, regex = false, matchCase = false, inside = '' }) =>
     invoke('file_search', { dir, query: { text, regex, matchCase, dir: inside } }),
+  /**
+   * The files that one line of a program's output names, for a program started in `dir`:
+   * [{ start, end, path, line, column }]. start / end: where in `text`, in UTF-16 units. line / column: or null.
+   */
+  outputLinks: (dir, text) => invoke('output_links', { dir, text }),
+  /** The web addresses in one line of a program's output: [{ start, end }], in UTF-16 units. */
+  webLinks: (text) => invoke('web_links', { text }),
+  /**
+   * What opens for an address as a program wrote it: { address, host: [start, end], signsIn, letters }.
+   * address: all of it, in plain ASCII. host: where it leads, by its place in `address`. signsIn: a user name stands
+   * before the host. letters: the host as it reads, when it has others than a-z, or null.
+   */
+  webAddress: (text) => invoke('web_address', { text }),
+  /** Open an `address` from `webAddress` in the user's browser. Only when they picked that. */
+  openWebAddress: (address) => invoke('open_web_address', { address }),
   /** The file in the last commit: { text } (null: not text), or null when it isn't in there. */
   fileCommitted: (dir, path) => invoke('file_committed', { dir, path }),
   /** The same as an ArrayBuffer, for pictures (empty when it isn't in there). */
@@ -225,14 +279,36 @@ export const api = {
   /** How many documents have edits that aren't saved: closing the window then asks the page first. */
   filesUnsaved: (count) => invoke('files_unsaved', { count }),
 
+  // Saved sessions: the conversations the CLIs keep on disk (desktop/src/saved.rs). Titles are untrusted text, and
+  // nothing here may save or log one.
+
+  /** Read the CLIs' files, once when a list opens. Can take seconds the first time. */
+  readSavedSessions: () => invoke('read_saved_sessions'),
   /**
-   * Start a session. `launch` is {kind:'shell'} or {kind:'tool', tool, profile}.
+   * Those that `query` finds in what was read, latest first: { items: [{ tool, label, id, title, dir, used }], more }.
+   * `label`: "claude", or with the profiles it belongs to: "claude:work". `dir`: only those of this directory and what
+   * is inside it; null: of every one. `tool`: only that CLI's, with any profile; null: every one's.
+   */
+  savedSessions: (query, dir = null, tool = null) => invoke('saved_sessions', { query, dir, tool }),
+  /**
+   * { launch, dir, mayBeRunning } of one as it is now. Rejects when something it needs is missing, and when several
+   * profiles share it: then the message has a line with a command for each. Starts nothing.
+   */
+  checkSavedSession: (tool, label, id) => invoke('check_saved_session', { tool, label, id }),
+
+  /**
+   * Start a session. `launch` is {kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}.
+   * With `resume`, the id of a saved session of that tool, it goes on with that one, in its own directory: ask
+   * `checkSavedSession` first whether it may still be running.
    * `onOutput(Uint8Array)` receives everything the program prints, in order.
    * Resolves to the session id; rejects with an error string.
    */
   openSession: ({ dir, workspace = null, launch, rows, cols, onOutput }) => {
     const output = new Channel();
     output.onmessage = (data) => onOutput(new Uint8Array(data));
+    if (launch.resume) {
+      return invoke('resume_session', { launch, id: launch.resume, workspace, rows, cols, output });
+    }
     return invoke('open_session', { dir, workspace, launch, rows, cols, output });
   },
 

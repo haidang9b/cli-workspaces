@@ -10,13 +10,19 @@
 // - No network, no secrets, no inline handlers (CSP).
 
 import { api } from './api.js';
+import { createAttention, nextWaiting } from './attention.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
 import { askFocus } from './focus.js';
 import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
+import { createJump } from './jump.js';
+import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
+import { createLastTabs } from './lasttabs.js';
+import { pickSavedSession } from './resume.js';
 import { initTooltips, setTip } from './tooltip.js';
+import { showWebAddress } from './webaddress.js';
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -27,6 +33,7 @@ const STORAGE = {
   sidebarHidden: 'cliws.sidebarHidden',
   collapsed: 'cliws.collapsedFolders',
   recentHidden: 'cliws.recentHidden',
+  flashTaskbar: 'cliws.flashTaskbar',
 };
 const RECENT_SHOWN = 5; // recently opened folders listed in the sidebar
 
@@ -38,6 +45,7 @@ const FIT_DELAY_MS = 60; // debounce for re-fitting after the terminal area resi
 const DOUBLE_CLICK_MS = 250; // a click on a workspace waits this long for a second click
 const PENDING_EXIT_MS = 10000; // keep an exit for a not-yet-known session id this long
 const SHOWN_SEEN_MS = 4000; // after a tab is shown (or opened), all its panes count as seen this long
+const LEFT_SEEN_MS = 500; // after the user leaves the window: a program may draw its screen anew when it loses the focus
 
 const TONES = new Set(['good', 'warn', 'bad', 'info']);
 
@@ -121,6 +129,8 @@ const state = {
   tabs: [],
   active: -1,
   nextTabId: 1,
+  /** Goes up with every tab that is shown, so that `tab.lastUsed` tells which one was used last. */
+  uses: 0,
   /** The tab or pane being renamed: { kind: 'tab' | 'pane', target, input, initial, moving }, or null. */
   renaming: null,
 
@@ -130,7 +140,7 @@ const state = {
   selectedFolder: null,
   /** Folders shown closed in the sidebar (paths). */
   collapsed: loadCollapsed(),
-  /** The sidebar search as typed, and its words folded for matching (see foldText); no words: no search. */
+  /** The sidebar search as typed, and its words folded for matching (see matching.js); no words: no search. */
   search: { text: '', words: [] },
   /** Folders closed while searching (every folder starts open); forgotten when the search changes. */
   searchCollapsed: new Set(),
@@ -141,6 +151,8 @@ const state = {
   /** True while the settings dialog previews a look; overview refreshes then leave it alone. */
   previewing: false,
   fontSize: loadFontSize(),
+  /** Whether the taskbar button flashes when a session starts waiting. */
+  flashTaskbar: readStorage(STORAGE.flashTaskbar) !== 'false',
   sidebarHidden: readStorage(STORAGE.sidebarHidden) === 'true',
 
   message: null, // { text, tone }
@@ -161,11 +173,7 @@ const review = createReview({
   host: {
     message: (text, tone) => showMessage(text, tone),
     resized: () => fitActiveSoon(),
-    focusTerminal() {
-      const tab = activeTab();
-      if (tab) focusPane(tab, tab.focus);
-      else focusHome();
-    },
+    focusTerminal,
     workspaceAt: () => activeTab()?.target.workspace ?? (activeTab() ? null : state.selected),
     openMenu: (dir, anchor) => openLaunchMenu(targetForDir(dir), anchor),
     sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
@@ -177,6 +185,63 @@ const review = createReview({
       dom.toggleReview.setAttribute('aria-expanded', String(view !== null && view !== 'files'));
     },
   },
+});
+
+/** The tabs of last time: remembering the open ones, and the offer on the start screen (lasttabs.js). */
+const lastTabs = createLastTabs({
+  root: byId('last-tabs'),
+  api,
+  host: {
+    message: (text, tone, ms) => showMessage(text, tone, ms),
+    tabs: () => state.tabs.map(rememberedTab),
+    describe(tab) {
+      const ws = tab.workspace ? findWorkspace(tab.workspace) : null;
+      const target = ws ? workspaceTarget(ws) : targetForDir(tab.dir);
+      return { place: target.name, ran: tabLaunches({ target, panes: tab.panes }), symbol: target.symbol, hex: target.hex };
+    },
+    open: reopenTabs,
+  },
+});
+
+/** The box behind Ctrl+Shift+P: go to a tab, a workspace, a recent folder or a file by name (jump.js). */
+const jump = createJump({
+  host: {
+    tabs: () =>
+      state.tabs.map((tab) => ({
+        id: tab.tabId,
+        name: tabTitle(tab),
+        workspace: tab.target.name,
+        dir: tab.target.dir,
+        programs: tab.panes.flatMap((pane) => [pane.name, paneProgramTitle(pane)]),
+        symbol: tab.target.symbol,
+        hex: tab.target.hex,
+        waiting: tabActivity(tab, clock()) === 'waiting',
+        active: tab === activeTab(),
+        lastUsed: tab.lastUsed,
+      })),
+    workspaces: () => (state.overview?.workspaces ?? []).map((ws) => ({ ...workspaceTarget(ws), folder: ws.folder })),
+    recentDirs: () => state.overview?.recentDirs ?? [],
+    hasTab: (id) => state.tabs.some((tab) => tab.tabId === id),
+    showTab: (id) => activateTab(state.tabs.findIndex((tab) => tab.tabId === id)),
+    openWorkspace(name) {
+      const ws = findWorkspace(name);
+      if (!ws) throw new Error(`The workspace ${name} is gone.`);
+      return openLaunchMenu(workspaceTarget(ws), null);
+    },
+    openRecent: (dir) => openRecent(dir, null),
+    findFiles: (dir, text) => api.fileFind(dir, text),
+    openFile: (dir, path) => review.openFile(dir, path),
+    dismissed() {
+      // The terminal that had the keyboard closed meanwhile.
+      if (document.activeElement === document.body) focusTerminal();
+    },
+  },
+});
+
+/** The taskbar button: how many tabs are waiting, also while the user is in another program. */
+const attention = createAttention({
+  show: (tabs, flash) => api.showWaiting(tabs, flash).catch((err) => console.error('taskbar', err)),
+  flashes: () => state.flashTaskbar,
 });
 
 // ---------------------------------------------------------------------------
@@ -418,6 +483,22 @@ function renameTabTargets(oldName, newName) {
     if (tab.target.workspace !== oldName) continue;
     tab.target.workspace = newName;
     if (tab.target.name === oldName) tab.target.name = newName;
+    for (const pane of tab.panes) pane.session?.setWorkspace(newName);
+  }
+}
+
+/** After saved commands got other names ([{ from, to }]), tabs that run them follow, so that Enter finds them. */
+function renameTabCommands(workspace, renamed) {
+  const names = new Map(renamed.map(({ from, to }) => [from, to]));
+  const follow = (launch) =>
+    launch?.kind === 'command' && names.has(launch.name) ? { ...launch, name: names.get(launch.name) } : launch;
+  for (const tab of state.tabs) {
+    if (tab.target.workspace !== workspace) continue;
+    for (const pane of tab.panes) {
+      pane.launch = follow(pane.launch);
+      pane.before = follow(pane.before);
+      if (pane.launch) pane.session?.setLaunch(pane.launch);
+    }
   }
 }
 
@@ -450,8 +531,18 @@ function workspaceIcon(ws) {
   return hex ? { symbol: ws.symbol, hex } : { symbol: ws.symbol };
 }
 
-/** The Open menu's items: Shell, each tool, each profile. Values are `launch` objects. */
-function launchItems(overview) {
+/** Not a launch yet: which saved session is asked next (resumeSaved). */
+const RESUME = Object.freeze({ kind: 'resume' });
+
+function resumeItem() {
+  return menuItem({ label: 'Resume…', value: RESUME, detail: 'a saved session', separatorBefore: true });
+}
+
+/**
+ * The Open menu's items: Shell, each tool, each profile, each command saved in the workspace
+ * `ws` (null for a folder without one), and RESUME. The other values are `launch` objects.
+ */
+function launchItems(overview, ws) {
   const items = [menuItem({ label: 'Shell', detail: overview.shell, value: { kind: 'shell' } })];
   overview.tools.forEach((tool, index) => {
     items.push(
@@ -475,16 +566,26 @@ function launchItems(overview) {
       }),
     );
   });
+  ws?.commands.forEach((command, index) => {
+    items.push(
+      menuItem({
+        label: command.name,
+        value: { kind: 'command', name: command.name },
+        detail: command.value,
+        separatorBefore: index === 0,
+      }),
+    );
+  });
+  items.push(resumeItem());
   return items;
 }
 
-/** The Open menu for a folder: pick a shell, a tool or a profile, and open a tab there. */
 /** The Open menu for a workspace or folder. Resolves to true when something was opened. */
 async function openLaunchMenu(target, anchor) {
   const overview = await ensureOverview();
   if (folderMissing(target)) return false;
-  const items = launchItems(overview);
   const ws = target.workspace ? findWorkspace(target.workspace) : null;
+  const items = launchItems(overview, ws);
   if (ws?.hasLayout) {
     const { info, panes } = savedLayout(ws);
     items[0].separatorBefore = true;
@@ -498,6 +599,7 @@ async function openLaunchMenu(target, anchor) {
   }
   const choice = await showMenu({ anchor, title: target.name, subtitle: target.dir, items });
   if (!choice) return false;
+  if (choice === RESUME) return resumeSaved(target);
   if (choice.saved) await openSavedLayout(choice.saved);
   else await openTab(target, choice);
   return true;
@@ -506,7 +608,7 @@ async function openLaunchMenu(target, anchor) {
 /** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
 async function newSessionMenu(anchor) {
   const overview = await ensureOverview();
-  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' })];
+  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' }), resumeItem()];
   overview.recentDirs.slice(0, RECENT_SHOWN).forEach((recent, index) => {
     items.push(
       menuItem({
@@ -531,6 +633,10 @@ async function newSessionMenu(anchor) {
   });
   const choice = await showMenu({ anchor, title: 'New session', subtitle: 'Where should it start?', items });
   if (!choice) return;
+  if (choice === RESUME) {
+    await resumeSaved(hereTarget(overview));
+    return;
+  }
 
   let target;
   if (choice.pick) {
@@ -545,6 +651,27 @@ async function newSessionMenu(anchor) {
     target = workspaceTarget(ws);
   }
   await openLaunchMenu(target, anchor);
+}
+
+/** Where the user is: the tab in front, else the selected workspace, else where the window started. */
+function hereTarget(overview) {
+  const ws = state.selected !== null ? findWorkspace(state.selected) : null;
+  return activeTab()?.target ?? (ws ? workspaceTarget(ws) : folderTarget(overview.startDir));
+}
+
+/**
+ * Resume…: the user picks a saved session of `target`'s directory, or of another one, and it goes on in a new tab or
+ * in the empty `pane`. `only`: the CLI whose saved sessions the list starts with. Resolves to true when something was
+ * opened.
+ */
+async function resumeSaved(target, pane = null, only = null) {
+  const picked = await pickSavedSession({ api, dir: target.dir, name: target.name, only });
+  if (!picked) return false;
+  // Several workspaces can have one directory: then it stays with the one it was picked from.
+  const where = samePath(picked.dir) === samePath(target.dir) ? target : targetForDir(picked.dir);
+  if (pane) await startPaneFromPicker(pane, picked.launch, where);
+  else await openTab(where, picked.launch);
+  return true;
 }
 
 /** ⋯ / right-click on a workspace: Open…, Edit…, Remove…. */
@@ -595,6 +722,7 @@ async function newWorkspace({ folder, dir, name } = {}) {
     defaultName: name ?? '',
     defaultFolder: folder !== undefined ? folder : state.selectedFolder,
     pickFolder: folderPicker(overview),
+    checkCommands: api.checkCommands,
     save: async (values) => {
       // Rejects with the backend's error string, which the dialog shows.
       await api.saveWorkspace({ ...values, original: null });
@@ -645,17 +773,21 @@ async function editWorkspace(name) {
   const existing = findWorkspace(name);
   if (!existing) return;
   let savedName = null;
+  let renamed = [];
   const saved = await workspaceDialog({
     overview,
     existing,
     defaultDir: existing.dir,
     pickFolder: folderPicker(overview),
+    checkCommands: api.checkCommands,
     save: async (values) => {
       await api.saveWorkspace({ ...values, original: existing.name });
       savedName = String(values.name).trim();
+      renamed = values.renamedCommands;
     },
   });
   if (!saved || !savedName) return;
+  renameTabCommands(name, renamed);
   if (savedName !== name) renameTabTargets(name, savedName);
   await refreshOverview();
   const moved = findWorkspace(savedName)?.folder;
@@ -940,11 +1072,14 @@ function onRecentClick(event) {
     run(() => manageRecent(dir, more));
     return;
   }
-  if (item.classList.contains('missing')) {
-    showMessage(`${dir} doesn't exist anymore.`, 'warn');
-    return;
-  }
-  run(() => openLaunchMenu(folderTarget(dir), item));
+  run(() => openRecent(dir, item));
+}
+
+/** The Open menu for a recent folder, or why there is none. */
+async function openRecent(dir, anchor) {
+  const recent = state.overview?.recentDirs.find((r) => r.dir === dir);
+  if (recent?.exists === false) showMessage(`${dir} doesn't exist anymore.`, 'warn');
+  else await openLaunchMenu(folderTarget(dir), anchor);
 }
 
 function onRecentKeyDown(event) {
@@ -974,7 +1109,7 @@ function onRecentContextMenu(event) {
 }
 
 // ---------------------------------------------------------------------------
-// Settings (window backdrop and opacity, default folder color)
+// Settings (window backdrop and opacity, default folder color, the taskbar button)
 
 /** Show a look: the backdrop's see-through background at `opacity` percent. */
 function applyAppearance(appearance) {
@@ -998,6 +1133,7 @@ async function openSettings() {
   try {
     ok = await settingsDialog({
       overview,
+      flash: state.flashTaskbar,
       preview: ({ backdrop, opacity }) => {
         applyAppearance({ backdrop, opacity });
         if (backdrop !== previewed) {
@@ -1005,7 +1141,12 @@ async function openSettings() {
           api.previewBackdrop(backdrop).catch((err) => showMessage(`Couldn't show ${backdrop}: ${errorText(err)}`, 'bad'));
         }
       },
-      save: (values) => api.saveAppearance(values),
+      save: async ({ flash, ...appearance }) => {
+        await api.saveAppearance(appearance);
+        // Only this window needs to know, so it isn't in config.toml.
+        state.flashTaskbar = flash;
+        writeStorage(STORAGE.flashTaskbar, String(flash));
+      },
     });
   } finally {
     state.previewing = false;
@@ -1045,35 +1186,13 @@ function openRows(rows) {
 
 // Sidebar search: filters the workspace tree and the recent folders as you type.
 
-/**
- * `text` in lower case without accents ("Đà Nẵng" -> "da nang"), for matching, plus where each
- * character of it came from in `text` (from `from[i]` up to `to[i]`), for marking the matches.
- */
-function foldText(text) {
-  let folded = '';
-  const from = [];
-  const to = [];
-  let at = 0;
-  for (const ch of String(text ?? '')) {
-    const plain = ch.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/đ/g, 'd');
-    for (let i = 0; i < plain.length; i += 1) {
-      from.push(at);
-      to.push(at + ch.length);
-    }
-    folded += plain;
-    at += ch.length;
-  }
-  return { folded, from, to };
-}
-
 function searching() {
   return state.search.words.length > 0;
 }
 
 /** Every searched word is in one of `texts` (null ones are skipped). */
 function matchesSearch(...texts) {
-  const folded = texts.filter(Boolean).map((text) => foldText(text).folded);
-  return state.search.words.every((word) => folded.some((text) => text.includes(word)));
+  return matchesWords(state.search.words, ...texts);
 }
 
 /**
@@ -1112,38 +1231,9 @@ function searchRows(rows) {
   return rows.filter((row) => matched.has(row) || (row.kind === 'folder' && parents.has(row.path)));
 }
 
-/** Where the searched words are in `text`: sorted [start, end) ranges that don't overlap. */
-function searchHits(text) {
-  if (!searching()) return [];
-  const { folded, from, to } = foldText(text);
-  const ranges = [];
-  for (const word of state.search.words) {
-    for (let i = folded.indexOf(word); i >= 0; i = folded.indexOf(word, i + word.length)) {
-      ranges.push([from[i], to[i + word.length - 1]]);
-    }
-  }
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const [start, end] of ranges) {
-    const last = merged[merged.length - 1];
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
-  return merged;
-}
-
 /** A span showing `text`, with what the search matched in it marked. */
 function nameSpan(className, text) {
-  const span = el('span', className);
-  const value = String(text ?? '');
-  let at = 0;
-  for (const [start, end] of searchHits(value)) {
-    if (start > at) span.append(value.slice(at, start));
-    span.append(el('mark', 'search-hit', value.slice(start, end)));
-    at = end;
-  }
-  if (at < value.length) span.append(value.slice(at));
-  return span;
+  return markedSpan(className, text, state.search.words);
 }
 
 /** Search for `text` (from the search box, or typed into the list). */
@@ -1151,7 +1241,7 @@ function setSearch(text) {
   const value = String(text ?? '');
   if (dom.search.value !== value) dom.search.value = value;
   dom.searchClear.hidden = value === '';
-  const words = foldText(value).folded.split(/\s+/).filter(Boolean);
+  const words = searchWords(value);
   const same = words.join(' ') === state.search.words.join(' ');
   const wasSearching = searching();
   // Ending a search on an item it found: open the folders above that item, so it still shows.
@@ -1171,7 +1261,14 @@ function setSearch(text) {
   else dom.workspaceList.scrollTop = 0;
 }
 
-/** Ctrl+Shift+F: to the search box (showing the sidebar if it's hidden). */
+/** Ctrl+Shift+F: find in the output of the terminal that has the keyboard, or else search the sidebar. */
+function find(target) {
+  const pane = activeTab()?.panes.find((pane) => pane.session && pane.content.contains(target));
+  if (pane) pane.session.find();
+  else focusSearch();
+}
+
+/** To the search box (showing the sidebar if it's hidden). */
 function focusSearch({ selectAll = true } = {}) {
   if (state.sidebarHidden) toggleSidebar();
   dom.search.focus({ preventScroll: true });
@@ -1292,7 +1389,8 @@ function folderItem(folder, depth, index) {
   more.type = 'button';
   more.tabIndex = -1;
   more.title = 'New workspace or folder here, edit or remove';
-  item.append(chevron, glyph, nameSpan('folder-name', folder.name), el('span', 'folder-count', folder.count || ''), more);
+  const badge = el('span', 'tab-badge');
+  item.append(chevron, glyph, nameSpan('folder-name', folder.name), badge, el('span', 'folder-count', folder.count || ''), more);
   return item;
 }
 
@@ -1324,7 +1422,7 @@ function workspaceItem(ws, index, depth = 0) {
     if (svg) mark.append(svg);
     item.append(mark);
   }
-  item.append(el('span', 'ws-used', ws.used || ''), more);
+  item.append(el('span', 'tab-badge'), el('span', 'ws-used', ws.used || ''), more);
   return item;
 }
 
@@ -1363,6 +1461,7 @@ function renderSidebar() {
   }
   dom.workspaceList.replaceChildren(...items);
   updateSelection();
+  paintSidebarBadges(clock());
 }
 
 /** Only the "used" times changed: update them without rebuilding the list. */
@@ -1716,6 +1815,7 @@ function layoutInfo(id) {
 const allLayouts = () => LAYOUTS.map((layout) => layoutInfo(layout.id));
 
 function isLaunch(value) {
+  if (value?.kind === 'command') return typeof value.name === 'string';
   return Boolean(value) && (value.kind === 'shell' || (value.kind === 'tool' && typeof value.tool === 'string'));
 }
 
@@ -1933,6 +2033,10 @@ function createPane(tab) {
     pickerTitle: null,
     session: null,
     launch: null,
+    // In a reopened tab: the CLI that ran here, first in the list. Nothing starts it but the user.
+    before: null,
+    // Also in a reopened tab: the CLI whose saved sessions come before that, as Resume….
+    resumeFrom: null,
     programTitle: '',
     // The name the user gave the pane ('' = none). It stays when what runs in the pane changes.
     name: '',
@@ -1942,10 +2046,11 @@ function createPane(tab) {
   return pane;
 }
 
-/** "Shell", "Claude Code", "Claude Code · work", or "Empty". */
+/** "Shell", "Claude Code", "Claude Code · work", a saved command's name, or "Empty". */
 function paneLabel(pane) {
   const launch = pane.launch;
   if (!launch) return 'Empty';
+  if (launch.kind === 'command') return launch.name;
   if (launch.kind !== 'tool') return 'Shell';
   const name = toolName(launch.tool);
   return launch.profile ? `${name} · ${launch.profile}` : name;
@@ -1967,14 +2072,21 @@ function tidyTitle(title) {
     .trim();
 }
 
+// The title Windows gives a program that sets none: its own path.
+const ONLY_A_PATH = /^[A-Za-z]:[\\/][^:*?"<>|]*\.exe$/i;
+
 /** What the pane's program says it's doing (its title, tidied), or ''. */
 function paneProgramTitle(pane) {
-  return tidyTitle(pane.programTitle || quietly(() => pane.session?.title) || '');
+  const title = pane.programTitle || quietly(() => pane.session?.title) || '';
+  // A saved command has a name, which says more than the path of the shell it runs in.
+  if (pane.launch?.kind === 'command' && ONLY_A_PATH.test(title)) return '';
+  return tidyTitle(title);
 }
 
-/** The pane in a few words: its name, else its program's title, else what was started ("claude:work"). */
+/** The pane in a few words: its name, else its program's title, else what was started ("claude:work", "dev"). */
 function paneText(pane) {
-  return pane.name || paneProgramTitle(pane) || (pane.launch ? launchLabel(pane.launch) : 'empty');
+  const { name, launch } = pane;
+  return name || paneProgramTitle(pane) || (launch?.kind === 'command' ? launch.name : launch ? launchLabel(launch) : 'empty');
 }
 
 function paintPaneHeader(pane) {
@@ -2043,8 +2155,7 @@ function showPicker(pane) {
   if (pane.error) picker.append(el('div', 'pane-picker-error', pane.error));
 
   const list = el('div', 'pane-picker-list');
-  const overview = state.overview ?? normalizeOverview({});
-  launchItems(overview).forEach((item, i) => {
+  pickerItems(pane).forEach((item, i) => {
     const button = el('button', item.separatorBefore ? 'pane-choice separated' : 'pane-choice');
     button.type = 'button';
     button.disabled = Boolean(item.disabled);
@@ -2053,7 +2164,9 @@ function showPicker(pane) {
       el('span', 'pane-choice-label', item.label),
       el('span', 'pane-choice-detail', item.detail ?? ''),
     );
-    button.addEventListener('click', () => run(() => startPaneFromPicker(pane, item.value)));
+    button.addEventListener('click', () =>
+      run(() => (item.value === RESUME ? resumeSaved(tab.target, pane, item.only) : startPaneFromPicker(pane, item.value))),
+    );
     list.append(button);
   });
   picker.append(list);
@@ -2061,6 +2174,29 @@ function showPicker(pane) {
   pane.box.append(picker);
   pane.content = picker;
   paintPaneHeader(pane);
+}
+
+/**
+ * What an empty pane offers: the Open menu's items, with the CLI or command that ran in a reopened pane first. Before
+ * a CLI comes Resume…, for its own saved sessions.
+ */
+function pickerItems(pane) {
+  const { workspace } = pane.tab.target;
+  const items = launchItems(state.overview ?? normalizeOverview({}), workspace ? findWorkspace(workspace) : null);
+  const at = pane.before ? items.findIndex((item) => launchLabel(item.value) === launchLabel(pane.before)) : -1;
+  if (at > 0) {
+    const [ran] = items.splice(at, 1);
+    if (ran.separatorBefore && items[at]) items[at].separatorBefore = true;
+    items[0].separatorBefore = true;
+    items.unshift({ ...ran, separatorBefore: false, detail: ran.detail || 'ran here' });
+  }
+  const tool = pane.resumeFrom ? state.overview?.tools.find(({ id }) => id === pane.resumeFrom) : null;
+  if (tool?.installed) {
+    items.splice(items.findIndex((item) => item.value === RESUME), 1);
+    if (at < 0) items[0].separatorBefore = true;
+    items.unshift({ ...resumeItem(), separatorBefore: false, detail: `saved by ${tool.name}`, only: tool });
+  }
+  return items;
 }
 
 function onPickerKey(event, list) {
@@ -2088,9 +2224,10 @@ function onPickerKey(event, list) {
 
 /**
  * Starts `launch` in the pane (the pane must be showing, so it can be measured).
+ * `target`: where, when that isn't the tab's (a saved session of another directory).
  * On failure the pane becomes a picker that says why, and this rejects.
  */
-async function startPane(pane, launch) {
+async function startPane(pane, launch, target = pane.tab.target) {
   const tab = pane.tab;
   dropPaneContent(pane);
   pane.error = '';
@@ -2103,8 +2240,8 @@ async function startPane(pane, launch) {
     session = new TerminalSession({
       api,
       pane: content,
-      dir: tab.target.dir,
-      workspace: tab.target.workspace,
+      dir: target.dir,
+      workspace: target.workspace,
       launch,
       fontSize: state.fontSize,
       windowsBuild: state.overview?.windowsBuild ?? null,
@@ -2112,6 +2249,9 @@ async function startPane(pane, launch) {
       onExit: (code) => onPaneExit(pane, code),
       onCloseRequest: () => run(() => closePane(pane, { ask: false })),
       onTitle: (title) => onPaneTitle(pane, title),
+      // The keyboard stays in the terminal.
+      onOpenFile: ({ path, line, column }) => run(() => review.openFile(tab.target.dir, path, { line, column, focus: false })),
+      onWebAddress: (text, at) => run(() => showWebAddress({ api, text, at, message: showMessage })),
     });
   } catch (err) {
     failPane(pane, launch, err);
@@ -2143,17 +2283,23 @@ function failPane(pane, launch, err) {
   renderTabs();
 }
 
-async function startPaneFromPicker(pane, launch) {
+async function startPaneFromPicker(pane, launch, target = pane.tab.target) {
   const tab = pane.tab;
-  if (!state.tabs.includes(tab) || folderMissing(tab.target)) return;
+  // Not into a pane that has something by now: that would end it.
+  if (!state.tabs.includes(tab) || !tab.panes.includes(pane) || pane.session || folderMissing(target)) return;
+  if (tab.panes.length === 1 && target !== tab.target) {
+    // The whole tab is this pane, so it belongs where that runs.
+    tab.target = { ...target };
+    refreshGit();
+  }
   const mayFocus = askFocus();
   try {
-    await startPane(pane, launch);
+    await startPane(pane, launch, target);
   } catch {
     return; // the pane shows why
   }
   if (activeTab() === tab && tab.panes[tab.focus] === pane && !isDialogOpen() && mayFocus()) quietly(() => pane.session?.focus());
-  if (tab.target.workspace) run(refreshOverview);
+  if (target.workspace) run(refreshOverview);
 }
 
 /** Closes one pane of a split tab (it becomes empty); in a one-pane tab, closes the tab. */
@@ -2174,6 +2320,8 @@ async function closePane(pane, { ask = true } = {}) {
     if (!ok || !tab.panes.includes(pane)) return;
   }
   pane.error = '';
+  pane.before = null;
+  pane.resumeFrom = null;
   showPicker(pane);
   renderTabs();
   if (activeTab() === tab && tab.panes[tab.focus] === pane) focusPane(tab, tab.focus);
@@ -2234,7 +2382,7 @@ async function setTabLayout(tab, id) {
 async function saveTabLayout(tab) {
   const ws = tab.target.workspace ? findWorkspace(tab.target.workspace) : null;
   if (!ws) throw new Error('This tab is not in a workspace.');
-  const panes = tab.panes.map((pane) => pane.launch ?? SHELL);
+  const panes = tab.panes.map((pane) => savedLaunch(pane.launch ?? SHELL));
   await api.saveWorkspace({
     original: ws.name,
     name: ws.name,
@@ -2343,9 +2491,18 @@ function paneBySession(id) {
   return null;
 }
 
+/** Written as `cliws` does: "shell", "claude", "claude:work", "run:dev". */
 function launchLabel(launch) {
+  if (launch?.kind === 'command') return `run:${launch.name}`;
   if (!launch || launch.kind !== 'tool') return 'shell';
   return launch.profile ? `${launch.tool}:${launch.profile}` : launch.tool;
+}
+
+/** What is saved of a launch, in a layout or a remembered tab: its CLI and profile, never which conversation it was. */
+function savedLaunch(launch) {
+  if (!launch?.resume) return launch;
+  const { resume: _id, ...rest } = launch;
+  return rest;
 }
 
 /** What the tab started: "api: claude", or "api: claude + shell + gemini" for a split tab. */
@@ -2450,6 +2607,7 @@ function renderTabs() {
   const active = activeTab();
   const element = active ? tabElementFor(active) : null;
   if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  lastTabs.changed(); // whatever is remembered of a tab, changing it ends up here
 }
 
 function paneActivity(pane, time) {
@@ -2471,6 +2629,10 @@ function tabActivity(tab, time) {
   if (kinds.includes('busy')) return 'busy';
   if (kinds.every((kind) => kind === 'exited')) return 'exited';
   return 'seen';
+}
+
+function waitingTabs(time) {
+  return state.tabs.filter((tab) => tabActivity(tab, time) === 'waiting');
 }
 
 function paintBadgeSpan(span, kind, title) {
@@ -2499,12 +2661,32 @@ function paintBadge(element, tab, time) {
   paintBadgeSpan(span, kind, title);
 }
 
+/** The dot on a workspace with a waiting tab, and on a closed folder for what is inside. In place, as in the tab bar. */
+function paintSidebarBadges(time) {
+  const names = new Set(waitingTabs(time).map((tab) => tab.target.workspace));
+  const workspaces = (state.overview?.workspaces ?? []).filter((ws) => names.has(ws.name));
+  const waitsIn = (folder) => workspaces.some((ws) => `${ws.folder ?? ''}/`.startsWith(`${folder}/`));
+  for (const item of dom.workspaceList.children) {
+    const { kind, name, folder } = item.dataset;
+    const dot = kind === 'folder' ? isCollapsed(folder) && waitsIn(folder) : names.has(name);
+    paintBadgeSpan(item.querySelector('.tab-badge'), dot ? 'waiting' : 'seen');
+  }
+}
+
 function paintPaneBadge(pane, time) {
   const span = pane.header.querySelector('.pane-badge');
   if (!span) return;
   const kind = paneActivity(pane, time);
   paintBadgeSpan(span, kind, kind === 'exited' ? `Exited with code ${pane.session?.exitCode}` : null);
   pane.box.classList.toggle('waiting', kind === 'waiting');
+}
+
+/** What `tab`, the one in front, shows at `time` counts as seen, and what comes `until` then. */
+function markLookedAt(tab, time, until) {
+  const justShown = time - tab.shownAt < SHOWN_SEEN_MS;
+  tab.panes.forEach((pane, i) => {
+    if (pane.session && (i === tab.focus || justShown)) quietly(() => pane.session.markSeen(until));
+  });
 }
 
 /**
@@ -2516,11 +2698,11 @@ function paintPaneBadge(pane, time) {
 function updateBadges() {
   const time = clock();
   const active = activeTab();
-  if (active && document.hasFocus()) {
-    const justShown = time - active.shownAt < SHOWN_SEEN_MS;
-    active.panes.forEach((pane, i) => {
-      if (pane.session && (i === active.focus || justShown)) quietly(() => pane.session.markSeen(time));
-    });
+  if (active && document.hasFocus()) markLookedAt(active, time, time);
+  // What reopened tabs print first is no news, also behind the tab in front.
+  for (const tab of state.tabs) {
+    if (time - tab.reopenedAt >= SHOWN_SEEN_MS) continue;
+    for (const pane of tab.panes) quietly(() => pane.session?.markSeen(time));
   }
   for (const element of dom.tabs.children) {
     const tab = tabFor(element);
@@ -2529,6 +2711,13 @@ function updateBadges() {
   if (active && active.panes.length > 1) {
     for (const pane of active.panes) paintPaneBadge(pane, time);
   }
+  paintSidebarBadges(time);
+  const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);
+  attention.update({
+    tabs: waitingTabs(time).length,
+    sessions: new Map(panes.map((pane) => [pane.session, paneActivity(pane, time)])),
+    away: !document.hasFocus(),
+  });
 }
 
 function renderWelcome() {
@@ -2544,6 +2733,13 @@ function focusHome() {
   else dom.newTab.focus({ preventScroll: true });
 }
 
+/** The keyboard goes to the tab on show. */
+function focusTerminal() {
+  const tab = activeTab();
+  if (tab) focusPane(tab, tab.focus);
+  else focusHome();
+}
+
 function activateTab(index) {
   const next = state.tabs[index];
   if (!next) return;
@@ -2552,6 +2748,7 @@ function activateTab(index) {
   if (previous && previous !== next) previous.view.hidden = true;
   next.view.hidden = false;
   next.shownAt = clock();
+  next.lastUsed = ++state.uses;
   // show() focuses each terminal, which would make the last pane the focused one.
   const focus = next.focus;
   for (const pane of next.panes) {
@@ -2569,6 +2766,21 @@ function cycleTabs(delta) {
   if (!count) return;
   const from = state.active < 0 ? 0 : state.active;
   activateTab((from + delta + count) % count);
+}
+
+/** Ctrl+Shift+A: to the next waiting tab, and to the pane in it. */
+function goToWaiting() {
+  updateBadges(); // what the user is looking at has been seen by now
+  const time = clock();
+  const next = nextWaiting(state.tabs.map((tab) => tab.panes.map((pane) => paneActivity(pane, time))), state.active);
+  if (!next) {
+    showMessage('No session is waiting for you.');
+    return;
+  }
+  const tab = state.tabs[next.tab];
+  tab.focus = next.pane;
+  if (tab === activeTab()) focusTerminal();
+  else activateTab(next.tab);
 }
 
 /** Opens a one-pane tab running `launch`. */
@@ -2592,13 +2804,14 @@ async function openWorkspace(name) {
   else await openTab(workspaceTarget(ws), SHELL);
 }
 
-/** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
-async function openLayoutTab(target, layoutId, launches) {
-  if (folderMissing(target)) return;
-  const previous = activeTab();
+/**
+ * A new tab in front, its panes still without content. Its `opening` ends when they have some.
+ * `place`: for a closed tab that comes back, where it was (`placeOf`); otherwise it goes to the end.
+ */
+function addTab(target, layoutId, place = null) {
   const info = layoutInfo(layoutId);
   const tab = {
-    tabId: state.nextTabId++,
+    tabId: place?.id ?? state.nextTabId++,
     target: { ...target },
     // The name the user gave the tab ('' = automatic: workspace and what the program says).
     name: '',
@@ -2611,13 +2824,37 @@ async function openLayoutTab(target, layoutId, launches) {
     closed: false,
     opening: true,
     shownAt: 0,
+    reopenedAt: 0,
+    lastUsed: 0,
     fitTimer: 0,
   };
   tab.view = createTabView(tab);
   for (let i = 0; i < info.panes; i++) tab.panes.push(createPane(tab));
   buildLayout(tab);
-  state.tabs.push(tab);
-  activateTab(state.tabs.length - 1);
+  const index = place ? indexIn(place) : state.tabs.length;
+  state.tabs.splice(index, 0, tab);
+  if (index <= state.active) state.active += 1; // the tab in front until now moved along
+  activateTab(index);
+  return tab;
+}
+
+/** Where a tab is in the tab bar: { id, left: the ids of the tabs left of it, the nearest first }. */
+function placeOf(tab) {
+  const left = state.tabs.slice(0, state.tabs.indexOf(tab)).map((one) => one.tabId);
+  return { id: tab.tabId, left: left.reverse() };
+}
+
+/** The index for a tab that was in `place`: right of the nearest one on its left that is still open. */
+function indexIn({ left }) {
+  const neighbor = left.map((id) => state.tabs.findIndex((tab) => tab.tabId === id)).find((index) => index >= 0);
+  return (neighbor ?? -1) + 1;
+}
+
+/** Opens a tab with `layoutId`, starting launches[i] in pane i (a shell where none is given). */
+async function openLayoutTab(target, layoutId, launches) {
+  if (folderMissing(target)) return;
+  const previous = activeTab();
+  const tab = addTab(target, layoutId);
 
   const wanted = tab.panes.map((_, i) => (isLaunch(launches[i]) ? launches[i] : SHELL));
   const results = await Promise.allSettled(tab.panes.map((pane, i) => startPane(pane, wanted[i])));
@@ -2648,6 +2885,67 @@ async function openLayoutTab(target, layoutId, launches) {
   if (target.workspace) run(refreshOverview);
 }
 
+/**
+ * A tab as it's remembered (RememberedTab in src/tabs.rs): what the user set up, and never what a program
+ * says it's doing, because that can quote a conversation.
+ */
+function rememberedTab(tab) {
+  return {
+    dir: tab.target.dir,
+    workspace: tab.target.workspace,
+    name: tab.name,
+    layout: tab.layout,
+    panes: tab.panes.map((pane) => ({ launch: savedLaunch(pane.launch ?? pane.before), name: pane.name })),
+    front: tab === activeTab(),
+  };
+}
+
+/**
+ * Brings back remembered tabs, as api.returningTabs answered: shells start, the other panes wait for a
+ * choice, and the tab that was in front is in front again. Resolves to how many panes couldn't start.
+ * `place`: where a closed tab was, when it is the only one.
+ *
+ * All of them are set up before the first `await`. A terminal has to be showing while it's made, so each tab
+ * shows for that moment, but nobody sees them flash by, and no key can land in the wrong one.
+ */
+async function reopenTabs(returning, mayFocus, place = null) {
+  if (!returning.length) return 0;
+  const elsewhere = mayFocus() ? null : document.activeElement;
+  const starting = [];
+  const tabs = returning.map((saved) => {
+    const ws = saved.workspace ? findWorkspace(saved.workspace) : null;
+    const tab = addTab(ws ? workspaceTarget(ws) : folderTarget(saved.dir), saved.layout, place);
+    tab.name = cleanName(saved.name);
+    saved.panes.forEach(({ name, start, first, gone, resume }, i) => {
+      const pane = tab.panes[i];
+      if (!pane) return;
+      pane.name = cleanName(name);
+      if (start) {
+        starting.push(startPane(pane, start));
+        return;
+      }
+      pane.before = first;
+      pane.resumeFrom = resume;
+      if (gone) pane.error = `A CLI ran here with the profile ${gone}, which is gone.`;
+      showPicker(pane);
+    });
+    tab.reopenedAt = clock();
+    return tab;
+  });
+  const front = tabs[Math.max(0, returning.findIndex((saved) => saved.front))];
+  activateTab(state.tabs.indexOf(front));
+  elsewhere?.focus({ preventScroll: true });
+
+  const results = await Promise.allSettled(starting);
+  for (const tab of tabs) {
+    tab.opening = false;
+    tab.reopenedAt = clock();
+  }
+  if (activeTab() === front && !isDialogOpen() && mayFocus()) focusPane(front, front.focus);
+  run(refreshOverview); // the backend marked their workspaces as used
+  return results.filter((result) => result.status === 'rejected').length;
+}
+
 /** Removes a tab right away (ends its sessions). */
 function removeTab(tab) {
   const index = state.tabs.indexOf(tab);
@@ -2658,6 +2956,7 @@ function removeTab(tab) {
   for (const pane of tab.panes) dropPaneContent(pane);
   tab.view.remove();
   state.tabs.splice(index, 1);
+  jump.refresh();
 
   if (index < state.active) {
     state.active -= 1;
@@ -2684,8 +2983,9 @@ async function closeTab(tab, { ask = true } = {}) {
         ? `End ${tabTitle(tab)}? It's still running.`
         : `Close ${tab.target.name} with all its panes? ${running === 1 ? 'A session is' : `${running} sessions are`} still running.`;
     const ok = await confirmDialog({ title: 'End session', message, confirmLabel: 'End', danger: true });
-    if (!ok) return;
+    if (!ok || !state.tabs.includes(tab)) return;
   }
+  lastTabs.closing(rememberedTab(tab), placeOf(tab));
   removeTab(tab);
 }
 
@@ -2869,12 +3169,14 @@ function onTabsContextMenu(event) {
       items.push(menuItem({ label: 'Save folder as workspace…', value: 'save', separatorBefore: true }));
     }
     items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: true }));
+    items.push(menuItem({ label: 'Reopen closed tab', value: 'reopen', detail: 'Ctrl+Shift+Z' }));
     const choice = await showMenu({ anchor: at, title: tabTitle(tab), subtitle: tab.target.dir, items });
     if (!state.tabs.includes(tab)) return;
     if (choice === 'rename') startRename('tab', tab);
     else if (choice === 'auto') clearName('tab', tab);
     else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
     else if (choice === 'close') await closeTab(tab);
+    else if (choice === 'reopen') await lastTabs.reopenClosed();
   });
 }
 
@@ -3182,7 +3484,7 @@ function shortcutFor(event) {
       case 'O':
         return { once: true, run: () => openFolder() };
       case 'F':
-        return { once: true, run: () => focusSearch() };
+        return { once: true, run: () => find(event.target) };
       case 'B':
         return { once: true, run: toggleSidebar };
       case 'G':
@@ -3193,6 +3495,12 @@ function shortcutFor(event) {
         return { once: true, run: () => layoutMenu(dom.tabLayout) };
       case 'R':
         return { once: true, run: renameActiveTab };
+      case 'P':
+        return { once: true, run: () => jump.open() };
+      case 'A':
+        return { once: true, run: goToWaiting };
+      case 'Z':
+        return canRedo(event.target) ? null : { once: true, run: () => lastTabs.reopenClosed() };
       default:
         return null;
     }
@@ -3222,7 +3530,7 @@ function isReloadKey(event) {
 }
 
 function inTerminal(target) {
-  return target instanceof Element && target.closest('.terminal-pane') !== null;
+  return target instanceof Element && target.closest('.terminal-pane') !== null && !target.closest('.find-bar');
 }
 
 /** The Files view has its own find, and its editor uses Alt+Arrow. */
@@ -3232,6 +3540,12 @@ function inFiles(target) {
 
 function isOtherTextField(target) {
   return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target !== dom.search;
+}
+
+/** Where Ctrl+Shift+Z is redo: a text field, or a document. */
+function canRedo(target) {
+  if (inTerminal(target)) return false; // xterm.js reads the keys in a text field
+  return target === dom.search || isOtherTextField(target) || (target instanceof Element && target.closest('.doc-body') !== null);
 }
 
 function onShortcut(event) {
@@ -3270,14 +3584,27 @@ function onWindowFocus() {
   updateBadges();
 }
 
+/** The user goes to another program (or into a frame of ours, which is no leaving). */
+function onWindowBlur() {
+  const tab = activeTab();
+  if (!tab || document.hasFocus()) return;
+  const time = clock();
+  markLookedAt(tab, time, time + LEFT_SEEN_MS);
+  updateBadges();
+}
+
 async function onConfirmQuit(running) {
   if (state.quitAsking) return;
   state.quitAsking = true;
+  const quit = async () => {
+    await lastTabs.quitting();
+    await api.quit();
+  };
   try {
     const count = Number(running) || 0;
     const unsaved = await review.flush();
     if (!count && !unsaved) {
-      await api.quit();
+      await quit();
       return;
     }
     const why = [];
@@ -3301,7 +3628,7 @@ async function onConfirmQuit(running) {
       confirmLabel: 'Quit',
       danger: true,
     });
-    if (ok) await api.quit();
+    if (ok) await quit();
   } catch (err) {
     showMessage(`Couldn't quit: ${errorText(err)}`, 'bad');
   } finally {
@@ -3313,6 +3640,7 @@ function wireEvents() {
   window.addEventListener('keydown', onShortcut, true);
   document.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('focus', onWindowFocus);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
   dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));
@@ -3423,6 +3751,7 @@ async function start() {
       updateSelection();
     }
   }
+  await lastTabs.load();
   wireEvents();
   startTimers();
   refreshGit();
@@ -3487,6 +3816,7 @@ function exposeDiagnostics() {
               activity: paneActivity(pane, time),
               error: pane.error,
               screen: screenOf(pane),
+              size: pane.session?.size ?? null,
             })),
           };
         }),

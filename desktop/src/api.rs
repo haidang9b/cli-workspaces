@@ -6,23 +6,26 @@ use std::path::{Path, PathBuf};
 
 use cli_workspaces::adapters::{self, ToolId};
 use cli_workspaces::config::{
-    Appearance, Backdrop, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name, folder_parent,
+    self, Appearance, Backdrop, CommandProblems, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name,
+    folder_parent,
 };
 use cli_workspaces::folders::{self, TreeRow};
 use cli_workspaces::launcher::{self, Launch};
 use cli_workspaces::layout::Layout;
 use cli_workspaces::paths::{self, Paths};
-use cli_workspaces::pty::Size;
+use cli_workspaces::pty::{Size, SpawnSpec};
 use cli_workspaces::state::{self, State as Recent};
+use cli_workspaces::tabs::{self, RememberedTab, Returning};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
 use cli_workspaces::{color, detect, git, icon};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::window::{Color, Effect, EffectsBuilder};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sessions::Sessions;
+use crate::taskbar;
 
 /// Shared state of the desktop app.
 pub struct Desktop {
@@ -90,6 +93,8 @@ struct WorkspaceView {
     panes: Vec<Launch>,
     /// Whether the user saved a layout. If not, opening the workspace starts one plain shell.
     has_layout: bool,
+    /// The commands saved in it, by name; `value` is the command line.
+    commands: Vec<Named>,
 }
 
 #[derive(Serialize)]
@@ -170,18 +175,15 @@ struct ProfileView {
     installed: bool,
 }
 
-#[derive(Serialize)]
-struct Named {
+#[derive(Serialize, Deserialize)]
+pub struct Named {
     name: String,
     value: String,
 }
 
-fn short_ago(then: Option<u64>) -> String {
-    match state::ago(then, state::now()).as_str() {
-        "never" => String::new(),
-        "just now" => "now".to_owned(),
-        other => other.trim_end_matches(" ago").to_owned(),
-    }
+fn pairs(commands: Vec<Named>) -> Vec<(String, String)> {
+    let pair = |command: Named| (command.name, command.value);
+    commands.into_iter().map(pair).collect()
 }
 
 #[derive(Serialize)]
@@ -240,7 +242,7 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 || dir.to_owned(),
                 |name| name.to_string_lossy().into_owned(),
             ),
-            used: short_ago(Some(at)),
+            used: state::short_ago(Some(at)),
             exists: Path::new(dir).is_dir(),
         })
         .collect();
@@ -268,11 +270,19 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 symbol: ws.symbol().map(str::to_owned),
                 color: ws.color.clone(),
                 hex: ws.rgb().map(|rgb| rgb.hex()),
-                used: short_ago(recent.last_used(name)),
+                used: state::short_ago(recent.last_used(name)),
                 exists: ws.dir.is_dir(),
                 layout: ws.layout(),
                 panes: ws.pane_launches(),
                 has_layout: ws.has_layout(),
+                commands: ws
+                    .commands
+                    .iter()
+                    .map(|(name, line)| Named {
+                        name: name.clone(),
+                        value: line.clone(),
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -371,6 +381,9 @@ pub(crate) fn optional(text: Option<String>) -> Option<String> {
 /// `layout` is a layout id, or `None` to leave the saved layout as it is (none
 /// for a new workspace). `panes` go with `layout` (`None`: all shells) and are
 /// ignored without it. "single" with a shell pane removes the layout.
+///
+/// `commands` are saved commands to add or change, and `remove_commands` names of
+/// ones to remove (none for a new workspace). The others stay as they are.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn save_workspace(
@@ -383,6 +396,8 @@ pub async fn save_workspace(
     color: Option<String>,
     layout: Option<String>,
     panes: Option<Vec<Launch>>,
+    commands: Vec<Named>,
+    remove_commands: Vec<String>,
 ) -> Reply<()> {
     let paths = &desk.paths;
     let name = name.trim().to_owned();
@@ -394,6 +409,7 @@ pub async fn save_workspace(
         .transpose()
         .map_err(fail)?;
     let panes = layout.and(panes);
+    let commands = pairs(commands);
     match optional(original) {
         None => {
             let options = WorkspaceOptions {
@@ -403,6 +419,7 @@ pub async fn save_workspace(
                 color,
                 layout,
                 panes: panes.unwrap_or_default(),
+                commands,
             };
             workspaces::create(paths, &name, options).map_err(fail)?;
         }
@@ -418,7 +435,9 @@ pub async fn save_workspace(
                 color,
                 layout,
                 panes,
-                clear_layout: false,
+                remove_commands,
+                commands,
+                ..SetOptions::default()
             };
             workspaces::update(paths, &original, options).map_err(fail)?;
             if name != original {
@@ -427,6 +446,13 @@ pub async fn save_workspace(
         }
     }
     Ok(())
+}
+
+/// What is wrong with the commands in the workspace dialog, before it saves them: one answer
+/// for each. Never has more than 4 characters of a secret in it.
+#[tauri::command]
+pub fn check_commands(commands: Vec<Named>) -> Vec<CommandProblems> {
+    config::check_commands(&pairs(commands))
 }
 
 /// Forget a workspace. The folder itself is never touched.
@@ -497,10 +523,32 @@ pub async fn remove_folder(desk: State<'_, Desktop>, path: String) -> Reply<Remo
 /// Forget a folder from the recently opened ones. The folder itself is untouched.
 #[tauri::command]
 pub async fn forget_dir(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
-    let path = desk.paths.state_file();
-    let mut recent = Recent::load(&path);
-    recent.forget_dir(&dir);
-    recent.save(&path).map_err(fail)
+    state::update(&desk.paths.state_file(), |recent| recent.forget_dir(&dir)).map_err(fail)
+}
+
+/// The tabs that were open last time, for the window to offer.
+#[tauri::command]
+pub async fn remembered_tabs(desk: State<'_, Desktop>) -> Reply<Vec<RememberedTab>> {
+    Ok(Recent::load(&desk.paths.state_file()).tabs)
+}
+
+/// Remember the tabs that are open now, in place of the ones from before.
+#[tauri::command]
+pub async fn remember_tabs(desk: State<'_, Desktop>, tabs: Vec<RememberedTab>) -> Reply<()> {
+    state::update(&desk.paths.state_file(), |state| state.tabs = tabs).map_err(fail)
+}
+
+/// What can come back of `tabs` as things are now. Opens and starts nothing.
+#[tauri::command]
+pub async fn returning_tabs(
+    desk: State<'_, Desktop>,
+    tabs: Vec<RememberedTab>,
+) -> Reply<Returning> {
+    let config = Config::load(&desk.paths.config_file()).map_err(fail)?;
+    // A directory on a network drive can take a while to answer.
+    tauri::async_runtime::spawn_blocking(move || tabs::returning(&config, tabs))
+        .await
+        .map_err(fail)
 }
 
 /// Show `backdrop` behind the window now, without saving it (the settings
@@ -558,6 +606,16 @@ pub fn saved_backdrop(paths: &Paths) -> Backdrop {
     Config::load(&paths.config_file())
         .map(|config| config.appearance.backdrop())
         .unwrap_or_default()
+}
+
+/// Tell the taskbar how many tabs are waiting, and flash the window's button there if asked.
+/// A number and a yes or no: nothing a session says leaves the window.
+#[tauri::command]
+pub fn show_waiting(window: WebviewWindow, tabs: u32, flash: bool) -> Reply<()> {
+    if flash {
+        taskbar::flash(&window).map_err(fail)?;
+    }
+    taskbar::show_waiting(&window, tabs).map_err(fail)
 }
 
 /// Native folder picker. `None` if the user cancelled.
@@ -636,7 +694,7 @@ pub async fn git_status(desk: State<'_, Desktop>, dir: String) -> Reply<Option<G
     .map_err(fail)
 }
 
-/// Start a shell or a CLI in `dir` and stream its output to `output`.
+/// Start a shell, a CLI or a saved command in `dir` and stream its output to `output`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_session(
@@ -659,26 +717,46 @@ pub async fn open_session(
         &launch,
     )
     .map_err(fail)?;
+    start_session(
+        &desk,
+        &spec,
+        workspace.as_deref(),
+        &launch.label(),
+        Size::new(rows, cols),
+        output,
+    )
+}
+
+/// Start what `spec` says and remember where: the workspace as used, else the
+/// folder as opened. `what` is for the log.
+pub(crate) fn start_session(
+    desk: &Desktop,
+    spec: &SpawnSpec,
+    workspace: Option<&str>,
+    what: &str,
+    size: Size,
+    output: Channel<InvokeResponseBody>,
+) -> Reply<u64> {
+    let paths = &desk.paths;
     let node = detect::find_binary("node", paths);
     let id = desk
         .sessions
-        .open(&spec, Size::new(rows, cols), node.as_deref(), output)
+        .open(spec, size, node.as_deref(), output)
         .map_err(fail)?;
-    match &workspace {
+    let dir = spec.cwd.display().to_string();
+    match workspace {
         Some(name) => workspaces::mark_used(paths, name),
         None => remember_dir(paths, &dir),
     }
-    tracing::info!(id, what = %launch.label(), dir, "desktop session opened");
+    tracing::info!(id, what, dir, "desktop session opened");
     Ok(id)
 }
 
 /// Record a folder opened without a workspace, for "recent folders". A
 /// convenience: failures are only logged.
 fn remember_dir(paths: &Paths, dir: &str) {
-    let path = paths.state_file();
-    let mut recent = Recent::load(&path);
-    recent.touch_dir(dir, state::now());
-    if let Err(err) = recent.save(&path) {
+    let opened = |recent: &mut Recent| recent.touch_dir(dir, state::now());
+    if let Err(err) = state::update(&paths.state_file(), opened) {
         tracing::warn!(%err, "couldn't save recent folders");
     }
 }

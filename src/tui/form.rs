@@ -99,6 +99,8 @@ pub struct MenuItem<T> {
     pub text: String,
     /// Dim text after the label, such as a folder or "not installed".
     pub detail: String,
+    /// Without room for all of `detail`, its start is shown and not its end.
+    pub detail_from_start: bool,
     pub enabled: bool,
 }
 
@@ -109,13 +111,21 @@ impl<T> MenuItem<T> {
             icon: None,
             text: text.into(),
             detail: String::new(),
+            detail_from_start: false,
             enabled: true,
         }
     }
 
+    /// A path, or something short: a long one keeps its end.
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
         self
+    }
+
+    /// Something to read from its start, such as a command line.
+    pub fn detail_from_start(mut self, detail: impl Into<String>) -> Self {
+        self.detail_from_start = true;
+        self.detail(detail)
     }
 
     pub fn icon(mut self, icon: Option<(String, Option<Rgb>)>) -> Self {

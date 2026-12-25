@@ -1,7 +1,8 @@
 //! The parts of the development flow a machine can check: every skill in
 //! `.claude/skills` is well formed and has an eval, and the specs and tickets
 //! in `specs/` say what `specs/README.md` allows. Whether a skill works is
-//! what its eval is for (`build.cmd eval`).
+//! what its eval is for (`build.cmd eval`). Also that the window tests leave
+//! the computer usable while they run.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -90,8 +91,13 @@ fn every_skill_is_named_after_its_directory_and_says_when_to_use_it() {
 fn links_lead_somewhere() {
     let mut files = vec![root().join("GLOSSARY.md")];
     let mut dirs = vec![root().join(".claude"), root().join("specs")];
+    // Where Claude Code puts other checkouts of this repository, builds and all.
+    let worktrees = root().join(".claude/worktrees");
     while let Some(dir) = dirs.pop() {
         for path in entries(&dir) {
+            if path == worktrees {
+                continue;
+            }
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|ext| ext == "md") {
@@ -168,6 +174,37 @@ fn specs_and_tickets_are_well_formed() {
                     "{at} is done, but ticket {blocker} is {blocker_status}"
                 );
             }
+        }
+    }
+}
+
+/// Each window is a whole browser. Thirty at once, as it once was, take all of
+/// the processor, and tests fail because nothing answers in time.
+#[test]
+fn the_window_tests_open_few_windows_at_once() {
+    let script = read(&root().join("build.cmd"));
+    let run = script
+        .lines()
+        .find(|line| line.starts_with("node --test") && line.contains("desktop/e2e"))
+        .unwrap();
+    let at = |what: &str| {
+        run.find(what)
+            .unwrap_or_else(|| panic!("no {what} in: {run}"))
+    };
+    // Node doesn't look at options after the files, and says nothing about them.
+    assert!(at("--test-concurrency=1") < at("%ARGS%"), "{run}");
+    assert!(at("%ARGS%") < at("desktop/e2e"), "{run}");
+
+    for file in entries(&root().join("desktop/e2e")) {
+        for line in read(&file)
+            .lines()
+            .filter(|line| line.contains("concurrency:"))
+        {
+            assert!(
+                line.contains("{ concurrency: WINDOWS }"),
+                "{}: {line}",
+                name(&file)
+            );
         }
     }
 }

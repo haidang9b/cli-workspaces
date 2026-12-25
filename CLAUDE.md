@@ -7,15 +7,15 @@ Guidance for Claude Code when working in this repository.
 **CLI Workspaces** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`cliws`, which also has an in-terminal TUI) and a **desktop window** (`cliws-app`, Tauri). It has five features:
 
 1. **Terminal manager** (done), in two forms sharing one core:
-   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left as a tree of folders with a **+ New workspace** button and a search box (Ctrl+Shift+F) that filters workspaces, folders and recent folders as you type, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces and folders. Rounded corners throughout, and a Settings dialog for the window backdrop (Mica / Acrylic) with an opacity slider and the default folder color. **Open folder** (Ctrl+Shift+O) opens any folder without saving it; such folders show under Recent folders.
+   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left as a tree of folders with a **+ New workspace** button and a search box (Ctrl+Shift+F outside a terminal; in one, that key finds in its output) that filters workspaces, folders and recent folders as you type, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces and folders. Rounded corners throughout, and a Settings dialog for the window backdrop (Mica / Acrylic) with an opacity slider and the default folder color. **Open folder** (Ctrl+Shift+O) opens any folder without saving it; such folders show under Recent folders.
    - **TUI** (`cliws tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
    Tabs show which session is waiting for input, and are named after what their program says it's doing (the
    terminal title it sets, OSC 0/2, tidied by `tidy_title` / `tidyTitle`) unless the user renamed the tab or pane.
    **Files** (done, desktop window only; `Ctrl+Shift+E`): the active tab's directory as a tree, and the files opened from it: an editor (Monaco) that saves by itself and never over a change it hasn't seen, and viewers for Markdown (edited block by block), CSV, images, PDF, sound, video, HTML, notebooks and Mermaid. It never runs a file, goes online or writes to a session.
-   **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
-2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
+   **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, with a copy of the files git ignores that `.worktreeinclude` lists; open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
+2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, a CLI with a profile, or a saved command), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
-4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
+4. **Session history** (in progress: `cliws history` lists Claude Code's, Gemini CLI's and Copilot CLI's; `cliws resume`, or **Resume…** in the desktop window, goes on with one, not with Copilot's yet): list the **saved sessions** of every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
@@ -71,7 +71,7 @@ build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
 build.cmd fmt                :: cargo fmt
 build.cmd check              :: fmt --check + clippy -D warnings + test, both crates (run before calling a task done)
-build.cmd e2e                :: end-to-end tests in the real window (Node 22+, opens it for a few seconds)
+build.cmd e2e                :: end-to-end tests in the real window (Node 22+, a few minutes, two windows at a time)
 build.cmd eval list          :: the evals of the skills in .claude/skills; how to run them: specs/evals.md
 build.cmd dist [-Tag vX.Y.Z] :: release build of both, zip + release notes in dist\ (installer: CI only, see Versioning > Releases)
 ```
@@ -107,16 +107,17 @@ cliws profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K
 cliws ws list [FOLDER] | show <n> | icons | colors | layouts
 cliws ws add <n> [DIR] [--folder F] [--icon I] [--color C] [--layout L] [--pane P]...
 cliws ws set <n> [--dir] [--folder F|--no-folder] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
-#   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile>, one per pane
+             [--command NAME=LINE]... [--no-command NAME]...   # saved commands
+#   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile> | run:<command>, one per pane
 cliws ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
 cliws folder list | add <path> [--color C] | set <path> --color C|--no-color | rename <old> <new> | rm <path>
 cliws folder default-color [C|--none]       # color of folders without one of their own
 cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
+cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; all but Codex CLI's so far
+cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
 # planned
-cliws history [query] [--tool T] [--project DIR]   # M3
-cliws resume <session-id>             # M3
 cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
 ```
 
@@ -133,6 +134,8 @@ A Cargo workspace with two crates:
 src/
   main.rs        # parse args, set up logging, dispatch, exit with the child's code. Keep thin.
   lib.rs         # module list; everything below is a library so tests can reach it
+  web.rs         # web addresses in a program's output: where they are in a line, what the user is shown of one, and
+                 #   handing one they picked to their browser. Only http and https; no address is logged
   version.rs     # VERSION, COMMIT, LONG ("0.2.0 (15a8575)"): the root build.rs reads the commit from git
   cli.rs         # clap derive structs
   paths.rs       # every filesystem root: home, our config + data dirs, PATH, cwd. `Paths::under(tmp)` for tests.
@@ -159,20 +162,32 @@ src/
                  #   testing.rs: throwaway repositories for tests
   files/         # the Files view: guard.rs (`Root`: what in a directory may be read or changed; no login files, nothing
                  #   outside), tree.rs (list, create, rename), text.rs (read, save with a stamp, line endings),
-                 #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal)
-  state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders
+                 #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal),
+                 #   output.rs (the files a line of a program's output names). For the review panel: worktree.rs (what a new
+                 #   worktree gets a copy of, such as .env)
+  state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders, the
+                 #   window's tabs. Change it through `state::update`
+  tabs.rs        # the window's tabs as remembered between runs, and what can come back of them. No program titles
   pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
                  #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
+                 #   shell.rs: a saved command's line -> the user's shell, with cmd's quoting
   tui/           # mod.rs: terminal setup/restore, input thread, event loop
                  # app.rs: all state + key/mouse/output handling   render.rs: drawing (pure)
                  # layout.rs: geometry shared by drawing and mouse hit-tests
                  # keys.rs: key/mouse -> xterm bytes, prefix key   form.rs: text input, menus, workspace form
-                 # activity.rs: the waiting-for-input heuristic
-  history/       # (M3) tool session files -> common SessionMeta; search; resume
+                 # activity.rs: the waiting-for-input heuristic   resume.rs: the Resume… list and its thread
+  history/       # saved sessions. mod.rs: SavedSession (its title), list (order, read_all: several files at once), Filter,
+                 #   `cliws history`. ends.rs: only the start and end of a file. How a CLI saves them is in its adapter.
+                 #   places.rs: which config dirs to look in, and how the tool is started to use each (`Start`: a profile
+                 #   or none; several that share one are never chosen between)
+                 #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
+                 #   page.rs: what a Resume… list shows, in the window and the TUI
+                 #   (`resume_session_spec` for a tab)
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
-                         #   workspaces, running-clis, configuration, safety, troubleshooting). Detail goes here.
+                         #   workspaces, files, review, running-clis, history, configuration, safety, troubleshooting).
+                         #   Detail goes here.
 GLOSSARY.md              # the project's own words, and which ones to avoid
 specs/                   # specs and tickets of features being built, decisions, test seams. Not in docs/: that ships
                          #   to users in the zip and the installer
@@ -196,6 +211,10 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/gitops.rs  # #[tauri::command]s of its branch list and ⋯ menu: branches, stash, merge, conflicts, tags, remotes
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
+  src/web.rs     # #[tauri::command]s of the web addresses in the output: Tauri's URL parser, then cli_workspaces::web
+  src/taskbar.rs # the taskbar button: how many tabs are waiting (drawn over the icon), and the flash
+  src/saved.rs   # #[tauri::command]s of Resume…: list and filter saved sessions, check one, start its CLI's resume.
+                 #   The page sends only the CLI, the profile and the id
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
   tauri.conf.json (decorations off: the UI draws its own title bar), icons/
   capabilities/default.json  # core:default + the window calls the title bar needs (minimize,
@@ -204,20 +223,27 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  #   with files; *.test.mjs are the tests
   ui/            # plain HTML/CSS/JS ES modules, no bundler. ui/README.md is the contract between them:
                  # index.html, api.js (all backend calls), app.js (state, sidebar, tabs, status bar,
-                 # shortcuts), dialogs.js (menus, confirm, workspace form), terminals.js (TerminalSession:
-                 # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
-                 # min/max/close, window title), icons.js (line SVGs built with DOM calls),
-                 # tooltip.js (the window's own tooltips for every `title`), style.css, the review panel
+                 # shortcuts), dialogs.js (menus, confirm, workspace form),
+                 # commands.js (that form's saved commands), terminals.js (TerminalSession:
+                 # one xterm.js + one backend session), findbar.js (finds in its output, Ctrl+Shift+F),
+                 # titlebar.js (drag region, sidebar toggle,
+                 # min/max/close, window title), attention.js (when the taskbar button counts and flashes, and
+                 # which waiting pane is next),
+                 # icons.js (line SVGs built with DOM calls),
+                 # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
+                 # offers them on the start screen; brings back closed ones), resume.js (Resume…: pick a saved session), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
-                 # prompts.js: pick from a list, ask for text), Files
+                 # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
+                 # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
-                 # tableview.js and their css, links.js), vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11;
-                 # all MIT, each with a README on how it was made)
+                 # tableview.js and their css, links.js), outputlinks.js (Ctrl+click on a path or web address in
+                 # the output), webaddress.js (the menu of an address: all of it, to open or copy),
+                 # vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11; all MIT, each with a README on how it was made)
 ```
 
 The app's own files (via `directories::BaseDirs`):
 - Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). Later the sync sources go in `...\cli-workspaces\shared\`.
-- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces), `logs/`, and later `backups/` and the history index.
+- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `logs/`, and later `backups/` and the history index.
 - `CLIWS_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
 
 ### The Adapter trait
@@ -231,8 +257,8 @@ pub trait Adapter {
     fn launch_spec(&self, profile: &Profile) -> LaunchSpec;         // program, args, env, cwd
     fn render_instructions(&self, shared: &str) -> FileEdit;        // for sync
     fn render_mcp(&self, servers: &[McpServer]) -> FileEdit;        // for sync
-    fn list_sessions(&self, paths: &Paths) -> Result<Vec<SessionMeta>>;
-    fn resume_spec(&self, session: &SessionMeta) -> LaunchSpec;
+    fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
+    fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>>;  // arguments; None: it can't
     fn idle_hint(&self, screen: &vt100::Screen) -> bool;           // "waiting for input?"
 }
 ```
@@ -248,7 +274,7 @@ CLI/TUI: no async runtime in v1. Each PTY session gets a reader thread that send
 
 ## Tool facts
 
-These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1 (since updated itself to 0.73.0; rows not re-checked), Copilot CLI data dir present). ❓ means not verified yet.
+These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1 (since updated itself to 0.73.0; what a row says about that version was read in its source, not tried, and the rest not re-checked), Copilot CLI data dir present; what a row says about its SDK was read in the type docs of the one VS Code ships, `@microsoft/copilot-sdk` 2.0.12-unstable, not tried). ❓ means not verified yet.
 
 | | Claude Code | GitHub Copilot CLI | Gemini CLI | Codex CLI (not installed) |
 |---|---|---|---|---|
@@ -256,14 +282,14 @@ These are undocumented internals that change between releases. Keep them inside 
 | Instructions file | ✅ `CLAUDE.md` | ❓ `AGENTS.md`, `.github/copilot-instructions.md` | ✅ `GEMINI.md` | ❓ `AGENTS.md` |
 | User settings | ✅ `~/.claude/settings.json` | ✅ `~/.copilot/settings.json`, `~/.copilot/config.json` (not plain JSON: may have comments) | ❓ `~/.gemini/settings.json` | ❓ `~/.codex/config.toml` |
 | User MCP servers | ❓ `~/.claude.json` `mcpServers`; project `.mcp.json` | ❓ `~/.copilot/mcp-config.json` | ❓ `mcpServers` in settings.json | ❓ `[mcp_servers.<name>]` in config.toml |
-| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` | ❓ unknown | ❓ unknown | ❓ `CODEX_HOME` |
+| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ `COPILOT_HOME`, in place of `~/.copilot`: sessions, config and all (its SDK). Not known whether its login moves too, so `config_dir` is refused | ❓ `GEMINI_CLI_HOME`, another home dir with `.gemini` in it (0.73.0: its docs and source; a profile sets it with `--env`) | ❓ `CODEX_HOME` |
 | API-key env (refused in profiles, never stored) | ❓ `ANTHROPIC_API_KEY` | ❓ `GH_TOKEN` / `GITHUB_TOKEN` | ❓ `GEMINI_API_KEY` | ❓ `OPENAI_API_KEY` |
-| Session files | ✅ `~/.claude/projects/<cwd with \ : / replaced by ->/<uuid>.jsonl` | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` + `workspace.yaml`; also `~/.copilot/session-store.db` | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/` (chat file layout ❓) | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
-| Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (per project, by index, not id) | ❓ `codex resume <id>` |
+| Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` (one JSON event a line: `type`, `data`, `timestamp`; `user.message` has what was typed in `data.content`) + `workspace.yaml` (`key: value` lines: `cwd`, `name` is the title, `client_name` says who made it, `vscode-agent-host` for VS Code); many directories have only a `*.lock`; also `~/.copilot/session-store.db`. ❓ From its SDK: `data.source` `skill-...` / `agent-...` is a message that isn't the user's, `detachedFromSpawningParentSessionId` in `session.start` marks one Copilot runs by itself | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time>-<first 8 of the id>.jsonl` there, one JSON record a line (seen). ❓ From the source of 0.73.0: `.project_root` next to `chats/` has the directory too (on Windows in lower case), changes are `$set`, `$patch` and `$rewindTo` records, `$set.summary` is the title, `kind: "subagent"` is a subagent's, and an older `.json` is all in one record | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
+| Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` (so `cliws resume` refuses Copilot's; also not known: whether it finds one made in VS Code) | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (0.32.1). ❓ `--resume <whole id>` (0.73.0: its docs and source; not tried) | ❓ `codex resume <id>` |
 
 Never open `session-store.db` (or any tool's database) for writing, and open it read-only only if the tool isn't holding a lock. Prefer the plain files.
 
-Gemini resumes by *index within the current project*, not by a stable id. The Gemini adapter has to map our session id to (project dir, index) and launch in that cwd.
+Gemini looks for a session only in *the project of the directory it's started in*, so launch it in that cwd. In the source of 0.73.0 (read, not tried) `--resume` compares its argument with whole ids first and only then takes a number for an index in its list, so the adapter passes the id. An older version may know only `latest` and an index, and then can't find it. Its `--help` still speaks of an index only.
 
 ## Rules
 
@@ -301,6 +327,8 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - Discard re-reads the status first and does nothing if any path isn't listed anymore. The UI asks before calling it.
 - `Git` doesn't know which files are a CLI's own. A command that shows a file's lines or throws them away goes through
   `files` (`files::diff`, `discard_all`, `apply_part`, `settle_conflict`, `settle_file`), which asks `files::guard` first.
+  So does `copy_to_worktree`, which puts what `.worktreeinclude` lists into a new worktree: never a login, never over a
+  file that's there, and only the numbers are logged.
 - Also never: `branch -D`, `switch --discard-changes`. Merge, rebase, cherry-pick and revert start only when the user picks them. What git refuses is shown, with the command for a terminal where there is one.
 - `Git::write` runs git in English (`LANGUAGE=en`) and without an editor, so its refusals can be recognized. A stash is known by its commit id, never by `stash@{n}`; blocks and lines by position plus `FileDiff::key`.
 
@@ -319,6 +347,8 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - Same hard rules as everything else. The UI writes to a session only what xterm.js emits from `onData` /
   `onBinary` (the user's keys and pastes, and xterm.js's standard answers to terminal queries, which ConPTY
   needs at startup). No buttons or features that send text to a session.
+- A web address in the output opens only through its menu (`webaddress.js`), which shows all of it first. What is
+  shown and opened is the address as `web::WebAddress` writes it, plain ASCII, never the program's own text.
 - No network: the CSP allows only `'self'` and Tauri IPC. No CDNs, web fonts or remote images. xterm.js is vendored.
 - Workspace names, folders, profile names and program titles are untrusted text in the UI: build DOM with
   `textContent`, never `innerHTML` with data. No inline scripts or handlers (CSP).
@@ -351,7 +381,9 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
   the black that xterm.css puts behind the canvas.
 - Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
   `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in
-  the workspace's layout; never on its own. Only the focused pane is marked seen (plus every pane for a few
+  the workspace's layout; never on its own. Reopening the tabs of last time on a click, or a closed one with Ctrl+Shift+Z,
+  starts only shells.
+  Only the focused pane is marked seen (plus every pane for a few
   seconds after the tab is shown or resized, since programs redraw), so a quiet pane with new output shows the
   waiting dot. Alt+Arrow moves between panes only in split tabs; otherwise it goes to the program.
 - After a page reload the old sessions are unreachable, so the UI calls `reset_sessions` at start.
@@ -405,7 +437,7 @@ The exes aren't code-signed.
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode, the Recycle Bin), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin, opening the browser), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 
@@ -434,5 +466,6 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M2.6 Review panel** (done): `git/` and the desktop review panel: changes with line comments and "Copy review", commit graph and history, stage / commit / discard / push / pull, worktrees. Not in the CLI or TUI yet. Left out on purpose: sending comments to a session, AI commit messages, creating pull requests (they'd need to drive a CLI or call an API).
 - **M2.7 Files** (done): `files/` and the desktop Files view: tree, search, editor, viewers. Spec: `specs/files/spec.md`. Not in the CLI or TUI. Left out on purpose: anything that runs a file, goes online or types into a session (format on save, notebook kernels, remote pictures, "send to CLI"), and language servers.
 - **M2.8 Git operations** (done): branches (from the status bar too), stash, merge / rebase / cherry-pick / revert with conflicts, blocks and lines, undo, sync, tags, remotes. Spec: `specs/git-operations/spec.md`. Not in the CLI or TUI. Left out on purpose: force push, amend, `branch -D`, fetching on a timer, cloning.
-- **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a history panel (desktop and TUI) that opens a resumed session in a new tab. Start with an in-memory scan.
+- **M3 Session history**: adapters list saved sessions as `SavedSession` (tool, directory, last used, title, first prompt, id), plus `history <query>`, `resume <id>`, and a **Resume…** list (desktop and TUI) that opens the resumed session in a new tab. No index on disk. Spec: `specs/saved-sessions/spec.md`.
+- **M3.1-M3.6** (agreed specs with tickets; `/next` shows how far each is): reopen the last tabs on a click (`specs/reopen-tabs/`), notice a waiting session from outside the window (`specs/attention/`), copy the files git ignores into a new worktree (`specs/worktree-files/`), one box to jump to a tab, workspace or file (`specs/jump/`), search the output and open the paths in it (`specs/terminal-find/`), saved commands as panes (`specs/saved-commands/`). Left out on purpose: a background process that keeps programs alive after the window closes, reading usage limits with a CLI's login, hooks in a CLI's settings.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

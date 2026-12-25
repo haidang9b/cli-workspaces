@@ -12,7 +12,7 @@ import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
 import { createNotebook, isNotebook } from './notebook.js';
-import { button, el, steady } from './reviewparts.js';
+import { button, el, sizeText, steady } from './reviewparts.js';
 import { createTable } from './tableview.js';
 import { setTip } from './tooltip.js';
 
@@ -76,12 +76,6 @@ function age(seconds) {
   if (!unit) return 'just now';
   const n = Math.floor(past / size);
   return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
-}
-
-function sizeText(bytes) {
-  if (bytes < 1024) return `${bytes} bytes`;
-  const mb = bytes / (1024 * 1024);
-  return mb < 1 ? `${Math.round(bytes / 1024)} KB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
 
 /** A file that is open. Viewers get this object as their `doc`. */
@@ -290,8 +284,8 @@ export class Documents {
   // -------------------------------------------------------------------------
   // Opening and closing
 
-  /** Open a file, or show it if it's open. `line`: as text, at that line. `anchor`: a heading of a page. */
-  async open(path, { line = null, anchor = '', changes = false, focus = true } = {}) {
+  /** Open a file, or show it if it's open. `line`, `column`: as text, at that place. `anchor`: a heading of a page. */
+  async open(path, { line = null, column = null, anchor = '', changes = false, focus = true } = {}) {
     const mayFocus = askFocus();
     const dir = this.#dir;
     const set = this.#set();
@@ -315,7 +309,7 @@ export class Documents {
     if (line !== null && doc.isText) {
       doc.mode = 'text';
       doc.changes = false;
-      doc.goTo = line;
+      doc.goTo = { lineNumber: line, column: column ?? 1 };
     } else if (anchor && doc.type?.name === 'markdown' && doc.isText) {
       doc.mode = 'page';
       doc.changes = false;
@@ -861,7 +855,7 @@ export class Documents {
       this.#show(null);
       return;
     }
-    const line = doc.goTo ?? null;
+    const goTo = doc.goTo ?? null;
     const comparesPictures = doc.changes && doc.type?.compare && doc.mode === 'page';
     let original = null;
     if (doc.conflict?.comparing) {
@@ -879,7 +873,7 @@ export class Documents {
     }
     if (original !== null || (doc.mode === 'text' && doc.isText)) {
       this.#show(this.#code.element);
-      if (!(await this.#code.show(doc, { original, line }))) return;
+      if (!(await this.#code.show(doc, { original, goTo }))) return;
       doc.goTo = null;
       if (doc.mixed) this.#paintBanner(); // now it's known what they'd become
       if (focus && !again && mayFocus()) this.#code.focus();

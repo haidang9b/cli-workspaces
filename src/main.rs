@@ -9,7 +9,7 @@ use cli_workspaces::cli::{
 use cli_workspaces::paths::Paths;
 use cli_workspaces::profiles::{self, AddOptions};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
-use cli_workspaces::{detect, doctor, folders, launcher, logging};
+use cli_workspaces::{detect, doctor, folders, history, launcher, logging};
 
 fn main() {
     quiet_on_closed_stdout();
@@ -74,7 +74,11 @@ fn real_main() -> Result<i32> {
                     tool: args.tool,
                     cwd: args.cwd,
                     config_dir: args.config_dir,
-                    env: args.env,
+                    env: args
+                        .env
+                        .iter()
+                        .map(|pair| profiles::parse_env_pair(pair))
+                        .collect::<Result<_>>()?,
                     args: args.args,
                     force: args.force,
                 },
@@ -105,6 +109,7 @@ fn real_main() -> Result<i32> {
                     color,
                     layout,
                     panes,
+                    ..WorkspaceOptions::default()
                 },
             )?,
             WorkspaceCommand::Set {
@@ -119,6 +124,8 @@ fn real_main() -> Result<i32> {
                 layout,
                 panes,
                 no_layout,
+                commands,
+                no_commands,
             } => workspaces::set(
                 &paths,
                 &name,
@@ -133,6 +140,11 @@ fn real_main() -> Result<i32> {
                     layout,
                     panes: (!panes.is_empty()).then_some(panes),
                     clear_layout: no_layout,
+                    remove_commands: no_commands,
+                    commands: commands
+                        .iter()
+                        .map(|text| workspaces::split_command(text))
+                        .collect::<Result<_>>()?,
                 },
             )?,
             WorkspaceCommand::Rename { old, new } => workspaces::rename(&paths, &old, &new)?,
@@ -156,6 +168,17 @@ fn real_main() -> Result<i32> {
                 folders::default_color(&paths, color, none)?;
             }
         },
+        Command::History(args) => history::cmd(
+            &paths,
+            &history::Options {
+                query: args.query.join(" "),
+                tool: args.tool,
+                project: args.project,
+                limit: args.limit as usize,
+                json: args.json,
+            },
+        )?,
+        Command::Resume(args) => return history::resume_cmd(&paths, &args.id),
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
     Ok(0)

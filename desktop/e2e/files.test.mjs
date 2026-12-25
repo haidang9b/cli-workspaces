@@ -9,6 +9,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { git, openText, treeNames, waitForDocument, waitForRow, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const BANNER = '.doc-banner:not([hidden])';
 const NEXT_LOOK = 4000; // ms: by then the window has looked at the disk again, which it does every 3 s
@@ -22,8 +23,22 @@ const FILES = {
   'out/built.txt': 'built\n',
 };
 
+/**
+ * Do `edit`, and wait until the document in front was marked as not saved. It's saved a second after the last key, so
+ * on a busy computer looking for the dot afterwards can be too late.
+ */
+async function showsDot(window, edit) {
+  await window.look(() => {
+    globalThis.dotShown = false;
+    const look = () => (globalThis.dotShown ||= Boolean(document.querySelector('.doc-tab[aria-selected="true"] .doc-dot:not([hidden])')));
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributeFilter: ['hidden'] });
+  });
+  await edit();
+  await window.waitFor('the dot', () => globalThis.dotShown);
+}
+
 // Each has its own window and directory, so they can run at the same time.
-describe('Files', { concurrency: 5 }, () => {
+describe('Files', { concurrency: WINDOWS }, () => {
   test('the tree shows the directory, keeps up with it, and organizes it', async () => {
     await withProject({ files: FILES, uncommitted: { 'fresh.txt': 'new\n', 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window, project) => {
       await window.press('e', { ctrl: true, shift: true });
@@ -150,8 +165,7 @@ describe('Files', { concurrency: 5 }, () => {
       // By itself, a moment after the last key; only the edit changes.
       await window.click('.view-line', 'two');
       await window.press('End');
-      await window.type(' and a half');
-      await window.waitFor('the dot', () => document.querySelector('.doc-dot:not([hidden])'));
+      await showsDot(window, () => window.type(' and a half'));
       await waitForDocument(window, 'notes.txt', { dirty: false });
       assert.equal(await project.read('notes.txt'), 'one\r\ntwo and a half\r\nthree\r\n');
 
@@ -200,8 +214,7 @@ describe('Files', { concurrency: 5 }, () => {
       await window.press('Home', { ctrl: true });
       await window.type('last words, ');
       await window.click('#win-close');
-      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
-      assert.equal(await window.exited, 0);
+      assert.equal(await window.closes(() => window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)')), 0);
       assert.equal(await project.read('docs/file2.txt'), 'last words, no newline\n');
       assert.deepEqual(window.problems, []);
     });
@@ -310,6 +323,43 @@ describe('Files', { concurrency: 5 }, () => {
     });
   });
 
+  test('a comparison closed before it was worked out leaves no error', async () => {
+    await withProject({ files: FILES, uncommitted: { 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window) => {
+      await window.click('#toggle-files');
+      // The editor's worker answers only when it's told to, like one that is still starting on a busy computer.
+      await window.look(() => {
+        const { set, get } = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+        const waiting = [];
+        globalThis.answers = () => {
+          globalThis.answers = null;
+          for (const answer of waiting) answer();
+        };
+        Object.defineProperty(Worker.prototype, 'onmessage', {
+          configurable: true,
+          get,
+          set(listener) {
+            const later = (event) => (globalThis.answers ? waiting.push(() => listener(event)) : listener(event));
+            set.call(this, listener && later);
+          },
+        });
+      });
+      await openText(window, 'notes.txt');
+      await window.click('.doc-changes');
+      await window.waitFor('the comparison', () => document.querySelector('.monaco-diff-editor')?.textContent.includes('two'));
+      await window.click('.doc-changes');
+      await window.waitFor('the text alone', () => document.querySelector('.code-view:not([hidden]) .view-line'));
+      await sleep(100); // Monaco lets go of the comparison a moment later
+      await window.look(() => globalThis.answers());
+      await sleep(1000);
+      assert.deepEqual(window.problems, []);
+
+      // The next one works.
+      await window.click('.doc-changes');
+      await window.waitFor('the changed line', () => document.querySelector('.monaco-diff-editor .line-insert'));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   const editorShows = (window) => window.waitFor('the editor', () => document.querySelector('.code-view:not([hidden]) .view-line'));
 
   test('a file that is still loading leaves the keys where the user went', async () => {
@@ -411,8 +461,7 @@ describe('Files', { concurrency: 5 }, () => {
       await openText(window, 'notes.txt');
       await openText(window, '.gitignore');
       await window.click('.view-line');
-      await window.type('X');
-      await window.waitFor('the dot', () => document.querySelector('.doc-tab[aria-selected="true"] .doc-dot:not([hidden])'));
+      await showsDot(window, () => window.type('X'));
       await window.click('.doc-tab', 'notes.txt', meanwhile(() => project.becomes('.gitignore', 'out/X\n'), 300));
       await waitForDocument(window, 'notes.txt');
       await window.waitFor('no dot', () => !document.querySelector('.doc-tab .doc-dot:not([hidden])'));
@@ -459,9 +508,11 @@ describe('Files', { concurrency: 5 }, () => {
         await window.click('.tree-row', row, { button: 'right' });
         await window.click('.menu-item', item);
       };
+      // Without its lock on the index, or the app's git, started by the click just now, may find it taken.
+      const now = () => git(project.dir, '--no-optional-locks', 'status', '--porcelain', 'src');
       const status = async (expected) => {
-        for (let i = 0; i < 50 && git(project.dir, 'status', '--porcelain', 'src') !== expected; i++) await sleep(100);
-        assert.equal(git(project.dir, 'status', '--porcelain', 'src'), expected);
+        for (let i = 0; i < 50 && now() !== expected; i++) await sleep(100);
+        assert.equal(now(), expected);
       };
       await window.click('#toggle-files');
       await waitForRow(window, 'notes.txt');

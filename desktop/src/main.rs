@@ -14,7 +14,10 @@ mod api;
 mod files;
 mod gitops;
 mod review;
+mod saved;
 mod sessions;
+mod taskbar;
+mod web;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -64,17 +67,23 @@ fn main() {
             quitting: AtomicBool::new(false),
             unsaved: AtomicUsize::new(0),
         })
+        .manage(saved::Listed::default())
         .invoke_handler(tauri::generate_handler![
             api::about,
             api::overview,
             api::save_workspace,
+            api::check_commands,
             api::remove_workspace,
             api::move_workspace,
             api::save_folder,
             api::remove_folder,
             api::forget_dir,
+            api::remembered_tabs,
+            api::remember_tabs,
+            api::returning_tabs,
             api::preview_backdrop,
             api::save_appearance,
+            api::show_waiting,
             api::pick_folder,
             api::git_status,
             review::git_changes,
@@ -91,6 +100,7 @@ fn main() {
             review::git_pull,
             review::git_fetch,
             review::git_worktrees,
+            review::worktree_files,
             review::add_worktree,
             review::remove_worktree,
             gitops::git_branches,
@@ -135,6 +145,7 @@ fn main() {
             files::file_allow,
             files::file_find,
             files::file_search,
+            files::output_links,
             files::file_committed,
             files::file_committed_bytes,
             files::file_blame,
@@ -148,6 +159,13 @@ fn main() {
             api::close_session,
             api::reset_sessions,
             api::quit,
+            saved::read_saved_sessions,
+            saved::saved_sessions,
+            saved::check_saved_session,
+            saved::resume_session,
+            web::web_links,
+            web::web_address,
+            web::open_web_address,
         ])
         .setup(|app| {
             // The saved backdrop (Mica, Acrylic) shows through the page's background.

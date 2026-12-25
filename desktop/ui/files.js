@@ -953,6 +953,8 @@ export function createFiles({ api, host, fontSize }) {
       else tree.focus({ preventScroll: true });
     },
     setFontSize: (px) => documents.setFontSize(px),
+    /** Open a file of the directory on show. `options`: like Documents.open. */
+    open: (path, options) => documents.open(path, options),
     /** Save everything; resolves to how many documents still aren't saved. */
     flush: () => documents.flush(),
     /** Open a file named from the repository's top. False when it's outside this directory. */

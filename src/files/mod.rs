@@ -5,15 +5,21 @@
 //! Nothing outside its directory can be reached, the CLIs' login files are
 //! never read, and a CLI's own config directory is read-only. File contents
 //! and paths are never logged.
+//!
+//! `worktree` is for the review panel: the files git ignores that a new
+//! worktree gets a copy of.
 
 mod guard;
+mod output;
 mod remove;
 mod search;
 mod table;
 mod text;
 mod tree;
+mod worktree;
 
 pub use guard::Root;
+pub use output::{OutputLink, output_links};
 pub use remove::{remove, reveal};
 pub use search::{Found, FoundText, Query, TextFile, TextLine, find, search};
 pub use table::{Edit, TablePage, edit_table, read_table};
@@ -21,6 +27,7 @@ pub use text::{Content, Document, Eol, Saved, read, save, stamp};
 pub use tree::{
     Entry, Listing, MAX_IMPORT, Mark, Marked, Marks, create, import, list, marks, rename,
 };
+pub use worktree::{Copied, Names, ToCopy, copy_to_worktree, to_copy};
 
 use std::io::Read;
 

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 use crate::adapters::{self, ToolId};
 use crate::config::{Config, ConfigFile, Profile, validate_profile_name};
@@ -105,16 +105,15 @@ pub fn remove(paths: &Paths, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Parse `KEY=VALUE` for `--env`.
-pub fn parse_env_pair(text: &str) -> Result<(String, String), String> {
-    let (key, value) = text
-        .split_once('=')
-        .ok_or_else(|| format!("expected KEY=VALUE, got {text:?}"))?;
-    let key = key.trim();
-    if key.is_empty() {
-        return Err(format!("empty variable name in {text:?}"));
+/// Parse `KEY=VALUE` for `--env`. Its errors don't repeat the text: with the
+/// name forgotten, it's only the value, which may be a token.
+pub fn parse_env_pair(text: &str) -> Result<(String, String)> {
+    match text.split_once('=') {
+        Some((key, value)) if !key.trim().is_empty() => {
+            Ok((key.trim().to_owned(), value.to_owned()))
+        }
+        _ => bail!("--env needs a name and a value: --env NODE_OPTIONS=--no-warnings"),
     }
-    Ok((key.to_owned(), value.to_owned()))
 }
 
 #[cfg(test)]
@@ -135,8 +134,8 @@ mod tests {
     #[test]
     fn parse_env_pair_splits_on_the_first_equals() {
         assert_eq!(
-            parse_env_pair("A=b=c"),
-            Ok(("A".to_owned(), "b=c".to_owned()))
+            parse_env_pair("A=b=c").unwrap(),
+            ("A".to_owned(), "b=c".to_owned())
         );
         assert!(parse_env_pair("nope").is_err());
         assert!(parse_env_pair("=x").is_err());

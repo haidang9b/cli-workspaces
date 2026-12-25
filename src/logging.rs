@@ -10,13 +10,14 @@ use tracing_subscriber::EnvFilter;
 
 const KEEP_LOG_FILES: usize = 7;
 
-/// Tauri logs the full path of a file it can't serve. Which files somebody
-/// looks at isn't for the log.
-fn without_paths(filter: EnvFilter) -> EnvFilter {
-    match "tauri::protocol=off".parse() {
-        Ok(quiet) => filter.add_directive(quiet),
-        Err(_) => filter,
-    }
+/// What libraries say that isn't for the log. Tauri: the full path of a file it
+/// can't serve, so which files somebody looks at. portable-pty: the command line
+/// of a program that doesn't start and, at `trace`, the values of env vars.
+fn without_private(filter: EnvFilter) -> EnvFilter {
+    ["tauri::protocol=off", "portable_pty=off"]
+        .iter()
+        .filter_map(|quiet| quiet.parse().ok())
+        .fold(filter, EnvFilter::add_directive)
 }
 
 /// Start logging to daily files in `dir`. Returns a guard that must live until
@@ -47,7 +48,7 @@ pub fn init(dir: &Path) -> Option<WorkerGuard> {
         }
     };
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = without_paths(
+    let filter = without_private(
         EnvFilter::try_from_env("CLIWS_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
     );
     let installed = tracing_subscriber::fmt()
@@ -63,10 +64,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn served_files_are_never_logged() {
+    fn served_files_and_how_programs_are_started_are_never_logged() {
         for level in ["info", "trace"] {
-            let filter = without_paths(EnvFilter::new(level)).to_string();
+            let filter = without_private(EnvFilter::new(level)).to_string();
             assert!(filter.contains("tauri::protocol=off"), "{filter}");
+            assert!(filter.contains("portable_pty=off"), "{filter}");
         }
     }
 }

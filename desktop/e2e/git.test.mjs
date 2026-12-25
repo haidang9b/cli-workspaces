@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { git, justDrawn, openText, waitForDocument, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const MIDDLE = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'].join('\n');
 const text = (first, last) => `${first}\n${MIDDLE}\n${last}\n`;
@@ -91,7 +92,7 @@ const gone = (window, selector) =>
   window.waitFor(`no ${selector}`, (selector) => ![...document.querySelectorAll(selector)].some((node) => node.getClientRects().length), selector);
 
 // Each has its own window and directory, so they can run at the same time.
-describe('Git', { concurrency: 4 }, () => {
+describe('Git', { concurrency: WINDOWS }, () => {
   test('switch branches from the status bar, with changes in the way, then make, rename and delete one', async () => {
     await inRepository({}, async (window, project) => {
       identify(project.git);
@@ -115,6 +116,8 @@ describe('Git', { concurrency: 4 }, () => {
       await says(window, '#status-right .git-branch', '^feature');
       assert.equal(await window.look(() => document.querySelector('.branch-button')?.getClientRects().length ?? 0), 0);
 
+      // The status bar asks git by itself, so it can be ahead of the switch, which may have a hook to run still.
+      await window.waitFor('git to be done', () => !document.querySelector('.branch-button').disabled);
       // A name that is taken is refused where it was typed; spaces become dashes.
       await window.click('#status-right .git-branch');
       await window.click('.picker-item', 'New branch…');
@@ -293,6 +296,21 @@ describe('Git', { concurrency: 4 }, () => {
     });
   });
 
+  test('the panel catches up in a repository where a look takes longer than the pause between two', async () => {
+    const files = { 'a.txt': 'old\n', 'slow.txt': 'old\n', '.gitattributes': 'slow.txt filter=slow\n' };
+    await inRepository({ files, uncommitted: { 'a.txt': 'new\n', 'slow.txt': 'new\n' } }, async (window, project) => {
+      identify(project.git);
+      project.git('commit', '-q', '-m', 'A second one', 'a.txt');
+      // git runs it several times for one look, which then takes about 5 s. The panel asks for one every 3 s.
+      project.git('config', 'filter.slow.clean', 'sleep 0.7; cat');
+      await openPanel(window);
+      await window.waitFor('the files', () => document.querySelectorAll('.file-row').length === 1);
+      await menu(window, 'Undo last commit');
+      await window.waitFor('the message back', () => document.querySelector('.commit-message').value === 'A second one');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test("a row's buttons take the click that comes just as the list is drawn anew", async () => {
     await inRepository({}, async (window, project) => {
       await project.write('app.txt', text('ONE', 'ten'));
@@ -344,6 +362,42 @@ describe('Git', { concurrency: 4 }, () => {
       assert.equal(await project.read('app.txt'), text('one\nnew a\nnew b', 'TEN'));
       await window.click('.dialog-actions button', 'Discard');
       await project.becomes('app.txt', text('one\nnew a', 'TEN'));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('a diff that was asked for twice is drawn once, so no button moves under the pointer', async () => {
+    await inRepository({ uncommitted: { 'app.txt': text('one\nnew a', 'TEN') } }, async (window) => {
+      await openPanel(window);
+      // Asked again before the first answer is there, as when the list is loaded again just after a click on a file.
+      // The second answer comes late.
+      await window.look(async () => {
+        const { api } = await import('/api.js');
+        const ask = api.gitDiff;
+        let asked = 0;
+        let askedAgain;
+        const again = new Promise((resolve) => (askedAgain = resolve));
+        api.gitDiff = async (...args) => {
+          const turn = ++asked;
+          if (turn === 2) askedAgain();
+          const answer = await ask(...args);
+          if (turn === 1) await again;
+          if (turn === 2) await new Promise((resolve) => (globalThis.letItCome = resolve));
+          return answer;
+        };
+      });
+      await window.click('.file-row', 'app.txt', { count: 2 });
+      await window.waitFor('two blocks', () => document.querySelectorAll('.hunk-head').length === 2);
+      await window.click('.diff-line.added .diff-gutter');
+      await window.waitFor('the second answer', () => document.querySelector('.comment-editor') && globalThis.letItCome);
+      await window.look(() => {
+        globalThis.block = document.querySelector('.hunk-head');
+        globalThis.letItCome();
+      });
+      await sleep(300);
+      assert.ok(await window.look(() => document.querySelector('.comment-editor .comment-note').hidden), 'nothing changed in the file');
+      await window.click('.comment-editor button', 'Cancel');
+      assert.ok(await window.look(() => globalThis.block.isConnected), 'the diff is the one that was there');
       assert.deepEqual(window.problems, []);
     });
   });

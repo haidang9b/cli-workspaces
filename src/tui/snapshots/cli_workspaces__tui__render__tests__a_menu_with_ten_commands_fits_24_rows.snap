@@ -1,0 +1,28 @@
+---
+source: src/tui/render.rs
+expression: render(&app)
+---
+ Workspaces 0              │ No sessions yet
+┌ Open in ★ shop ──────────────────────────────────────────────────────────────┐
+│ /code/shop                                                                   │
+│ 1 Shell  a-shell                                                             │
+│ 2 Claude Code                                                                │
+│ 3 GitHub Copilot CLI                                                         │
+│ 4 Gemini CLI                                                                 │
+│ 5 Codex CLI  not installed                                                   │
+│ 6 task-0  npm run task-0                                                     │
+│ 7 task-1  npm run task-1                                                     │
+│ 8 task-2  npm run task-2                                                     │
+│ 9 task-3  docker compose --file docker-compose.dev.yml up --build --remove-… │
+│   task-4  npm run task-4                                                     │
+│   task-5  npm run task-5                                                     │
+│   task-6  npm run task-6                                                     │
+│   task-7  npm run task-7                                                     │
+│   task-8  npm run task-8                                                     │
+│   task-9  npm run task-9                                                     │
+│   Resume…  a saved session                                                   │
+│                                                                              │
+│ ↑↓ choose · Enter open · 1-9 pick · Esc cancel                               │
+└──────────────────────────────────────────────────────────────────────────────┘
+                           │
+ ↑↓ choose · Enter open · a new workspace · q quit · Ctrl+] ? help

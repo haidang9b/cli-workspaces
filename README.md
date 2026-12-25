@@ -24,11 +24,12 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 
 - 🗂️ **Workspaces**: the folders you work in, saved by name with an icon and a color, grouped in folders (`work/`, `learning/`), most recently used first.
 - 🪟 **Every session is a tab**: real terminals in one window. Split a tab into 2-4 panes, and save that layout to a workspace so it opens the same way next time.
-- 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing.
+- 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing. While you're in another program, the taskbar button flashes and shows how many are waiting.
 - 🚀 **Launcher and profiles**: `cliws run claude -p work -w api` starts a CLI with the right config folder, start folder, args and env vars.
 - 📝 **Files next to the terminal**: browse the folder, edit code that saves itself without writing over the AI's changes, and see Markdown, tables, images, PDFs and notebooks as what they are.
 - 🔎 **Review what the AI changed**: diffs next to the terminal that refresh as the CLI works, dots on files you haven't looked at, and comments on any line. **Copy review** turns them into one text to paste into your CLI.
 - 🌿 **Git built in**: a commit graph and history, stage, commit, push and pull, and **worktrees** so several CLIs can work on one repository without touching each other's files.
+- 🕘 **Find a past conversation**: `cliws history` lists the sessions Claude Code, Gemini CLI and GitHub Copilot CLI saved, with title, age and where on disk, and `cliws resume`, or **Resume…** in the window and in `cliws tui`, goes on with one (not Copilot's yet). Codex CLI comes next.
 - ⌨️ **In a terminal too**: `cliws tui` is the same layout inside a terminal, for SSH or VS Code's terminal.
 - 🩺 **Doctor**: `cliws doctor` lists the CLIs you have installed, their versions and where they keep their files.
 - 🌿 **Git without leaving the window**: switch and make branches from the status bar, stash, stage single blocks or lines, merge, rebase, and settle conflicts with a click.
@@ -101,6 +102,7 @@ cliws tui
 | [Inside a terminal: `cliws tui`](docs/tui.md) | The same layout in a terminal, its prefix key and mouse support |
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |
 | [Running CLIs and profiles](docs/running-clis.md) | `cliws run`, `cliws profile` and `cliws doctor` |
+| [Saved sessions](docs/history.md) | `cliws history`, `cliws resume` and **Resume…** in the window and in `cliws tui`: find a conversation a CLI saved, and go on with it |
 | [Files and settings](docs/configuration.md) | `config.toml`, where things are stored, environment variables |
 | [Safety and privacy](docs/safety.md) | What CLI Workspaces never does, and why |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their fixes |
