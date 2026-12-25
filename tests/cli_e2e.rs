@@ -1416,6 +1416,7 @@ fn run_in_shell(home: &Home, lines: &[&str]) {
         shell
     };
     let path = std::env::join_paths(path).unwrap();
+    shell.current_dir(home.path("projects"));
     let ran = shell.envs(home.env()).env("PATH", path).status();
     assert!(ran.unwrap().success());
 }
@@ -1430,25 +1431,26 @@ fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
     let docs = "[mcp_servers.docs]\nurl = 'https://x.example/mcp?a=1&b=2'\n\
                 bearer_token_env_var = 'DOCS_TOKEN'\n";
     let issues = "[mcp_servers.issues]\ncommand = 'npx'\nenv_vars = ['ISSUES_TOKEN']\n\
-                  args = ['-y', '@example/issues', '--', 'it''s', 'a b', '$HOME;%PATH%', '1.50', 'C:\\x y\\z']\n"
+                  args = ['-y', '@example/issues', '--', 'it''s', 'a b', '$HOME;ls', '1.50', 'C:\\x y\\z']\n"
         .replace("'it''s'", "\"it's\"");
     std::fs::write(&shared, format!("{docs}{issues}")).unwrap();
     let lines_of = |out: &str| -> Vec<String> {
-        let lines = out
-            .lines()
-            .filter_map(|line| line.strip_prefix("  claude "));
-        lines.map(|line| format!("claude {line}")).collect()
+        let lines = out.lines().filter_map(|line| line.strip_prefix("  "));
+        let is_command =
+            |line: &&str| line.starts_with("claude ") || line.starts_with("cliws run ");
+        lines.filter(is_command).map(str::to_owned).collect()
     };
 
     let out = cliws(&["sync", "--apply"]);
     let shell = if cfg!(windows) {
         "in PowerShell:"
     } else {
-        "in your shell:"
+        "in a POSIX shell, such as bash or zsh:"
     };
     assert!(out.contains(shell), "{out}");
     let lines = lines_of(&out);
     assert_eq!(lines.len(), 2, "{out}");
+    assert!(lines[1].starts_with("claude mcp add"), "{out}");
     assert!(!seen.exists(), "cliws started claude");
 
     run_in_shell(&home, &lines.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1479,7 +1481,7 @@ fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
         "--",
         "it's",
         "a b",
-        "$HOME;%PATH%",
+        "$HOME;ls",
         "1.50",
         r"C:\x y\z",
     ];
@@ -1491,14 +1493,41 @@ fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
     assert_eq!(lines_of(&cliws(&["sync", "--tool", "claude"])), lines);
     std::fs::write(&shared, "").unwrap();
     let gone = cliws(&["sync"]);
-    assert_eq!(
-        lines_of(&gone),
-        [
-            "claude mcp remove --scope user docs",
-            "claude mcp remove --scope user issues"
-        ]
-    );
+    let remove = [
+        "claude mcp remove --scope user docs",
+        "claude mcp remove --scope user issues",
+    ];
+    assert_eq!(lines_of(&gone), remove);
     assert!(gone.contains("sign-in"), "{gone}");
+    // Also these, for someone who hasn't run them yet.
+    cliws(&["sync", "--apply"]);
+    assert_eq!(lines_of(&cliws(&["sync"])), [""; 0]);
+    let again = cliws(&["sync", "--tool", "claude"]);
+    assert_eq!(lines_of(&again), remove);
+}
+
+/// PowerShell gives a `.cmd` its arguments without quotes, and then cmd would
+/// run what comes after the `&`.
+#[test]
+#[cfg(windows)]
+fn a_web_address_never_runs_anything_when_claude_is_a_cmd() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let bin = home.path("bin");
+    std::fs::rename(bin.join("claude.exe"), bin.join("real.exe")).unwrap();
+    std::fs::write(bin.join("claude.cmd"), "@\"%~dp0real.exe\" %*\r\n").unwrap();
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    let ran = bin.join("ran.txt");
+    let url = "https://x.example/%USERNAME%?a=1&echo.>ran.txt";
+    std::fs::write(&shared, format!("[mcp_servers.docs]\nurl = '{url}'\n")).unwrap();
+
+    let out = home.cliws_finding(bin.clone().into(), &["sync"]).ok().out;
+    let line = out.lines().find(|line| line.contains("mcp add")).unwrap();
+    run_in_shell(&home, &["Set-Location ../bin", line.trim()]);
+    let given = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(given.lines().last(), Some(url));
+    assert!(!ran.exists());
 }
 
 #[test]

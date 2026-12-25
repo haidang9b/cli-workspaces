@@ -1,6 +1,6 @@
 //! `cliws sync`: what it prints.
 
-use super::{Applied, Left, Line, Options, Plan, Result, Shell, ToolPlan, Why, apply, init, plan};
+use super::{Applied, Left, Options, Plan, Result, Shell, ToolPlan, Why, apply, init, plan};
 use crate::adapters;
 use crate::color::Rgb;
 use crate::paths::Paths;
@@ -44,14 +44,9 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
     const RED: Rgb = Rgb(0xef, 0x44, 0x44);
     let mut out = String::new();
     let command = plan.options.command();
-    let left_alone = |left: &Left| {
-        let file = left.file.display();
-        let why = &left.why;
-        match why {
-            Why::Untouched(_) => format!("Left as it is: {file}: {why}\n"),
-            Why::Changed => format!("Left as it is: {file}: {why}. Run `{command}` again\n"),
-            Why::Incomplete { .. } => format!("May be incomplete now: {file}: {why}\n"),
-        }
+    let left_alone = |left: &Left| match left.why {
+        Why::Changed => format!("{}. Run `{command}` again\n", left.message()),
+        _ => format!("{}\n", left.message()),
     };
     for tool in &plan.tools {
         let name = adapters::get(tool.tool).display_name();
@@ -59,12 +54,8 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
             let new = if change.is_new() { " (new)" } else { "" };
             out += &format!("{name}: {}{new}\n", change.file.display());
             for line in &change.lines {
-                let (sign, text, rgb) = match line {
-                    Line::Added(text) => ('+', text, GREEN),
-                    Line::Removed(text) => ('-', text, RED),
-                };
-                // A control character could do something to the terminal.
-                let text = text.replace(|c: char| c.is_control() && c != '\t', "\u{fffd}");
+                let (sign, text) = line.shown();
+                let rgb = if sign == '+' { GREEN } else { RED };
                 out += &term::paint(&format!("  {sign} {text}"), Some(rgb), color);
                 out.push('\n');
             }
@@ -95,7 +86,7 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
     if let [first, ..] = &plan.other_profiles[..] {
         out += &format!(
             "Profiles with a config folder of their own aren't included: {}. `cliws sync --profile \
-             {first}` does one.\n",
+             {first}` does only that one.\n",
             plan.other_profiles.join(", ")
         );
     }
@@ -112,9 +103,8 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
     }
 
     let any = |has: fn(&ToolPlan) -> bool| plan.tools.iter().any(has);
-    let changes = any(|tool| !tool.changes.is_empty());
-    let new_commands = |tool: &&ToolPlan| !tool.commands.is_empty() && tool.ours.is_some();
-    let new_commands = plan.tools.iter().find(new_commands);
+    let changes = plan.has_changes();
+    let new_commands = plan.new_commands();
     match applied {
         Some(applied) => {
             if !applied.written.is_empty() {
@@ -138,10 +128,11 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
                 );
             }
             if new_commands.is_some() {
-                out += &format!(
-                    "`{command} --apply` remembers that you saw the commands. After that `cliws \
-                     sync` shows only new ones.\n"
-                );
+                let why = match plan.options.profile {
+                    Some(_) => ", so that it can say later what to change",
+                    None => ". After that `cliws sync` shows only new ones",
+                };
+                out += &format!("`{command} --apply` remembers that you saw the commands{why}.\n");
             }
         }
     }
@@ -160,8 +151,8 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
 mod tests {
     use super::*;
     use crate::adapters::ToolId;
-    use crate::sync::Change;
     use crate::sync::memory::Servers;
+    use crate::sync::{Change, Line};
 
     fn change(file: &str, before: Option<&str>, lines: &[Line]) -> Change {
         Change {
@@ -325,6 +316,16 @@ mod tests {
             ..Plan::default()
         };
         assert!(render(&plan, None, false).contains("`cliws sync --profile work --apply`"));
+        // A plain `cliws sync` never shows a profile's.
+        let mut commands = tool(ToolId::Claude, Vec::new());
+        commands.commands = vec!["cliws run claude".to_owned()];
+        commands.ours = Some(("claude-work".into(), Servers::new()));
+        let changes = std::mem::replace(&mut plan.tools, vec![commands]);
+        let text = render(&plan, None, false);
+        let remembers = "\n`cliws sync --profile work --apply` remembers that you saw the commands, \
+                         so that it can say later what to change.\n";
+        assert!(text.ends_with(remembers), "{text}");
+        plan.tools = changes;
         plan.options = Options {
             tool: Some(ToolId::Claude),
             ..Options::default()
@@ -333,7 +334,7 @@ mod tests {
         plan.other_profiles = vec!["work".to_owned(), "home".to_owned()];
         assert!(render(&plan, None, false).contains(
             "\nProfiles with a config folder of their own aren't included: work, home. `cliws sync \
-             --profile work` does one.\n"
+             --profile work` does only that one.\n"
         ));
     }
 

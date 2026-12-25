@@ -141,25 +141,37 @@ mod tests {
             "# mine\nmodel = 'x'\n\n[mcp_servers.mine]\ncommand = 'mine'\n\n[z]\nb = 1 # c\n";
         put(&codex, toml);
         home.share_servers(ISSUES);
-        // Copilot CLI has no such file yet.
+        let json = "{\n  \"mcpServers\": {\n    \"mine\": {\"type\": \"local\", \"command\": \"m\"}\n  }\n}\n";
+        put(&copilot, json);
         assert_eq!(home.apply().written, [copilot.clone(), codex.clone()]);
-        assert!(text_of(&copilot).contains("\"type\": \"local\""));
+        let text = text_of(&copilot);
+        assert!(
+            text.contains("\"tools\"") && text.contains("\"command\": \"m\"}"),
+            "{text}"
+        );
         let ours = "[mcp_servers.issues]\ncommand = \"npx\"\nargs = [\"-y\", \"issues\"]\n";
         assert_eq!(text_of(&codex), format!("{toml}\n{ours}"));
         assert!(home.changes().is_empty());
 
+        // Changed since: it's the user's now.
+        let theirs = text_of(&codex).replace("npx", "bunx");
+        put(&codex, &theirs);
+        home.share_servers("");
+        assert!(home.apply().written.contains(&copilot));
+        assert_eq!(text_of(&codex), theirs);
+        put(&codex, toml);
+
         // The user's own with a shared name.
         home.share_servers("[mcp_servers.mine]\ncommand = 'other'\n");
-        let note = &notes(&home)[0];
-        assert!(
-            note.contains("config.toml isn't from config sync"),
-            "{note}"
-        );
+        let notes = notes(&home);
+        let note = |file: &str| notes.iter().any(|note| note.contains(file));
+        assert!(note("config.toml isn't from config sync"), "{notes:?}");
+        assert!(note("mcp-config.json isn't from config sync"), "{notes:?}");
         home.apply();
         assert_eq!(text_of(&codex), toml);
         home.share_servers("");
         home.apply();
-        assert_eq!(text_of(&copilot), "{\n  \"mcpServers\": {}\n}\n");
+        assert_eq!(text_of(&copilot), json);
         assert_eq!(text_of(&codex), toml);
     }
 

@@ -9,6 +9,7 @@ mod compare;
 mod json;
 mod markdown;
 mod memory;
+mod page;
 mod report;
 mod secrets;
 mod servers;
@@ -27,7 +28,9 @@ use crate::detect;
 use crate::paths::{Paths, comparable};
 
 pub use commands::Shell;
+use commands::Start;
 use memory::{Memory, Servers};
+pub use page::{Outcome, Page, apply_shown, options, page};
 pub use report::{cmd, init_cmd};
 pub use servers::{Server, ServerKind};
 #[cfg(test)]
@@ -132,6 +135,7 @@ impl ToolPlan {
 }
 
 /// One file of a CLI that isn't as the shared files want it.
+#[derive(PartialEq)]
 pub struct Change {
     pub file: PathBuf,
     /// What is different. Only our own lines: the user's may hold a key.
@@ -152,6 +156,17 @@ impl Change {
 pub struct Left {
     pub file: PathBuf,
     pub why: Why,
+}
+
+impl Left {
+    /// To tell the user.
+    fn message(&self) -> String {
+        let what = match self.why {
+            Why::Untouched(_) | Why::Changed => "Left as it is",
+            Why::Incomplete { .. } => "May be incomplete now",
+        };
+        format!("{what}: {}: {}", self.file.display(), self.why)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -181,6 +196,19 @@ fn before(backup: Option<&Path>) -> String {
 pub enum Line {
     Added(String),
     Removed(String),
+}
+
+impl Line {
+    /// Its sign, and its text without anything that could do something to a
+    /// terminal.
+    fn shown(&self) -> (char, String) {
+        let (sign, text) = match self {
+            Self::Added(text) => ('+', text),
+            Self::Removed(text) => ('-', text),
+        };
+        let text = text.replace(|c: char| c.is_control() && c != '\t', "\u{fffd}");
+        (sign, text)
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -230,7 +258,8 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
         plan.tools.push(if options.tool.is_some() || installed() {
             let target = Target {
                 dir: paths.tool_config_dir(adapter.as_ref()),
-                start: vec![adapter.binary_name().to_owned()],
+                start: Start::of(adapter.id(), None),
+                has_args: false,
                 is_named: options.tool.is_some(),
                 adapter,
             };
@@ -242,12 +271,26 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
     Ok(Some(plan))
 }
 
+impl Plan {
+    fn has_changes(&self) -> bool {
+        self.tools.iter().any(|tool| !tool.changes.is_empty())
+    }
+
+    /// A CLI with commands that aren't remembered as shown yet.
+    fn new_commands(&self) -> Option<&ToolPlan> {
+        let is_new = |tool: &&ToolPlan| !tool.commands.is_empty() && tool.ours.is_some();
+        self.tools.iter().find(is_new)
+    }
+}
+
 /// One CLI with the config dir it uses.
 struct Target {
     adapter: Box<dyn Adapter>,
     dir: PathBuf,
     /// The words that start it with that dir.
-    start: Vec<String>,
+    start: Start,
+    /// `start` gives the CLI arguments of the profile's own.
+    has_args: bool,
     /// The user asked for this one: then every command is shown.
     is_named: bool,
 }
@@ -259,8 +302,9 @@ impl Target {
             reason,
         };
         let profile = config.profiles.get(name);
-        let profile =
-            profile.ok_or_else(|| refuse("there is none. See `cliws profile list`".to_owned()))?;
+        let profile = profile.ok_or_else(|| {
+            refuse("there is no profile with that name. See `cliws profile list`".to_owned())
+        })?;
         let adapter = adapters::get(profile.tool);
         let dir = own_dir(paths, profile).ok_or_else(|| {
             refuse(format!(
@@ -270,20 +314,28 @@ impl Target {
                 profile.tool
             ))
         })?;
+        // The CLI would use the project's own one where that is.
+        if let Some(own) = profile.own_tool_dir().filter(|own| !own.is_absolute()) {
+            return Err(refuse(format!(
+                "its config folder {} isn't a full path, so it is another one in every folder. \
+                 Give the profile a full path",
+                own.display()
+            )));
+        }
         if !dir.is_dir() {
             return Err(refuse(format!(
-                "its config folder {} isn't there yet. Start it once with `cliws run {} --profile \
+                "its config folder {} isn't there yet. Start {} once with `cliws run {} --profile \
                  {name}`",
                 dir.display(),
+                adapter.display_name(),
                 profile.tool
             )));
         }
-        let tool = profile.tool.as_str();
-        let start = ["cliws", "run", tool, "--profile", name, "--"];
         Ok(Self {
             adapter,
             dir,
-            start: start.map(str::to_owned).to_vec(),
+            start: Start::of(profile.tool, Some(name)),
+            has_args: !profile.args.is_empty(),
             is_named: true,
         })
     }
@@ -355,6 +407,13 @@ fn plan_tool(paths: &Paths, target: &Target, shared: &Shared) -> ToolPlan {
         let commands = commands::compare(&kind, start, servers, shown, all, Shell::here());
         plan.commands = commands.lines;
         plan.notes.extend(commands.notes);
+        if target.has_args && !plan.commands.is_empty() {
+            plan.notes.push(
+                "the profile's own arguments also go to these commands. If one of them fails, take \
+                 the arguments out of the profile until you have run it"
+                    .to_owned(),
+            );
+        }
         if commands.shown != *shown {
             plan.ours = Some((dir.clone(), commands.shown));
         }
@@ -1086,6 +1145,7 @@ mod tests {
             "[profiles.work]\ntool = 'claude'\nconfig_dir = '{}'\n\
              [profiles.gemini-work]\ntool = 'gemini'\nenv = {{ GEMINI_CLI_HOME = '{}' }}\n\
              [profiles.new]\ntool = 'codex'\nconfig_dir = '{}'\n\
+             [profiles.here]\ntool = 'claude'\nconfig_dir = '.claude'\n\
              [profiles.fast]\ntool = 'claude'\nargs = ['--model', 'x']\n",
             dir("claude-work").display(),
             dir("gemini-work").display(),
@@ -1142,7 +1202,7 @@ mod tests {
     fn without_a_profile_none_of_their_dirs_is_touched_and_they_are_named() {
         let home = home_with_profiles();
         let plan = home.plan();
-        assert_eq!(plan.other_profiles, ["work", "gemini-work", "new"]);
+        assert_eq!(plan.other_profiles, ["here", "work", "gemini-work", "new"]);
         assert_eq!(apply(&home.paths, &plan).written, [home.claude_md()]);
         assert!(!home.paths.in_home("claude-work/CLAUDE.md").exists());
         // Only those of the CLI that was asked for.
@@ -1163,8 +1223,8 @@ mod tests {
         };
         for (profile, reason) in [
             ("fast", "no config folder of its own"),
-            ("new", "isn't there yet. Start it once"),
-            ("nobody", "there is none"),
+            ("new", "isn't there yet. Start Codex CLI once"),
+            ("nobody", "no profile with that name"),
         ] {
             let message = refused(&home, profile);
             assert!(message.contains(reason), "{message}");
@@ -1173,7 +1233,43 @@ mod tests {
         // The same one as without a profile isn't its own either.
         home.paths.tool_dirs = vec![(ToolId::Claude, home.paths.home.join("claude-work"))];
         assert!(refused(&home, "work").contains("no config folder of its own"));
-        assert_eq!(home.plan().other_profiles, ["gemini-work", "new"]);
+        assert_eq!(home.plan().other_profiles, ["here", "gemini-work", "new"]);
+    }
+
+    #[test]
+    fn a_profile_whose_config_dir_depends_on_where_you_are_is_refused() {
+        let home = home_with_profiles();
+        // The project's own one.
+        let here = home.paths.cwd.join(".claude");
+        fs::create_dir_all(&here).unwrap();
+        let err = plan_of(&home, "here").err().unwrap().to_string();
+        assert!(err.contains("isn't a full path"), "{err}");
+        assert_eq!(fs::read_dir(here).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_profiles_own_arguments_go_to_the_commands_too_and_that_is_said() {
+        let home = home_with_profiles();
+        let notes = |home: &Home| {
+            plan_of(home, "work")
+                .unwrap()
+                .unwrap()
+                .tools
+                .remove(0)
+                .notes
+        };
+        assert_eq!(notes(&home), [""; 0]);
+        let config = home.paths.config_file();
+        let args = "tool = 'claude'\nargs = ['--add-dir', 'hunter2']\nconfig_dir";
+        put(
+            &config,
+            &text_of(&config).replacen("tool = 'claude'\nconfig_dir", args, 1),
+        );
+        let notes = notes(&home);
+        assert!(
+            notes[0].contains("own arguments") && !notes[0].contains("hunter2"),
+            "{notes:?}"
+        );
     }
 
     #[test]

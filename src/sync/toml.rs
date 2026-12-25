@@ -31,9 +31,28 @@ pub(super) fn put(text: &str, key: &str, name: &str, entry: Option<&Value>) -> R
     let there = blocks(body, key, name)?;
     let new = entry.map(|entry| block(key, name, entry, newline));
 
+    // Comparing what it means doesn't see a comment, but the user would miss it.
+    let hashes = |text: &str| text.matches('#').count();
+    let expected = hashes(&block(key, name, &wanted[key][name], newline));
+    let found: usize = there.iter().map(|at| hashes(&body[at.clone()])).sum();
+    if !there.is_empty() && found != expected {
+        return Err(format!(
+            "the server {name:?} there has a comment in it, which would get lost. Take the \
+             comment out, or change the server by hand"
+        ));
+    }
+
+    // Those with nothing between them are one piece.
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    for at in &there {
+        match pieces.last_mut() {
+            Some(last) if body[last.end..at.start].trim().is_empty() => last.end = at.end,
+            _ => pieces.push(at.clone()),
+        }
+    }
     let mut changed = body.to_owned();
     // From the end, so that the places before stay right.
-    for (index, at) in there.iter().enumerate().rev() {
+    for (index, at) in pieces.iter().enumerate().rev() {
         match &new {
             Some(new) if index == 0 => changed.replace_range(at.clone(), new),
             _ => changed.replace_range(with_gap(body, at), ""),
@@ -69,9 +88,14 @@ pub(super) fn put(text: &str, key: &str, name: &str, entry: Option<&Value>) -> R
         rest(now) == rest(wanted)
     };
     if !parse(&changed).is_ok_and(same) {
+        let what = match entry {
+            None => "Take out",
+            Some(_) if there.is_empty() => "Add",
+            Some(_) => "Change",
+        };
         return Err(format!(
-            "its {key:?} is written in a way that config sync can't change. Change the server \
-             {name:?} there by hand"
+            "its {key:?} is written in a way that config sync can't change. {what} the server \
+             {name:?} by hand"
         ));
     }
     Ok([bom, &changed].concat())
@@ -242,6 +266,43 @@ mod tests {
     }
 
     #[test]
+    fn a_server_with_tables_of_its_own_goes_whatever_follows_it() {
+        let tables = "[mcp_servers.ours]\ncommand = 'old'\n\n[mcp_servers.ours.env]\nA = '1'\n";
+        for rest in ["", "## note\n[z]\n", "[z]\n"] {
+            let text = format!("{tables}{rest}");
+            assert_eq!(put(&text, KEY, "ours", None).as_deref(), Ok(rest));
+            let changed = put(&text, KEY, "ours", Some(&entry()));
+            assert_eq!(changed, Ok(format!("{OURS}{rest}")));
+            let before = format!("a = 1\n\n{text}");
+            let without = put(&before, KEY, "ours", None);
+            assert_eq!(without, Ok(format!("a = 1\n{rest}")));
+        }
+    }
+
+    #[test]
+    fn a_comment_inside_a_server_is_never_lost() {
+        let old = json!({"command": "a#b", "args": ["x"]});
+        let ours = put("a = 1 # one\n", KEY, "ours", Some(&old)).unwrap();
+        assert!(put(&ours, KEY, "ours", None).is_ok());
+        for text in [
+            ours.replace("]\ncommand", "] # mine\ncommand"),
+            ours.replace("command", "# 2.x breaks\ncommand"),
+            ours.replace("[\"x\"]", "[\n  \"x\", # why\n]"),
+            format!("{} # last", ours.trim_end()),
+        ] {
+            assert_eq!(servers(&text, KEY).unwrap()["ours"], old);
+            for entry in [Some(&entry()), None] {
+                let err = put(&text, KEY, "ours", entry).unwrap_err();
+                assert!(err.contains("\"ours\" there has a comment"), "{err}");
+            }
+        }
+        // One around it stays where it is.
+        let around = format!("{ours}# after\n");
+        let without = put(&around, KEY, "ours", None);
+        assert_eq!(without.as_deref(), Ok("a = 1 # one\n# after\n"));
+    }
+
+    #[test]
     fn a_file_that_cannot_be_changed_safely_is_refused_without_quoting_it() {
         for (text, reason) in [
             ("a = 1\nb = hunter2\n", "line 2"),
@@ -265,7 +326,7 @@ mod tests {
         }
         let inline = "mcp_servers = { mine = { command = 'a' } }\n";
         let err = put(inline, KEY, "ours", Some(&entry())).unwrap_err();
-        assert!(err.contains("by hand"), "{err}");
+        assert!(err.contains("Add the server \"ours\" by hand"), "{err}");
     }
 
     #[test]

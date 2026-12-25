@@ -20,8 +20,8 @@ const TIMEOUT = 20_000;
 export const WINDOWS = Number(process.env.CLIWS_E2E_WINDOWS) || 2;
 
 /**
- * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/`, `gemini/`
- * and `copilot/` are where those CLIs keep their files, and `bin/` is the first place where programs are looked for
+ * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/`, `gemini/`,
+ * `copilot/` and `codex/` are where those CLIs keep their files, and `bin/` is the first place where programs are looked for
  * (`stub`).
  */
 export async function tempHome() {
@@ -33,6 +33,8 @@ export async function tempHome() {
     claude: path.join(root, 'claude'),
     gemini: path.join(root, 'gemini'),
     copilot: path.join(root, 'copilot'),
+    codex: path.join(root, 'codex'),
+    shared: path.join(root, 'cliws', 'config', 'shared'), // the shared files of config sync
     env: {}, // more variables for the window
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
     stateFile: path.join(root, 'cliws', 'data', 'state.json'),
@@ -116,10 +118,11 @@ export async function openWindow(home, { browser = 'webview' } = {}) {
     env: {
       ...env,
       ...withStubs(home),
-      // No window ever lists the conversations of the person running the tests.
+      // No window ever lists the conversations of the person running the tests, or writes into their CLIs' files.
       CLAUDE_CONFIG_DIR: home.claude,
       GEMINI_CLI_HOME: home.gemini,
       COPILOT_HOME: home.copilot,
+      CODEX_HOME: home.codex,
       ...home.env,
       CLIWS_HOME: path.join(home.root, 'cliws'),
       CLIWS_LAUNCH_CWD: home.projects,

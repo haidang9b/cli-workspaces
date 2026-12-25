@@ -51,6 +51,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
 | `webaddress.js` | done | `showWebAddress`: the menu of a web address in the output, with all of it, to open or copy |
+| `sync.js` | done | `configSyncDialog`: Config sync…, what each CLI would get from the shared files, and Apply (see below) |
 | `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
@@ -316,11 +317,13 @@ export function worktreeDialog({ current, branches, folder, workspaceName, like,
 //   save({ branch, base, path, workspace, copy }). files() → api.worktreeFiles: the files git ignores that the
 //   worktree would get, shown as .worktree-files with a box (`copy`). Create waits until they're known.
 
-export function settingsDialog({ overview, flash, preview, save })   // → Promise<boolean>
+export function settingsDialog({ overview, flash, preview, openSync, save })   // → Promise<boolean>
 //   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);
 //   Background opacity: input.opacity-range (minOpacity-100, disabled with no backdrop);
 //   Default folder color: swatches. preview({ backdrop, opacity }) on every change;
 //   Taskbar button: a checkbox, on when `flash` is. save({ folderColor, backdrop, opacity, flash }).
+//   Config sync…: openSync(unsaved) opens it on top; `unsaved` says whether something here isn't saved yet. It
+//   resolves to 'save' or 'close', what Settings has to do next, or to null: stay open.
 
 export function isDialogOpen() // → boolean; app.js ignores its shortcuts while true.
 ```
@@ -499,6 +502,11 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Settings (`#open-settings`, Ctrl+,) → `settingsDialog`; its previews set `--alpha` / `body.see-through` and
   call `api.previewBackdrop`; Cancel puts the saved look back. `applyAppearance(overview.appearance)` runs on
   every overview refresh (not while previewing) and calls terminals.js `setSeeThrough`.
+- Config sync (sync.js): `configSyncDialog` → `api.syncCompare(profile)` when it opens and when a profile is picked,
+  never before. `api.syncApply(id)` writes only the comparison with that id, as far as nothing changed since, and
+  answers with the new one. Paths, lines, names and commands go in through `textContent`. **Copy** puts Claude Code's
+  commands on the clipboard; nothing runs them or types them. It resolves to true for **Edit shared files**: then
+  `editSharedFiles` in app.js makes them and shows Files in a tab in their directory.
 - Tabs: render the tab bar; click → activate; middle-click or × → close (`confirmDialog` "End api: claude? It's
   still running." when running). Title (`tabTitle`): the name the user gave the tab, else
   `<target.name>: <focused pane>`, where a pane is its user name, else its program's title (OSC 0/2 from xterm.js

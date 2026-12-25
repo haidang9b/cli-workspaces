@@ -29,7 +29,7 @@ Covers: B9, B10
 For 06 and 07:
 
 - `commands::compare` gets what starts the CLI as words, so for a profile that is `cliws run claude --profile <name> --`.
-- What was shown is in `sync.json` under Claude Code's config directory. A plan's `ours` is set only when that changes; the output then says that `--apply` remembers it.
+- What was shown is in `sync.json` under Claude Code's config directory. Each server has what was added last, and whether a command to take out the one before it was shown too: that is what `--tool claude` needs to show all of them again. A plan's `ours` is set only when that changes; the output then says that `--apply` remembers it.
 - `ToolPlan::commands` are ready to paste, one a line, for `Shell::here()`.
 - `--` is written as `'--'`: PowerShell drops a bare one when `claude` is npm's `claude.ps1`.
 - Not tried with the real Claude Code: that it fills in `${NAME}` for servers of the scope `user`. Its docs imply it.

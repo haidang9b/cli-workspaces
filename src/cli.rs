@@ -86,7 +86,7 @@ pub struct ResumeArgs {
 
 #[derive(Debug, Args)]
 pub struct SyncArgs {
-    /// Make the shared file you write them in, if it isn't there yet
+    /// Make the shared files you write in, those that aren't there yet
     #[arg(long, conflicts_with = "apply")]
     pub init: bool,
     /// Only this CLI, also when it isn't installed

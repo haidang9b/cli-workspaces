@@ -26,6 +26,17 @@ Nothing is written yet. `cliws sync --apply` writes it, after a backup.
 
 Run it again whenever you change a shared file. It never runs by itself. If you **empty** one, the next `--apply` takes out what config sync wrote from it before. If you **delete** one, nothing changes: do that if you only want the other half.
 
+## In the window
+
+**Settings** (Ctrl+,) > **Config sync…** shows the same: one CLI under the other, with the lines each file would get.
+
+- **Apply** writes what you see, after a backup, and says where that is. If a file changed while the dialog was open, that one isn't written: you see it as it is now, and can press Apply again.
+- **Edit shared files** makes the two files if they aren't there yet, and opens their folder in a tab with [Files](files.md) next to it. If you changed something else in Settings, it asks first what to do with that.
+- **Copy** puts the commands for [Claude Code's MCP servers](#claude-codes-mcp-servers) on the clipboard. Nothing runs them for you. They stay in the dialog until you close it.
+- With [profiles](#profiles) that have a config folder of their own, a list at the top picks one of them.
+
+Nothing is read or compared before you open the dialog.
+
 For what belongs to **one project**, use that project's own files, such as `CLAUDE.md`, `AGENTS.md` or `.mcp.json`. Config sync leaves those alone.
 
 ## Which files
@@ -64,7 +75,9 @@ A [profile](running-clis.md#profiles) can give its CLI a config folder of its ow
 
 `cliws sync --profile work` does just that one: that CLI, in that folder. The commands for Claude Code's MCP servers then start with `cliws run claude --profile work`, so that they reach the right folder too.
 
-A profile without a config folder of its own reads the same files as the CLI without a profile, so there is nothing to do for it. A folder that doesn't exist yet is refused: start the CLI once with that profile first.
+A profile without a config folder of its own reads the same files as the CLI without a profile, so there is nothing to do for it. A folder that doesn't exist yet is refused: start the CLI once with that profile first. So is one that isn't a full path, such as `.claude`, because that is another folder in every project.
+
+If the profile has arguments of its own, they also go to the commands for Claude Code. If one of those fails, take the arguments out of the profile until you have run it.
 
 ## MCP servers
 
@@ -97,7 +110,7 @@ Every CLI gets the name in its own way, such as `$ISSUES_TOKEN`, and looks the v
 
 - **Your own servers stay exactly as they are**, and so does everything else in the settings file. Config sync remembers which servers it wrote, and changes or takes out only those.
 - **If a server with the same name is there already**, or you changed one of ours there, it stays, and `cliws sync` says so. Take it out in the CLI's file if config sync should write it.
-- **A JSON settings file with comments** (`// …`) is left alone, and `cliws sync` says so. Comments in Codex CLI's `config.toml` are fine.
+- **A JSON settings file with comments** (`// …`) is left alone, and `cliws sync` says so. Comments in Codex CLI's `config.toml` are fine, except inside a server that config sync wrote: they would get lost, so then that file is left alone too.
 - A `$NAME` in `args`, `env` or `url` is passed on as it is. Some CLIs put the variable's value there, others don't.
 
 ### Claude Code's MCP servers
@@ -109,11 +122,12 @@ Claude Code: its MCP servers are in a file that config sync never opens. Run thi
   claude mcp add --scope user --env 'ISSUES_TOKEN=${ISSUES_TOKEN}' --transport stdio issues '--' npx -y '@example/issues-mcp'
 ```
 
-- On Windows they are for **PowerShell**, not for Command Prompt. On Linux and macOS they are for your usual shell.
-- `--apply` remembers that you saw them, so after that only new ones are shown. `cliws sync --tool claude` shows all of them again.
+- On Windows they are for **PowerShell**, not for Command Prompt. On Linux and macOS they are for a POSIX shell, such as bash or zsh.
+- `--apply` remembers that you saw them, so after that only new ones are shown. `cliws sync --tool claude` shows all of them again, also those that take out a server. For a profile, `cliws sync --profile work` always shows all of them.
 - For a server that changed there is a `claude mcp remove` first. If that server is at an address, Claude Code then also forgets your sign-in there, and `cliws sync` says so.
-- Claude Code has the `${NAME}` filled in when it starts a server, so the variable has to be set where you start it.
-- A server with a double quote in one of its arguments can't be passed in every PowerShell. `cliws sync` says so; add that one by hand.
+- By its docs, Claude Code puts the variable's value in the place of `${NAME}` when it starts a server. So the variable has to be set where you start Claude Code. We haven't tried this with the real one.
+- With a `&` or a `%` in an argument, such as in some web addresses, the command starts with `cliws run claude`. PowerShell may give the address to Claude Code through Command Prompt, which reads those differently. For that one, `cliws` has to be on your PATH.
+- PowerShell can lose an argument that is empty or has a double quote in it. Then there is no command, and `cliws sync` says so. Add that server yourself.
 
 ## Backups
 

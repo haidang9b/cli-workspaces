@@ -25,3 +25,4 @@ The same `mcp.toml` fills `~/.copilot/mcp-config.json` and `[mcp_servers.<name>]
 - From Codex CLI's docs: `command`, `args`, `env` and `env_vars` for a program; `url`, `bearer_token_env_var` and `env_http_headers` for an address.
 - `toml_edit` writes a file back with other line endings, without its byte order mark and with a last line ending. So `src/sync/toml.rs` takes only the places of tables from it, cuts the text, and then compares the meaning of the whole file before and after. A file where that doesn't come out right, such as one with all servers in one inline table, is left alone.
 - A new server goes to the end of `config.toml`. When the file didn't end with a line ending, it has one afterwards, also once the server is gone.
+- A comment inside a table that config sync wrote is counted (`#`), because comparing what the file means doesn't see it. Then the file is left alone.

@@ -103,7 +103,7 @@ cliws tui
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |
 | [Running CLIs and profiles](docs/running-clis.md) | `cliws run`, `cliws profile` and `cliws doctor` |
 | [Saved sessions](docs/history.md) | `cliws history`, `cliws resume` and **Resume…** in the window and in `cliws tui`: find a conversation a CLI saved, and go on with it |
-| [Config sync](docs/config-sync.md) | `cliws sync`: write your instructions and MCP servers once, and see what changes in each CLI's file before it's written |
+| [Config sync](docs/config-sync.md) | `cliws sync`, or Settings > **Config sync…**: write your instructions and MCP servers once, and see what changes in each CLI's file before it's written |
 | [Files and settings](docs/configuration.md) | `config.toml`, where things are stored, environment variables |
 | [Safety and privacy](docs/safety.md) | What CLI Workspaces never does, and why |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their fixes |
@@ -132,7 +132,7 @@ Please read the [Contributing Guide](CONTRIBUTING.md) before opening a pull requ
 - [x] The desktop window, with split tabs and a Mica / Acrylic backdrop
 - [x] Review panel: diffs with comments, commit graph, stage / commit / push, worktrees
 - [ ] **Session history**: search past sessions from every CLI and resume one from a single place
-- [ ] **Config sync**: one shared source for instructions and MCP servers, written out to each CLI's own format
+- [x] **Config sync**: one shared source for instructions and MCP servers, written out to each CLI's own format
 
 ## 💬 Community & Support
 

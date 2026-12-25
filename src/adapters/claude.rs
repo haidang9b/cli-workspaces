@@ -50,6 +50,7 @@ impl Adapter for Claude {
         Some(ServerCommands {
             add: add_server,
             remove: |name| words(&["mcp", "remove", "--scope", "user", name]),
+            remove_forgets_sign_in: true, // by its docs
         })
     }
 

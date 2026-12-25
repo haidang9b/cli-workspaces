@@ -2946,6 +2946,125 @@ body.window-inactive .window-control:not(:hover) {
   width: 100%;
 }
 
+/* Config sync (sync.js): one CLI under the other, with the lines its files would get. */
+.settings-sync {
+  align-self: flex-start;
+}
+
+.dialog-sync {
+  width: min(760px, 100%);
+}
+
+.sync-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sync-profile[hidden],
+.sync-outcome[hidden] {
+  display: none;
+}
+
+.sync-profile .field-label {
+  flex: none;
+}
+
+.sync-tool,
+.sync-commands,
+.sync-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sync-tool {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.dialog-sync p,
+.sync-name {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.sync-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sync-quiet,
+.sync-note {
+  color: var(--text-dim);
+}
+
+.sync-warn {
+  color: var(--warn);
+}
+
+.sync-path {
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.sync-new {
+  margin-left: 8px;
+  color: var(--accent);
+}
+
+.sync-lines {
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sync-path,
+.sync-lines,
+.sync-outcome {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sync-added {
+  color: #86efac;
+}
+
+.sync-removed {
+  color: #fca5a5;
+}
+
+.sync-commands-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sync-copy {
+  flex: none;
+}
+
+.sync-outcome {
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.dialog-sync .sync-edit {
+  margin-right: auto;
+}
+
 .folder-preview .preview-icon {
   display: inline-flex;
   align-items: center;

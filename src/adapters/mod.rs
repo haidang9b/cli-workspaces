@@ -131,6 +131,8 @@ pub struct ServerCommands {
     pub add: fn(&Server) -> Vec<String>,
     /// By the server's name.
     pub remove: fn(&str) -> Vec<String>,
+    /// Taking out a server at an address also forgets the sign-in there.
+    pub remove_forgets_sign_in: bool,
 }
 
 pub trait Adapter: Send + Sync {

@@ -1306,7 +1306,7 @@ const BACKDROPS = [
  * resolves true once `save({ folderColor, backdrop, opacity, flash })` succeeded, false when
  * cancelled (the caller then puts the saved look back).
  */
-export function settingsDialog({ overview = null, flash = true, preview = null, save } = {}) {
+export function settingsDialog({ overview = null, flash = true, preview = null, openSync = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-settings-${++nextId}`;
     const appearance = overview?.appearance ?? {};
@@ -1390,6 +1390,16 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
       ),
     );
 
+    const syncButton = attrs(make('button', 'settings-sync', 'Config sync…'), { type: 'button' });
+    body.append(
+      group(
+        'Shared instructions and MCP servers',
+        `${base}-sync-label`,
+        syncButton,
+        make('div', 'field-hint', 'Write them once, and give them to every CLI. You see every change before it is written.'),
+      ),
+    );
+
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
@@ -1402,6 +1412,13 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
     backdrop.append(form);
 
     const opacity = () => clamp(Math.round(Number(opacityInput.value) || 100), minOpacity, 100);
+    const values = () => ({
+      folderColor: color.value(),
+      backdrop: backdropId,
+      opacity: opacity(),
+      flash: flashInput.checked,
+    });
+    const atFirst = JSON.stringify(values());
     let lastPreview = '';
     const sendPreview = () => {
       const values = { backdrop: backdropId, opacity: opacity() };
@@ -1472,7 +1489,7 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
       let failure = null;
       try {
         if (typeof save !== 'function') throw new Error('Saving is not available.');
-        await save({ folderColor: color.value(), backdrop: backdropId, opacity: opacity(), flash: flashInput.checked });
+        await save(values());
       } catch (error) {
         failure = errorText(error);
       }
@@ -1489,6 +1506,13 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
     };
     cancelButton.addEventListener('click', () => {
       if (!saving) entry.close(false);
+    });
+    // It opens on top of this one, which keeps what isn't saved yet.
+    syncButton.addEventListener('click', async () => {
+      if (saving || typeof openSync !== 'function') return;
+      const next = await openSync(JSON.stringify(values()) !== atFirst);
+      if (next === 'save') trySave();
+      else if (next === 'close') entry.close(false);
     });
     form.addEventListener('submit', (event) => {
       event.preventDefault();

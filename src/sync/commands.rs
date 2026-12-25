@@ -1,11 +1,12 @@
 //! MCP servers for a CLI that keeps them in a file we never open: the commands
 //! of its own that bring them up to date. The user runs them, we only show them.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::memory::Servers;
 use super::{Server, ServerKind};
-use crate::adapters::ServerCommands;
+use crate::adapters::{self, ServerCommands, ToolId};
 
 /// The shell the lines are written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,14 +28,22 @@ impl Shell {
     pub fn name(self) -> &'static str {
         match self {
             Self::PowerShell => "PowerShell",
-            Self::Posix => "your shell",
+            Self::Posix => "a POSIX shell, such as bash or zsh",
         }
     }
 
-    /// `words` as a line that gives a program exactly these arguments. `None`
-    /// when there is no way that works everywhere.
-    fn line(self, words: &[String]) -> Option<String> {
-        let words: Option<Vec<String>> = words.iter().map(|word| self.quote(word)).collect();
+    /// A line that gives the CLI exactly these arguments. `None` when there is
+    /// no way that works everywhere.
+    fn line(self, start: &Start, args: &[String]) -> Option<String> {
+        // PowerShell gives an argument without a space to a `.cmd` as it is,
+        // and there cmd would run what comes after a `&`.
+        let for_cmd = |arg: &String| arg.contains(['&', '|', '<', '>', '^', '%']);
+        let start = match self {
+            Self::PowerShell if args.iter().any(for_cmd) => &start.through_us,
+            _ => &start.words,
+        };
+        let words = start.iter().chain(args);
+        let words: Option<Vec<String>> = words.map(|word| self.quote(word)).collect();
         Some(words?.join(" "))
     }
 
@@ -56,14 +65,42 @@ impl Shell {
         match self {
             // 5.1 loses an empty argument and double quotes, and takes a `\`
             // before the quote it puts around an argument with a space for
-            // part of it. PowerShell itself also ends a text at curly quotes.
+            // part of it. PowerShell itself also ends a text at curly quotes,
+            // and drops a `--%` even in quotes.
             Self::PowerShell => {
                 let lost = word.is_empty()
+                    || word == "--%"
                     || word.contains(['"', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']);
-                let open = word.ends_with('\\') && word.contains(' ');
+                let open = word.ends_with('\\') && word.contains(char::is_whitespace);
                 (!lost && !open).then(|| format!("'{}'", word.replace('\'', "''")))
             }
             Self::Posix => Some(format!("'{}'", word.replace('\'', r"'\''"))),
+        }
+    }
+}
+
+/// The words that start a CLI.
+pub(super) struct Start {
+    words: Vec<String>,
+    /// The same through `cliws run`, which gives it every argument whole, also
+    /// when it's a `.cmd`.
+    through_us: Vec<String>,
+}
+
+impl Start {
+    pub fn of(tool: ToolId, profile: Option<&str>) -> Self {
+        let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
+        let run = ["cliws", "run", tool.as_str()];
+        let through_us: Vec<String> = match profile {
+            Some(name) => words(&[&run[..], &["--profile", name, "--"]].concat()),
+            None => words(&[&run[..], &["--"]].concat()),
+        };
+        Self {
+            words: match profile {
+                Some(_) => through_us.clone(),
+                None => words(&[adapters::get(tool).binary_name()]),
+            },
+            through_us,
         }
     }
 }
@@ -81,50 +118,110 @@ pub(super) struct Commands {
 /// those that didn't change since. `start`: what starts the CLI.
 pub(super) fn compare(
     kind: &ServerCommands,
-    start: &[String],
+    start: &Start,
     shared: &[Server],
     shown: &Servers,
     all: bool,
     shell: Shell,
 ) -> Commands {
     let mut result = Commands::default();
-    let line = |args: Vec<String>| shell.line(&[start, &args].concat());
-    let remove = |result: &mut Commands, name: &str, was: &Value| {
+    let line = |args: Vec<String>| shell.line(start, &args);
+    let remove = |result: &mut Commands, name: &str, at_address: bool| {
         result.lines.extend(line((kind.remove)(name)));
-        if was["url"].is_string() {
+        if at_address && kind.remove_forgets_sign_in {
             result.notes.push(format!(
-                "taking out the server {name:?} also makes it forget your sign-in there, if you \
-                 had one"
+                "taking out the server {name:?} also forgets your sign-in there, if you had one"
             ));
         }
     };
     for server in shared {
         let name = &server.name;
-        let wanted = remembered(server);
-        let was = shown.get(name);
-        result.shown.insert(name.clone(), wanted.clone());
-        if was == Some(&wanted) && !all {
+        let was = Seen::of(shown, name);
+        let wanted = Some(remembered(server));
+        let is_same = was.server == wanted;
+        if is_same && !all {
+            result.shown.insert(name.clone(), was.into());
             continue;
         }
-        if let Some(was) = was.filter(|was| **was != wanted) {
-            remove(&mut result, name, was);
+        let before = was.at_address().or(was.removed);
+        let Some(add) = line((kind.add)(server)) else {
+            result.notes.push(format!(
+                "there is no command for the server {name:?}: one of its arguments is empty, or \
+                 has something in it that can get lost on the way, such as a double quote or a \
+                 line break. Add that one yourself"
+            ));
+            // Not remembered, so that this is said every time.
+            if let Some(at_address) = before {
+                if was.server.is_some() || all {
+                    remove(&mut result, name, at_address);
+                }
+                result
+                    .shown
+                    .insert(name.clone(), Seen::gone(at_address).into());
+            }
+            continue;
+        };
+        let removed = if is_same { was.removed } else { before };
+        if let Some(at_address) = removed
+            && (was.server.is_some() || all)
+        {
+            remove(&mut result, name, at_address);
         }
-        match line((kind.add)(server)) {
-            Some(line) => result.lines.push(line),
-            None => result.notes.push(format!(
-                "no command for the server {name:?} works in every {}, because one of its \
-                 arguments has something in it that gets lost, such as a double quote. Add it by \
-                 hand",
-                shell.name()
-            )),
-        }
+        result.lines.push(add);
+        let seen = Seen {
+            server: wanted,
+            removed,
+        };
+        result.shown.insert(name.clone(), seen.into());
     }
-    for (name, was) in shown {
-        if !shared.iter().any(|server| server.name == *name) {
-            remove(&mut result, name, was);
+    for name in shown.keys() {
+        if shared.iter().any(|server| server.name == *name) {
+            continue;
+        }
+        let was = Seen::of(shown, name);
+        if let Some(at_address) = was.at_address().or(was.removed) {
+            if was.server.is_some() || all {
+                remove(&mut result, name, at_address);
+            }
+            let gone = Seen::gone(at_address);
+            result.shown.insert(name.clone(), gone.into());
         }
     }
     result
+}
+
+/// What `sync.json` says about a server whose commands were shown. The user may
+/// not have run them, so it's enough to show all of them again.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Seen {
+    /// As it was added last. `None`: it was taken out.
+    server: Option<Value>,
+    /// The one before it was taken out, and whether that was at an address.
+    removed: Option<bool>,
+}
+
+impl Seen {
+    fn of(shown: &Servers, name: &str) -> Self {
+        let seen = shown.get(name).cloned().map(serde_json::from_value);
+        seen.and_then(Result::ok).unwrap_or_default()
+    }
+
+    fn gone(at_address: bool) -> Self {
+        Self {
+            server: None,
+            removed: Some(at_address),
+        }
+    }
+
+    fn at_address(&self) -> Option<bool> {
+        self.server.as_ref().map(|server| server["url"].is_string())
+    }
+}
+
+impl From<Seen> for Value {
+    fn from(seen: Seen) -> Self {
+        json!({"server": seen.server, "removed": seen.removed})
+    }
 }
 
 /// What of a server makes its command another one.
@@ -152,14 +249,20 @@ fn remembered(server: &Server) -> Value {
 mod tests {
     use super::super::servers_in;
     use super::*;
-    use crate::adapters::{self, ToolId};
 
     fn claude(shared: &str, shown: &Servers, all: bool, shell: Shell) -> Commands {
         let kind = adapters::get(ToolId::Claude).server_commands().unwrap();
-        let start = ["claude".to_owned()];
-        compare(&kind, &start, &servers_in(shared), shown, all, shell)
+        compare(
+            &kind,
+            &Start::of(ToolId::Claude, None),
+            &servers_in(shared),
+            shown,
+            all,
+            shell,
+        )
     }
 
+    const REMOVE_ISSUES: &str = "claude mcp remove --scope user issues";
     const ISSUES: &str = "[mcp_servers.issues]\ncommand = 'npx'\nargs = ['-y', 'issues']\n\
                           env = { LEVEL = 'very high' }\nenv_vars = ['ISSUES_TOKEN']\n";
     const DOCS: &str = "[mcp_servers.docs]\nurl = 'https://x.example/mcp'\n\
@@ -183,8 +286,7 @@ mod tests {
             assert_eq!((same.lines.len(), &same.shown), (0, &first.shown));
             let changed = claude(&both.replace("npx", "bunx"), &first.shown, false, shell);
             let add = ADD_ISSUES.replace("npx", "bunx");
-            let remove = "claude mcp remove --scope user issues";
-            assert_eq!(changed.lines, [remove, &add]);
+            assert_eq!(changed.lines, [REMOVE_ISSUES, &add]);
             assert_eq!(changed.notes, [""; 0]);
 
             // All of it, for someone who didn't run them.
@@ -195,8 +297,39 @@ mod tests {
             let gone = claude(ISSUES, &first.shown, false, shell);
             assert_eq!(gone.lines, ["claude mcp remove --scope user docs"]);
             assert!(gone.notes[0].contains("sign-in"), "{:?}", gone.notes);
-            assert_eq!(gone.shown.len(), 1);
         }
+    }
+
+    #[test]
+    fn someone_who_did_not_run_them_sees_also_what_removes_a_server_again() {
+        let shell = Shell::here();
+        let see = |shared: &str, shown: &Servers| {
+            let once = claude(shared, shown, false, shell);
+            // Only once by itself, and all of it when asked, however often.
+            assert_eq!(claude(shared, &once.shown, false, shell).lines, [""; 0]);
+            let again = claude(shared, &once.shown, true, shell);
+            assert_eq!(again.shown, once.shown);
+            (once.lines, again.lines, once.shown, again.notes)
+        };
+        let (.., shown, _) = see(ISSUES, &Servers::new());
+        let other = ISSUES.replace("npx", "bunx");
+        let add = ADD_ISSUES.replace("npx", "bunx");
+        let (first, again, shown, _) = see(&other, &shown);
+        assert_eq!(first, [REMOVE_ISSUES, &add]);
+        assert_eq!(again, first);
+        let (first, again, shown, _) = see("", &shown);
+        assert_eq!(first, [REMOVE_ISSUES]);
+        assert_eq!(again, first);
+        // Back again: whoever ran the last one needs only this.
+        let (first, again, ..) = see(ISSUES, &shown);
+        assert_eq!(first, [ADD_ISSUES]);
+        assert_eq!(again, [REMOVE_ISSUES, ADD_ISSUES]);
+
+        let (.., shown, _) = see(DOCS, &Servers::new());
+        let (.., notes) = see("", &shown);
+        assert!(notes[0].contains("sign-in"), "{notes:?}");
+        let (.., notes) = see(&DOCS.replace("/mcp", "/new"), &shown);
+        assert!(notes[0].contains("sign-in"), "{notes:?}");
     }
 
     #[test]
@@ -215,6 +348,8 @@ mod tests {
             ("a,b;c&d|e", Some("'a,b;c&d|e'"), "'a,b;c&d|e'"),
             (r"C:\a b\c", Some(r"'C:\a b\c'"), r"'C:\a b\c'"),
             (r"C:\a b\", None, r"'C:\a b\'"),
+            ("a\u{a0}b\\", None, "'a\u{a0}b\\'"),
+            ("--%", None, "'--%'"),
             (r#"{"a":1}"#, None, r#"'{"a":1}'"#),
             ("it\u{2019}s", None, "'it\u{2019}s'"),
             ("", None, "''"),
@@ -226,11 +361,39 @@ mod tests {
     }
 
     #[test]
+    fn what_cmd_would_run_goes_through_cliws() {
+        // PowerShell gives it to a `claude.cmd` without quotes.
+        for url in [
+            "https://x.example/mcp?a=1&ver",
+            "https://x.example/%USERNAME%",
+        ] {
+            let text = format!("[mcp_servers.docs]\nurl = '{url}'\n");
+            let line = |start: &str| {
+                [format!(
+                    "{start} mcp add --scope user --transport http docs '{url}'"
+                )]
+            };
+            let lines = |shell| claude(&text, &Servers::new(), false, shell).lines;
+            assert_eq!(lines(Shell::PowerShell), line("cliws run claude '--'"));
+            assert_eq!(lines(Shell::Posix), line("claude"));
+        }
+    }
+
+    #[test]
     fn a_server_that_no_line_can_add_is_said_instead() {
         let text = "[mcp_servers.x]\ncommand = 'a'\nargs = ['{\"b\": 1}']\n";
         let commands = claude(text, &Servers::new(), false, Shell::PowerShell);
         assert_eq!(commands.lines, [""; 0]);
         assert!(commands.notes[0].contains("\"x\""), "{:?}", commands.notes);
+        // Every time, as long as it's so.
+        assert_eq!(commands.shown, Servers::new());
+        // The one before it goes all the same.
+        let before = "[mcp_servers.x]\ncommand = 'a'\n";
+        let before = claude(before, &Servers::new(), false, Shell::PowerShell).shown;
+        let commands = claude(text, &before, false, Shell::PowerShell);
+        assert_eq!(commands.lines, ["claude mcp remove --scope user x"]);
+        let commands = claude(text, &commands.shown, false, Shell::PowerShell);
+        assert_eq!((commands.lines.len(), commands.notes.len()), (0, 1));
         assert_eq!(
             claude(text, &Servers::new(), false, Shell::Posix)
                 .lines

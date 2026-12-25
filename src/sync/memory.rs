@@ -10,7 +10,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::paths::Paths;
+use crate::paths::{Paths, comparable_as_is};
 
 /// Servers by name, each as the CLI's file has it.
 pub(super) type Servers = BTreeMap<String, Value>;
@@ -22,9 +22,9 @@ pub(super) struct Memory {
     pub servers: BTreeMap<String, Servers>,
 }
 
-/// How a file is called in there.
+/// How a file is called in there. Profiles can spell the same one differently.
 pub(super) fn place(file: &Path) -> String {
-    file.to_string_lossy().into_owned()
+    comparable_as_is(file).to_string_lossy().into_owned()
 }
 
 impl Memory {
@@ -51,6 +51,13 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn a_file_is_the_same_one_however_it_is_written() {
+        let one = place(Path::new(r"D:\codex-work\config.toml"));
+        assert_eq!(one, place(Path::new("d:/Codex-Work/config.toml")));
+    }
 
     #[test]
     fn a_broken_file_counts_as_none() {
