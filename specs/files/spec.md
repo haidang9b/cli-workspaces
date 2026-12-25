@@ -39,7 +39,7 @@ All in the **window**.
 ### What it won't open
 
 - **B13.** Nothing outside the directory can be read or changed: absolute paths, `..` and links that lead out are refused.
-- **B14.** A CLI's login files are never read: they can't be opened, searched, found by name or previewed. Everything else in a CLI's own config directory (`~/.claude`, a profile's directory, the one its own variable names) can be read, not changed: not discarded either, nor moved or deleted with a directory it's in.
+- **B14.** A CLI's login files are never read: they can't be opened, searched, found by name or previewed. Everything else in a CLI's own config directory (`~/.claude`, a profile's directory, the one its own variable names, also when a profile sets that variable) can be read, not changed: not discarded either, nor moved or deleted with a directory it's in.
 
 ### Text
 

@@ -15,6 +15,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.4 (unreleased)
 
+- **Files keeps Codex's login closed** when a profile sets its config folder
+  with `--env CODEX_HOME=...`. Before, only `--config-dir` was recognized, so
+  `auth.json` in such a folder could be opened and found by a search. The rest
+  of that folder can now be read but not changed, like every CLI's own folder.
+
 ## 0.2.3 (2026-12-25)
 
 - **Clicks no longer get lost** in Files and the review panel. When a list

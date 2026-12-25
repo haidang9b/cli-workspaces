@@ -476,6 +476,22 @@ impl Profile {
         }
     }
 
+    /// The config dirs this profile gives the tools, each with the tool that
+    /// uses it: `config_dir`, and any set in `env` through a tool's own
+    /// variable. As written, so one may be relative to where the tool starts.
+    pub fn tool_dirs(&self) -> Vec<(ToolId, &Path)> {
+        let own = self.config_dir.iter().map(|dir| (self.tool, dir.as_path()));
+        let set = self.env.iter().filter_map(|(key, dir)| {
+            // Windows doesn't care about the case of a variable's name.
+            let names_it = |var: &str| key.eq_ignore_ascii_case(var);
+            let adapter = adapters::all()
+                .into_iter()
+                .find(|adapter| adapter.config_dir_var().is_some_and(names_it))?;
+            (!dir.is_empty()).then(|| (adapter.id(), Path::new(dir)))
+        });
+        own.chain(set).collect()
+    }
+
     /// Enforce the account-safety rules from CLAUDE.md on one profile.
     pub fn validate(&self, name: &str) -> Result<(), ConfigError> {
         validate_profile_name(name)?;

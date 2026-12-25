@@ -47,10 +47,11 @@ impl Root {
             })
             .collect();
         for profile in config.profiles.values() {
-            if let Some(dir) = &profile.config_dir {
+            for (tool, dir) in profile.tool_dirs() {
                 tools.push(ToolDir {
-                    tool: adapters::get(profile.tool).display_name(),
-                    dir: comparable(dir),
+                    tool: adapters::get(tool).display_name(),
+                    // A tab's program starts in the directory it shows.
+                    dir: comparable(&real.join(dir)),
                 });
             }
         }
@@ -298,6 +299,7 @@ fn comparable_name(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::super::testing::{Dir, link_dir};
+    use super::super::{search, text};
     use super::*;
     use crate::adapters::ToolId;
     use crate::config::Profile;
@@ -415,6 +417,73 @@ mod tests {
         assert!(root.readable("codex-work/auth.json").is_err());
         assert!(root.readable("codex-work/config.toml").is_ok());
         assert!(root.writable("codex-work/config.toml").is_err());
+    }
+
+    #[test]
+    fn a_config_directory_a_profile_sets_with_env_counts_too() {
+        let mut dir = Dir::new();
+        dir.write("codex-work/auth.json", "sesame");
+        dir.write("codex-work/config.toml", "x");
+        // As `cliws profile add work --tool codex --env CODEX_HOME=...` saves it.
+        let env = [("CODEX_HOME".to_owned(), dir.path("codex-work"))];
+        dir.config.profiles.insert(
+            "work".to_owned(),
+            Profile {
+                env: env
+                    .map(|(key, value)| (key, value.to_string_lossy().into_owned()))
+                    .into(),
+                ..Profile::new(ToolId::Codex)
+            },
+        );
+        let saved = toml::to_string(&dir.config).unwrap();
+        std::fs::create_dir_all(&dir.paths.config_dir).unwrap();
+        std::fs::write(dir.paths.config_file(), saved).unwrap();
+        dir.config = Config::load(&dir.paths.config_file()).unwrap();
+
+        let root = dir.root();
+        let opened = text::read(&root, "codex-work/auth.json").map(|_| ());
+        let why = opened.expect_err("the login was opened").to_string();
+        assert!(why.contains("Codex CLI's login"), "{why}");
+        let found = search::find(&root, "auth", None, false).unwrap();
+        assert!(found.files.is_empty(), "the login was found by name");
+        assert!(root.readable("codex-work/config.toml").is_ok());
+        assert!(root.writable("codex-work/config.toml").is_err());
+    }
+
+    #[test]
+    fn a_profiles_variable_counts_however_it_is_written() {
+        let mut dir = Dir::new();
+        dir.write("codex-work/auth.json", "x");
+        dir.write("auth.json", "x");
+        let full = dir.path("codex-work").to_string_lossy().into_owned();
+        let mut open = |tool, key: &str, value: &str| {
+            let mut profile = Profile::new(tool);
+            profile.env.insert(key.to_owned(), value.to_owned());
+            dir.config.profiles.insert("work".to_owned(), profile);
+            dir.root()
+        };
+        for (tool, key, value) in [
+            (ToolId::Codex, "codex_home", full.as_str()),
+            (ToolId::Codex, "CODEX_HOME", "codex-work"),
+            // A `codex` started from inside Claude Code gets it too.
+            (ToolId::Claude, "CODEX_HOME", full.as_str()),
+        ] {
+            let root = open(tool, key, value);
+            let login = root.readable("codex-work/auth.json");
+            assert!(login.is_err(), "{tool} with {key}={value}");
+            assert!(root.writable("auth.json").is_ok(), "the user's own");
+        }
+        // Spelled twice, either one may be what the tool gets.
+        let mut twice = Profile::new(ToolId::Codex);
+        for (key, value) in [("CODEX_HOME", "other"), ("codex_home", "codex-work")] {
+            twice.env.insert(key.to_owned(), value.to_owned());
+        }
+        assert_eq!(twice.tool_dirs().len(), 2);
+
+        let root = open(ToolId::Codex, "CODEX_HOME", "");
+        assert!(root.writable("auth.json").is_ok(), "empty names nothing");
+        let root = open(ToolId::Codex, "CODEX_HOME_OLD", &full);
+        assert!(root.writable("codex-work/auth.json").is_ok());
     }
 
     #[test]
