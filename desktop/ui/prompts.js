@@ -39,9 +39,11 @@ function closeOutside(backdrop, close) {
  *   heading: the title of the group it starts; always: stays whatever is typed.
  * `find(text)`: instead of `items`, gives the items for what was typed, for a list that isn't only searched by label.
  *   Those have an id, and may have here: where the user already is, so another one is selected first; draw(): the
- *   nodes of the row behind the icon, instead of label and detail; tip: its tooltip.
+ *   nodes of the row behind the icon, instead of label and detail; tip: its tooltip. An item can also be only
+ *   { note }: a line between them that can't be picked.
  * `opened(redraw)`: for a list that changes while it's open. `redraw()` asks `find` again. The selected item stays
- *   selected; when it's gone, nothing is, so that Enter doesn't pick another one.
+ *   selected; when it's gone, nothing is, so that Enter doesn't pick another one. Enter before there is any item
+ *   picks the first that a redraw brings, unless something else is typed.
  */
 export function pickDialog({ title = '', placeholder = '', items = [], find = null, opened = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -51,6 +53,7 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
     let drawn = new Map(); // 'row <id>' or 'heading <text>' -> its node
     let made = 0;
     let active = -1;
+    let entered = false; // Enter came before there was an item
     let closed = false;
 
     const backdrop = make('div', 'backdrop picker-backdrop');
@@ -104,8 +107,8 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
       const matching = [];
       for (const item of find ? find(input.value) : all) {
         heading = item.heading ?? heading;
-        const label = item.label.toLowerCase();
-        if (find || item.always || words.every((word) => label.includes(word))) matching.push({ item, heading });
+        const named = () => words.every((word) => item.label.toLowerCase().includes(word));
+        if (find || item.always || named()) matching.push({ item, heading });
       }
       const nodes = [];
       const before = { rows, drawn: again ? drawn : new Map(), selected: rows[active]?.item.id };
@@ -119,13 +122,17 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
       };
       let group = '';
       for (const { item, heading: own } of matching.slice(0, SHOWN)) {
+        if (item.note) {
+          nodes.push(make('p', 'picker-note', item.note));
+          continue;
+        }
         if (own !== group) add(`heading ${own}`, () => make('div', 'picker-heading', own));
         group = own;
         rows.push({ node: add(`row ${item.id ?? rows.length}`, () => rowOf(item)), item });
       }
-      const more = matching.length - rows.length;
+      const more = matching.length - SHOWN;
       if (more > 0) nodes.push(make('p', 'picker-note', `${more} more: type a part of the name`));
-      if (!rows.length) nodes.push(make('p', 'picker-note', (find ? text : all.length) ? 'Nothing has that name.' : 'There is nothing to pick.'));
+      if (!nodes.length) nodes.push(make('p', 'picker-note', (find ? text : all.length) ? 'Nothing has that name.' : 'There is nothing to pick.'));
       // What stays isn't taken out, or a click on it just then would get lost.
       const stays = new Set(nodes);
       for (const node of [...list.childNodes]) if (!stays.has(node)) node.remove();
@@ -142,6 +149,7 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
       const match = rows.findIndex(({ item }) => !item.always && !item.here);
       active = -1;
       activate(exact >= 0 ? exact : (text || find) && match >= 0 ? match : rows.length ? 0 : -1);
+      if (again && entered) pick(active);
     };
 
     const pick = (index) => {
@@ -150,7 +158,10 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
     };
     const indexOf = (target) => rows.findIndex(({ node }) => node.contains(target));
 
-    input.addEventListener('input', () => render());
+    input.addEventListener('input', () => {
+      entered = false;
+      render();
+    });
     list.addEventListener('pointermove', (event) => {
       const index = indexOf(event.target);
       if (index >= 0 && index !== active) activate(index);
@@ -172,8 +183,10 @@ export function pickDialog({ title = '', placeholder = '', items = [], find = nu
         const count = rows.length;
         const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[event.key];
         if (event.key === 'Escape') entry.close(null);
-        else if (event.key === 'Enter') pick(active);
-        else if (Math.abs(step) === 1 && count) activate((Math.max(active, step < 0 ? 0 : -1) + step + count) % count);
+        else if (event.key === 'Enter') {
+          entered = !count;
+          pick(active);
+        } else if (Math.abs(step) === 1 && count) activate((Math.max(active, step < 0 ? 0 : -1) + step + count) % count);
         else if (step && count) activate(Math.max(0, Math.min(count - 1, active + step)));
         else if (event.key !== 'Tab') return;
         event.preventDefault();

@@ -201,7 +201,7 @@ const lastTabs = createLastTabs({
   },
 });
 
-/** The box behind Ctrl+Shift+P: go to a tab, a workspace or a recent folder by name (jump.js). */
+/** The box behind Ctrl+Shift+P: go to a tab, a workspace, a recent folder or a file by name (jump.js). */
 const jump = createJump({
   host: {
     tabs: () =>
@@ -209,6 +209,7 @@ const jump = createJump({
         id: tab.tabId,
         name: tabTitle(tab),
         workspace: tab.target.name,
+        dir: tab.target.dir,
         programs: tab.panes.flatMap((pane) => [pane.name, paneProgramTitle(pane)]),
         symbol: tab.target.symbol,
         hex: tab.target.hex,
@@ -226,6 +227,8 @@ const jump = createJump({
       return openLaunchMenu(workspaceTarget(ws), null);
     },
     openRecent: (dir) => openRecent(dir, null),
+    findFiles: (dir, text) => api.fileFind(dir, text),
+    openFile: (path) => review.openFile(path),
     dismissed() {
       // The terminal that had the keyboard closed meanwhile.
       if (document.activeElement === document.body) focusTerminal();

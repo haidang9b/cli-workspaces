@@ -221,8 +221,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
                  # offers them on the start screen), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
-                 # prompts.js: pick from a list, ask for text), jump.js (go to a tab or workspace by typing,
-                 # Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
+                 # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
+                 # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
                  # tableview.js and their css, links.js), vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11;
                  # all MIT, each with a README on how it was made)

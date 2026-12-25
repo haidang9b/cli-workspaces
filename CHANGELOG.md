@@ -63,6 +63,10 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   them between Claude Code's, and `cliws resume` goes on with exactly the one
   you picked, in its own folder on disk. That needs a Gemini CLI that takes a
   whole id after `--resume`, as 0.73.0 does. The other CLIs come next.
+- **Files, too, with Ctrl+Shift+P.** The same box finds files in the folder of
+  the tab you're in, by parts of the name or the path: `tui render` finds
+  `src/tui/render.rs`, and Enter opens it in Files. What git ignores and the
+  CLIs' logins aren't listed.
 
 ## 0.2.4 (2026-12-25)
 

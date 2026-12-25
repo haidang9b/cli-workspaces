@@ -43,7 +43,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
-| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces and recent folders (see below) |
+| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces, recent folders and the active tab's files (see below) |
 | `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
@@ -349,7 +349,7 @@ export class TerminalSession {
 
 ## review.js
 
-`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), setDir, refresh, restore }`. app.js calls
+`createReview({ root, api, host })` → `{ isOpen, toggle, show(view), openFile(path), setDir, refresh, restore }`. app.js calls
 `setDir` with the folder the status bar follows, and `refresh` every 3 s and on window focus. `host` is what the
 panel needs from app.js (status messages, the Open menu, focus); the panel never sees a `TerminalSession`.
 
@@ -388,8 +388,8 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
 ## jump.js
 
 `createJump({ host })` → `{ open(), refresh() }`. app.js calls `open` for Ctrl+Shift+P, and `refresh` when a tab
-closed. `host` is what the box needs from app.js: the tabs, workspaces and recent folders as plain data, and going to
-one. What is listed, in which order and what matches is decided here; the list itself is `pickDialog`'s.
+closed. `host` is what the box needs from app.js: the tabs, workspaces and recent folders as plain data, the search for
+files, and going to one. What is listed, in which order and what matches is decided here; the list itself is `pickDialog`'s.
 
 - Order: waiting tabs, the other tabs, workspaces, recent folders, each by last use (`tab.lastUsed`, set by
   `activateTab`). It's taken when the box opens and then stays: only tabs that close leave it. The tab the user is in
@@ -397,6 +397,11 @@ one. What is listed, in which order and what matches is decided here; the list i
 - Every typed word has to be in what the row shows: a tab's name, its workspace, or what one of its programs says it's
   doing; a workspace's name, folder, or the last name of its directory; a recent folder's name.
 - A tab is known by its id, never by its position. When the selected row's tab closes, nothing is selected.
+- **Files** are those of the active tab's directory (`api.fileFind`, the search of the Files view), listed below the rest
+  when they come in. The files on show are always of the text in the box: an older answer is dropped. One search runs at
+  a time, 150 ms after the last key; at most 50 are listed. `review.openFile` opens one. Its path is matched by the
+  backend, so accents count, unlike in the other places.
+- Enter before anything is listed opens the first file that comes in, unless something else is typed.
 - Picking a workspace or recent folder opens its Open menu in the middle of the window (the sidebar may be hidden).
 - One more kind of place: add it to `places()`, with a `heading` and a `go()`. The top of the file says what a place
   is. One that comes in later calls `redraw()`, which adds rows without moving the selected one.

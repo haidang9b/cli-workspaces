@@ -1,6 +1,6 @@
 # Jump: one box that goes anywhere
 
-Status: agreed
+Status: shipped
 Milestone: M3.4
 Written: 2026-12-25
 

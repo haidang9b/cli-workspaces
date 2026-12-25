@@ -13,11 +13,14 @@
 //   gone()    whether it closed since the box opened; without it, a place stays
 //   go()      go there
 
+import { errorText } from './dialogs.js';
 import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { pickDialog } from './prompts.js';
 import { el } from './reviewparts.js';
 
 const WAITING = 'Waiting for you';
+const FIND_DELAY = 150; // ms after the last key, for files
+const FILES = 50; // files listed at most
 
 /** "D:\code\api" -> ["D:\code\", "api"]. */
 function splitDir(dir) {
@@ -45,9 +48,62 @@ function draw(place, words) {
   return [symbol, ...nodes];
 }
 
+/** The list's row for a place that `words` found. */
+function rowOf(place, words) {
+  return {
+    id: place.id,
+    heading: place.heading,
+    label: place.name,
+    icon: place.icon,
+    here: place.here,
+    tip: [place.name, ...place.about.map((part) => part.dir ?? part)].join('\n'),
+    draw: () => draw(place, words),
+    value: place,
+  };
+}
+
+/**
+ * Finds the files for what is typed, one search at a time: in a huge directory, one takes seconds.
+ * `find(text)` asks for { files, more }. `changed()`: `answerTo` has another answer now.
+ */
+function createFileSearch({ find, changed }) {
+  const nothing = { files: [], more: false };
+  let asked = '';
+  let answer = nothing; // to `asked`; null while it isn't here
+  let running = false;
+  let timer = 0;
+
+  async function search() {
+    if (running || answer) return;
+    const text = asked;
+    running = true;
+    const found = await find(text).catch((err) => ({ ...nothing, error: errorText(err) }));
+    running = false;
+    if (text !== asked) {
+      search();
+      return;
+    }
+    answer = found;
+    changed();
+  }
+
+  return {
+    /** The files for `text`, or null while they're looked for. An older answer is never given. */
+    answerTo(text) {
+      if (text !== asked) {
+        asked = text;
+        answer = text ? null : nothing;
+        clearTimeout(timer);
+        timer = setTimeout(search, FIND_DELAY);
+      }
+      return answer;
+    },
+  };
+}
+
 /**
  * `host`: what app.js provides:
- *   tabs()          the open tabs: [{ id, name, workspace, programs, symbol, hex, waiting, active, lastUsed }]
+ *   tabs()          the open tabs: [{ id, name, workspace, dir, programs, symbol, hex, waiting, active, lastUsed }]
  *                   workspace: its name, or the directory's; programs: what each pane is called and says it's doing;
  *                   lastUsed: higher is later
  *   workspaces()    [{ name, dir, folder, symbol, hex }], the most recently used first
@@ -55,6 +111,8 @@ function draw(place, words) {
  *   hasTab(id)      whether it's still open
  *   showTab(id)     go to it
  *   openWorkspace(name), openRecent(dir)   show the menu of what to run there
+ *   findFiles(dir, text)   the search of the Files view: a promise of { files: [path], more }, the best match first
+ *   openFile(path)  open one of the active tab's directory in Files
  *   dismissed()     nothing was picked
  * `refresh()`: a tab closed; call it so that the open box doesn't offer it anymore.
  */
@@ -106,30 +164,47 @@ export function createJump({ host }) {
     ];
   }
 
+  function filePlace(path) {
+    const name = path.split('/').pop();
+    return {
+      id: `file ${path}`,
+      heading: 'Files',
+      name,
+      about: path === name ? [] : [path.slice(0, -name.length - 1)],
+      icon: 'file',
+      go: () => host.openFile(path),
+    };
+  }
+
+  /** The rows of the files that were found: the backend matched their whole path already. */
+  function fileRows(answer, words) {
+    if (!answer) return [{ note: 'Looking for files…' }];
+    if (answer.error) return [{ note: `The files can't be searched: ${answer.error}` }];
+    const parts = words.flatMap((word) => word.split('/')).filter(Boolean); // each is marked where it is
+    const rows = answer.files.slice(0, FILES).map((path) => rowOf(filePlace(path), parts));
+    if (answer.more || answer.files.length > FILES) rows.push({ note: 'There are more files. Type a little more to narrow it down.' });
+    return rows;
+  }
+
   async function open() {
     // As it is now: a list that changes its order while someone picks from it can't be used.
     const all = places();
+    const tab = host.tabs().find(({ active }) => active); // the one whose files are found
+    const files = createFileSearch({ find: (text) => host.findFiles(tab.dir, text), changed: () => redraw?.() });
     const picked = await pickDialog({
       title: 'Go to',
-      placeholder: 'Type a part of a tab, workspace or folder',
+      placeholder: `Type a part of a tab, workspace${tab ? ', folder or file' : ' or folder'}`,
       find(text) {
         const words = searchWords(text);
-        return all
-          .filter((place) => !place.gone?.() && matches(place, words))
-          .map((place) => ({
-            id: place.id,
-            heading: place.heading,
-            label: place.name,
-            icon: place.icon,
-            here: place.here,
-            tip: [place.name, ...place.about.map((part) => part.dir ?? part)].join('\n'),
-            draw: () => draw(place, words),
-            value: place,
-          }));
+        const rows = all.filter((place) => !place.gone?.() && matches(place, words)).map((place) => rowOf(place, words));
+        if (!tab || !host.hasTab(tab.id)) return rows;
+        const path = text.trim().replaceAll('\\', '/');
+        return [...rows, ...fileRows(files.answerTo(path), searchWords(path))];
       },
       opened: (again) => (redraw = again),
     });
     redraw = null;
+    files.answerTo(''); // no more searches
     if (picked) await picked.value.go();
     else host.dismissed();
   }

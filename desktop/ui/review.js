@@ -1266,6 +1266,12 @@ export function createReview({ root, api, host, fontSize }) {
       setView(view);
       toggle(true);
     },
+    /** Open a file in Files. `path` is from the directory on show (`setDir`). */
+    openFile(path, options) {
+      setView('files');
+      toggle(true);
+      return filesView.open(path, options);
+    },
     setDir,
     refresh,
     /** The list of branches to switch to. It works while the panel is closed. */

@@ -12,9 +12,10 @@ Drag its left edge to resize it, or press **<>** to give it the whole width.
 
 - **Browse** the tree. A name's color says what git knows: green **U** is new, green **S** staged, yellow **M** modified, red **!** has conflicts, and gray is ignored. A dot on a closed folder means something in it changed.
 - **Type in the box** (Ctrl+P while you're in Files) to list the files whose path matches, from every folder.
+- **From anywhere**, also from a terminal: **Ctrl+Shift+P**, a few letters of the name or the path, Enter. The box finds [tabs and workspaces](desktop-window.md) too; files come below them.
 - **Search in the files** with Ctrl+Enter or the **Text** switch. **Aa** matches case, **.\*** is for regular expressions, and *Find in this folder* in a folder's menu narrows it down. Click a result to open the file at that line.
 
-Both leave out what git ignores.
+The searches leave out what git ignores.
 
 ## Tidy up
 
@@ -76,6 +77,7 @@ While you're clicked into a PDF or an HTML page, keys go to that page. Click any
 |---|---|
 | Ctrl+Shift+E | Show / hide Files |
 | Ctrl+P | Find a file by name (when you're in Files) |
+| Ctrl+Shift+P | Find a file by name from anywhere, also a tab or a workspace |
 | Ctrl+Enter in the box | Search in the files |
 | ↑ ↓ ← → / Enter | Move in the tree / open |
 | F2 / Del | Rename / delete |

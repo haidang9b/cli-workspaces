@@ -1,4 +1,5 @@
-// The jump box (Ctrl+Shift+P), end to end: one list of the open tabs, the workspaces and the recent folders.
+// The jump box (Ctrl+Shift+P), end to end: one list of the open tabs, the workspaces, the recent folders and the files
+// of the active tab.
 // Run with `build.cmd e2e`.
 
 import assert from 'node:assert/strict';
@@ -6,6 +7,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
+import { waitForDocument, waitForRow, withProject } from './project.mjs';
 import { openWindow, tempHome } from './window.mjs';
 
 /** Workspaces and recent folders: when each was last used, in seconds. `sandbox` never was. */
@@ -83,14 +85,56 @@ async function listed(window) {
   return { names: rows.map(({ name }) => name), selected: rows.find(({ selected }) => selected)?.name };
 }
 
+/** The files the box lists for `text`, once they were looked for: 'name | directory'. */
+async function filesFor(window, text) {
+  await window.fill('.picker-input', text);
+  await window.waitFor(`the files for ${text}`, () => !document.querySelector('.picker-list').textContent.includes('Looking for files'));
+  return filesListed(window);
+}
+
+function filesListed(window) {
+  return window.look(() => {
+    const rows = [...document.querySelector('.picker-list').children];
+    const files = rows.slice(rows.findIndex((node) => node.matches('.picker-heading') && node.textContent === 'Files') + 1);
+    if (files.length === rows.length) return [];
+    return files.filter((node) => node.matches('.picker-item')).map((node) => [...node.querySelectorAll('.picker-label, .picker-detail')].map((part) => part.textContent).join(' | '));
+  });
+}
+
 /** Once the box has faded in. */
 async function picture(window, name) {
   await window.waitFor('the box to stand still', () => !document.querySelector('.picker-backdrop').getAnimations({ subtree: true }).length);
   await window.screenshot(name);
 }
 
+/** Whether the box says that it's still looking for files. */
+const looking = (window) => window.look(() => document.querySelector('.picker-list').textContent.includes('Looking for files'));
+
 const boxGone = (window) => window.waitFor('no box', () => !document.querySelector('.picker'));
 const activeTab = async (window) => (await window.tabs()).find((tab) => tab.active)?.name;
+
+/**
+ * From now on a program takes a while to start: until `letStartsFail`. When its directory is gone by then, it
+ * fails, and its tab closes.
+ */
+async function holdStarts(window) {
+  await window.look(() => {
+    const send = window.fetch;
+    window.fetch = async (url, ...rest) => {
+      if (String(url).includes('open_session')) await new Promise((resolve) => (window.goOn = resolve));
+      return send(url, ...rest);
+    };
+  });
+}
+
+/** `left`: how many tabs there are when its tab has closed. */
+async function letStartsFail(window, left) {
+  await window.look(() => {
+    window.goOn();
+    window.goOn = null;
+  });
+  await window.waitFor('its tab to close', (left) => window.cliws.tabs().length === left, left);
+}
 
 // Each has its own window and directory, so they can run at the same time.
 describe('Jump', { concurrency: 3 }, () => {
@@ -231,7 +275,7 @@ describe('Jump', { concurrency: 3 }, () => {
       await find('api');
       await picture(window, 'jump-search');
       await find('no such place');
-      assert.match(await window.look(() => document.querySelector('.picker-list').textContent), /^Nothing/);
+      await window.waitFor('nothing', () => document.querySelector('.picker-list').textContent.startsWith('Nothing')); // files take a moment
 
       // The sidebar's own search finds names the same way.
       await window.press('Escape');
@@ -290,14 +334,7 @@ describe('Jump', { concurrency: 3 }, () => {
 
   test('a tab that closes while the box is open leaves it, and no other place is picked instead', async () => {
     await withPlaces(['one', 'two'], async (window, { at }) => {
-      // Starting a program can take a while. Its directory is gone by then, so it fails, and its tab closes.
-      await window.look(() => {
-        const send = window.fetch;
-        window.fetch = async (url, ...rest) => {
-          if (String(url).includes('open_session')) await new Promise((resolve) => (window.goOn = resolve));
-          return send(url, ...rest);
-        };
-      });
+      await holdStarts(window);
       const starting = async (workspace, dir) => {
         await window.click('#workspace-list li', workspace);
         await window.click('.menu-item', 'Shell');
@@ -308,13 +345,7 @@ describe('Jump', { concurrency: 3 }, () => {
         assert.deepEqual(names.slice(0, 3), [`Tabs: ${workspace}: shell`, 'Tabs: api: two', 'Tabs: api: one']);
         assert.equal(selected, 'Tabs: api: two');
       };
-      const fails = async () => {
-        await window.look(() => {
-          window.goOn();
-          window.goOn = null;
-        });
-        await window.waitFor('its tab to close', () => window.cliws.tabs().length === 2);
-      };
+      const fails = () => letStartsFail(window, 2);
 
       // The selected one: then nothing is selected, and Enter picks nothing.
       await starting('sandbox', 'scratch');
@@ -356,6 +387,182 @@ describe('Jump', { concurrency: 3 }, () => {
       await window.press('Enter');
       await boxGone(window);
       assert.equal(await activeTab(window), 'api: one');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('typing finds files of the active tab by name and parts of the path, and Enter opens one in Files', async () => {
+    const files = {
+      '.gitignore': 'out/\n',
+      'docs/render.md': '# Drawing\n',
+      'src/tui/app.rs': 'fn app() {}\n',
+      'src/tui/render.rs': 'fn draw() {}\n',
+      '.codex/auth.json': '{ "tokens": "not for anyone" }\n',
+      '.codex/config.toml': 'model = "x"\n',
+    };
+    for (let i = 100; i < 400; i++) files[`src/parts/part-${i}.txt`] = `${i}\n`;
+    await withProject({ files, uncommitted: { 'out/render.log': 'x\n' } }, async (window) => {
+      // The panel makes the terminal narrower, so its lines break elsewhere.
+      const screen = async () => (await window.tabs())[0].screen.replace(/\s+/g, '');
+      const before = await screen();
+      await openBox(window);
+      assert.deepEqual(await filesListed(window), []);
+      const drawing = 'render.rs | src/tui';
+      for (const [text, found] of [
+        ['RENDER', ['render.md | docs', drawing]], // not what git ignores
+        ['tui rend', [drawing]],
+        ['src/tui/re', [drawing]],
+        ['tui\\render', [drawing]], // as Windows writes it
+        ['config', ['config.toml | .codex']],
+        ['auth', []], // a login
+        ['no such file', []],
+      ]) {
+        assert.deepEqual(await filesFor(window, text), found, text);
+      }
+      assert.match(await window.look(() => document.querySelector('.picker-list').textContent), /^Nothing/);
+
+      // Many: the first ones, and that there are more.
+      const parts = await filesFor(window, 'part');
+      assert.equal(parts.length, 50);
+      assert.equal(parts[0], 'part-100.txt | src/parts');
+      assert.match(await window.look(() => document.querySelector('.picker-list').lastChild.textContent), /^There are more/);
+
+      await filesFor(window, 'tui/ren');
+      assert.deepEqual(await window.look(() => [...document.querySelectorAll('.picker-item mark')].map((mark) => mark.textContent)), ['ren', 'tui']);
+      await filesFor(window, 'ren');
+      await picture(window, 'jump-files');
+      await filesFor(window, 'tui ren');
+      assert.equal((await listed(window)).selected, 'Files: render.rs');
+      await window.press('Enter');
+      await boxGone(window);
+      await waitForDocument(window, 'src/tui/render.rs');
+      const typing = () => document.activeElement.closest('.documents') !== null;
+      await window.waitFor('the keyboard in the file', typing);
+      await window.waitFor('the text', () => document.querySelector('.code-view .view-line'));
+      await waitForRow(window, 'render.rs');
+      await window.screenshot('jump-file-open');
+
+      // From another view too, and with a click.
+      await window.press('g', { ctrl: true, shift: true });
+      await window.waitFor('the changes', () => !document.querySelector('.files-view').getClientRects().length);
+      await openBox(window);
+      await filesFor(window, 'render');
+      await window.click('.picker-item', 'render.md');
+      await waitForDocument(window, 'docs/render.md');
+      await window.waitFor('the page', () => document.querySelector('.files-view h1')?.textContent === 'Drawing');
+
+      assert.equal((await window.tabs()).length, 1);
+      assert.equal(await screen(), before);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('files that come in late go below the rest, are of what was typed last, and leave the selected row where it is', async () => {
+    const files = { 'alpha.txt': 'one\n', 'alps/alpha-2.txt': 'two\n', 'beta.txt': 'three\n' };
+    await withProject({ files, repo: false, also: { alp: 'alps', alpine: 'alps' } }, async (window) => {
+      // A search in a huge directory: its answer waits until the test lets it go.
+      await window.look(() => {
+        window.searches = [];
+        window.held = [];
+        const send = window.fetch;
+        window.fetch = async (url, options) => {
+          const answer = await send(url, options);
+          if (String(url).includes('file_find')) {
+            window.searches.push(JSON.parse(options.body).query);
+            await new Promise((resolve) => window.held.push(resolve));
+          }
+          return answer;
+        };
+      });
+      const held = () => window.waitFor('a search', () => window.held.length > 0);
+      const answer = () => window.look(() => window.held.shift()());
+      const selectedAt = () => window.look(() => document.querySelector('.picker-item[aria-selected="true"]').getBoundingClientRect().top);
+
+      await openBox(window);
+      await window.type('al');
+      await held();
+      assert.deepEqual(await listed(window), { names: ['Workspaces: alp', 'Workspaces: alpine'], selected: 'Workspaces: alp' });
+      assert.equal(await looking(window), true);
+      await window.press('ArrowDown');
+      const top = await selectedAt();
+      await answer();
+      await window.waitFor('the files', () => document.querySelectorAll('.picker-item').length === 4);
+      assert.deepEqual(await listed(window), {
+        names: ['Workspaces: alp', 'Workspaces: alpine', 'Files: alpha.txt', 'Files: alpha-2.txt'],
+        selected: 'Workspaces: alpine',
+      });
+      assert.equal(await selectedAt(), top);
+
+      // Typed on while a search runs: its answer is dropped, and only what was typed in the end is searched.
+      await window.type('p');
+      await held();
+      await window.type('ha-2');
+      await answer();
+      await held();
+      assert.deepEqual([await filesListed(window), await looking(window)], [[], true]);
+      await answer();
+      await window.waitFor('the file', () => document.querySelector('.picker-item'));
+      assert.deepEqual(await listed(window), { names: ['Files: alpha-2.txt'], selected: 'Files: alpha-2.txt' });
+      assert.deepEqual(await window.look(() => window.searches), ['al', 'alp', 'alpha-2']);
+
+      // Enter before anything is there opens the first file that comes, unless something else is typed.
+      await window.fill('.picker-input', 'bet');
+      await held();
+      await window.press('Enter');
+      await window.type('a');
+      await answer();
+      await held();
+      await answer();
+      await window.waitFor('the file', () => document.querySelector('.picker-item'));
+      assert.deepEqual(await listed(window), { names: ['Files: beta.txt'], selected: 'Files: beta.txt' });
+      await window.fill('.picker-input', 'beta');
+      await held();
+      await window.press('Enter');
+      assert.deepEqual(await listed(window), { names: [], selected: undefined });
+      await answer();
+      await boxGone(window);
+      await waitForDocument(window, 'beta.txt');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('only a tab has files to find: they leave with it, and a directory that is gone says why', async () => {
+    await withPlaces([], async (window, { at }) => {
+      await writeFile(path.join(at('scratch'), 'only-there.txt'), 'x');
+      // The window looks at its git status now and then, which holds on to it for a moment.
+      const remove = (name) => rm(at(name), { recursive: true, maxRetries: 20, retryDelay: 100 });
+      const said = () => window.look(() => document.querySelector('.picker-list').textContent);
+      // A workspace that is selected, but not open.
+      await window.click('#workspace-list li', 'sandbox');
+      await window.waitFor('the menu', () => document.querySelector('.menu-item'));
+      await window.press('Escape');
+      await window.waitFor('no menu', () => !document.querySelector('.menu'));
+      await openBox(window);
+      await window.type('only');
+      assert.equal(await said(), 'Nothing has that name.');
+      await window.press('Escape');
+
+      await holdStarts(window);
+      const start = async (workspace) => {
+        await window.click('#workspace-list li', workspace);
+        await window.click('.menu-item', 'Shell');
+        await window.waitFor('the start', () => window.goOn);
+      };
+      await start('sandbox');
+      await openBox(window);
+      assert.deepEqual(await filesFor(window, 'only'), ['only-there.txt | ']);
+      await remove('scratch');
+      await letStartsFail(window, 0);
+      assert.equal(await said(), 'Nothing has that name.');
+      await window.press('Escape');
+
+      await start('shop');
+      await remove('store');
+      await openBox(window);
+      assert.deepEqual(await filesFor(window, 'only'), []);
+      assert.match(await said(), /^The files can't be searched: ./);
+      await window.press('Escape');
+      await letStartsFail(window, 0);
       assert.deepEqual(window.problems, []);
     });
   });

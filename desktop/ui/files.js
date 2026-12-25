@@ -955,6 +955,8 @@ export function createFiles({ api, host, fontSize }) {
     setFontSize: (px) => documents.setFontSize(px),
     /** Save everything; resolves to how many documents still aren't saved. */
     flush: () => documents.flush(),
+    /** Open a file of this directory. */
+    open: (path, options) => documents.open(path, options),
     /** Open a file named from the repository's top. False when it's outside this directory. */
     async openInRepo(path, options) {
       const mayFocus = askFocus();
