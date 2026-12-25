@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use crate::adapters::{self, ToolId};
 use crate::color::{self, Rgb};
@@ -164,6 +164,11 @@ pub struct Workspace {
     /// A profile named here may be missing; only starting that pane fails.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "pane_labels")]
     pub panes: Vec<Launch>,
+    /// Command lines the user saved to start here, by name: `dev = "npm run dev"`.
+    /// An older cliws can't read a config with one in it, so none are written
+    /// until the user saves one. Last, because it's a table in the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, String>,
 }
 
 /// Panes as label strings in config.toml (`"claude:work"`), while `Launch`
@@ -218,11 +223,12 @@ pub enum ConfigError {
     BadName { kind: &'static str, name: String },
     #[error("workspace {workspace:?}: {reason}")]
     BadWorkspace { workspace: String, reason: String },
+    /// `place` says where it was found, such as `profile "work"`.
     #[error(
-        "profile {profile:?}: {what} looks like a key, token or password. CLI Workspaces never \
+        "{place}: {what} looks like a key, token or password. CLI Workspaces never \
          stores secrets; log in through the tool itself, or set it in your own environment"
     )]
-    LooksSecret { profile: String, what: String },
+    LooksSecret { place: String, what: String },
     #[error(
         "profile {profile:?}: {tool} has no known config-dir override, so `config_dir` can't be used"
     )]
@@ -342,6 +348,10 @@ pub fn validate_workspace_name(name: &str) -> Result<(), ConfigError> {
     validate_name("workspace", name)
 }
 
+pub fn validate_command_name(name: &str) -> Result<(), ConfigError> {
+    validate_name("command", name)
+}
+
 impl Workspace {
     pub fn new(dir: PathBuf) -> Self {
         Self {
@@ -351,6 +361,7 @@ impl Workspace {
             color: None,
             layout: None,
             panes: Vec::new(),
+            commands: BTreeMap::new(),
         }
     }
 
@@ -440,17 +451,90 @@ impl Workspace {
         if !self.panes.is_empty() && self.panes.len() != layout.pane_count() {
             return Err(bad(pane_count_mismatch(layout, self.panes.len())));
         }
-        for pane in &self.panes {
-            if let Launch::Tool {
-                profile: Some(profile),
-                ..
-            } = pane
-            {
-                validate_profile_name(profile).map_err(|err| bad(err.to_string()))?;
+        for (i, pane) in self.panes.iter().enumerate() {
+            match pane {
+                Launch::Tool {
+                    profile: Some(profile),
+                    ..
+                } => validate_profile_name(profile).map_err(|err| bad(err.to_string()))?,
+                Launch::Command { .. } => {
+                    return Err(bad(format!(
+                        "pane {}: a layout can't run a saved command yet",
+                        i + 1
+                    )));
+                }
+                _ => {}
             }
+        }
+        for (command, line) in &self.commands {
+            validate_command(command, line, name)?;
         }
         Ok(())
     }
+}
+
+/// Check one saved command of `workspace`, by the same rules as a profile:
+/// never a secret, in its name either (`API_KEY = "..."` would be one).
+fn validate_command(name: &str, line: &str, workspace: &str) -> Result<(), ConfigError> {
+    let secret = |place: String, found: &str| ConfigError::LooksSecret {
+        place,
+        what: format!("{:?}", redact(found)),
+    };
+    // Before anything else, since every other message shows the name.
+    if let Some(found) = secret_in_line(name).or(looks_like_secret_name(name).then_some(name)) {
+        return Err(secret(
+            format!("workspace {workspace:?}, a command's name"),
+            found,
+        ));
+    }
+    if let Some(found) = secret_in_line(line) {
+        return Err(secret(
+            format!("workspace {workspace:?}, command {name:?}"),
+            found,
+        ));
+    }
+    validate_command_name(name)?;
+    let bad = |reason: String| {
+        Err(ConfigError::BadWorkspace {
+            workspace: workspace.to_owned(),
+            reason: format!("command {name:?} {reason}"),
+        })
+    };
+    if line.trim().is_empty() {
+        return bad("is empty".to_owned());
+    }
+    if line.chars().any(char::is_control) {
+        return bad("must be one line, without control characters".to_owned());
+    }
+    if let Some(tool) = tool_started_by(line) {
+        return bad(format!(
+            "starts {tool}, which isn't a command to save: pick it in the menu, and keep its \
+             options in a profile (cliws profile add <name> --tool {tool} --arg ...)"
+        ));
+    }
+    Ok(())
+}
+
+/// The CLI a command line starts, going by its first word. It points people to
+/// profiles; it isn't a lock.
+fn tool_started_by(line: &str) -> Option<ToolId> {
+    // PowerShell's `& "C:\...\claude.exe"`, cmd's `(claude)` and `@claude`.
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || "&(@".contains(c));
+    let word = match line.chars().next()? {
+        quote @ ('"' | '\'') => line[1..].split(quote).next()?,
+        _ => line
+            .split(|c: char| c.is_whitespace() || "&|;,<>()=".contains(c))
+            .next()?,
+    };
+    let file = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let program = [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .find_map(|ext| file.strip_suffix(ext))
+        .unwrap_or(&file);
+    adapters::all()
+        .iter()
+        .find(|adapter| adapter.binary_name() == program)
+        .map(|adapter| adapter.id())
 }
 
 /// "the grid layout has 4 panes, but 3 were given ..."
@@ -497,7 +581,7 @@ impl Profile {
         validate_profile_name(name)?;
         let adapter = adapters::get(self.tool);
         let secret = |what: String| ConfigError::LooksSecret {
-            profile: name.to_owned(),
+            place: format!("profile {name:?}"),
             what,
         };
         for (key, value) in &self.env {
@@ -509,8 +593,7 @@ impl Profile {
             }
         }
         for arg in &self.args {
-            let flag = arg.trim_start_matches('-').split('=').next().unwrap_or("");
-            if (arg.starts_with('-') && looks_like_secret_name(flag)) || looks_like_token(arg) {
+            if looks_like_secret_arg(arg) {
                 return Err(secret(format!("argument {:?}", redact(arg))));
             }
         }
@@ -569,6 +652,29 @@ pub fn looks_like_token(value: &str) -> bool {
     ];
     let value = value.trim();
     value.len() >= 12 && PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+}
+
+/// An argument that is a token, or an option that takes one, such as `--api-key`.
+fn looks_like_secret_arg(arg: &str) -> bool {
+    let flag = arg.trim_start_matches('-').split('=').next().unwrap_or("");
+    (arg.starts_with('-') && looks_like_secret_name(flag)) || looks_like_token(arg)
+}
+
+/// The part of a command line that a profile would refuse as an argument or a
+/// variable: `--api-key`, `API_KEY=x`, or a token anywhere in it. Naming a
+/// variable (`%API_KEY%`) is fine: its value stays in the user's environment.
+fn secret_in_line(line: &str) -> Option<&str> {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let words = line.split(|c: char| c.is_whitespace() || "\"'`;&|()<>".contains(c));
+    let values = line.split(|c: char| !is_name(c) && c != '.');
+    let mut assigned = line.match_indices('=').filter_map(|(at, _)| {
+        let before = line[..at].trim_end();
+        before.rsplit(|c: char| !is_name(c)).next()
+    });
+    words
+        .chain(values)
+        .find(|word| looks_like_secret_arg(word))
+        .or_else(|| assigned.find(|name| looks_like_secret_name(name)))
 }
 
 /// First few characters only, for error messages.
@@ -635,6 +741,20 @@ impl Config {
         self.workspaces
             .get(name)
             .with_context(|| format!("no workspace named {name:?}; see `cliws ws list`"))
+    }
+
+    /// The command line saved as `name` in a workspace.
+    pub fn command(&self, workspace: &str, name: &str) -> Result<&str> {
+        self.workspace(workspace)?
+            .commands
+            .get(name)
+            .map(String::as_str)
+            .with_context(|| {
+                format!(
+                    "workspace {workspace:?} has no command {name:?}; \
+                     see `cliws ws show {workspace}`"
+                )
+            })
     }
 
     /// Every folder: the ones in `[folders]`, the ones workspaces are in, and
@@ -815,11 +935,12 @@ impl ConfigFile {
 
     fn set_entry(&mut self, section: &str, name: &str, value: &impl Serialize) -> Result<()> {
         let rendered = toml::to_string(value).context("serializing config entry")?;
-        let table = rendered
+        let mut table = rendered
             .parse::<DocumentMut>()
             .context("re-parsing serialized config entry")?
             .as_table()
             .clone();
+        follow_parent(&mut table);
         let section = self.section(section);
         match section.get_mut(name) {
             // Edit the entry in place, so comments in and around it survive.
@@ -857,10 +978,22 @@ impl ConfigFile {
     }
 }
 
+/// Have the tables inside `table` written right after it. They come with the
+/// place they had in the text they were parsed from, which would put them
+/// somewhere else in this file.
+fn follow_parent(table: &mut Table) {
+    for (_, item) in table.iter_mut() {
+        if let Item::Table(inner) = item {
+            inner.set_position(None);
+            follow_parent(inner);
+        }
+    }
+}
+
 /// Make `old` hold exactly the keys and values of `new`. Keys both have keep
 /// their place and their comments; keys only `new` has go at the end; keys
-/// only `old` has are removed.
-fn merge_table(old: &mut Table, new: Table) {
+/// only `old` has are removed. A table written on one line (`{ a = 1 }`) stays so.
+fn merge_table(old: &mut dyn TableLike, new: Table) {
     let gone: Vec<String> = old
         .iter()
         .map(|(key, _)| key.to_owned())
@@ -875,7 +1008,11 @@ fn merge_table(old: &mut Table, new: Table) {
                 *value.decor_mut() = old_value.decor().clone();
                 *old_value = value;
             }
-            (Some(Item::Table(old_table)), Item::Table(table)) => merge_table(old_table, table),
+            (Some(old_item), Item::Table(table)) if old_item.is_table_like() => {
+                if let Some(old_table) = old_item.as_table_like_mut() {
+                    merge_table(old_table, table);
+                }
+            }
             (_, item) => {
                 old.insert(&key, item);
             }
@@ -1271,6 +1408,107 @@ mod tests {
         let fine =
             profile_with(|p| p.args = vec!["--verbose".into(), "--model".into(), "opus".into()]);
         assert!(fine.validate("x").is_ok());
+    }
+
+    fn save_command(name: &str, line: &str) -> Result<(), ConfigError> {
+        let mut ws = Workspace::new(abs("work/api"));
+        ws.commands.insert(name.into(), line.into());
+        ws.validate("api")
+    }
+
+    #[test]
+    fn rejects_a_secret_in_a_command_and_shows_4_characters_of_it() {
+        for (line, shown) in [
+            ("deploy --api-key=hunter2-abcdef", "--ap"),
+            ("deploy --token hunter2-abcdef", "--to"),
+            ("deploy \"--password=hunter2\"", "--pa"),
+            ("curl https://me:ghp_hunter2abcdef@example.com", "ghp_"),
+            ("echo hi&&deploy 'sk-hunter2-abcdef'", "sk-h"),
+            ("set API_KEY=hunter2&& npm start", "API_"),
+            ("$env:GH_TOKEN = 'hunter2'; npm start", "GH_T"),
+        ] {
+            let err = save_command("dev", line).expect_err(line).to_string();
+            assert!(err.contains(r#"workspace "api", command "dev""#), "{err}");
+            assert!(err.contains(&format!("\"{shown}...\" looks like")), "{err}");
+            assert!(!err.contains("unter2"), "{err}");
+        }
+        for line in [
+            "npm run dev -- --port=8080 --host 0.0.0.0",
+            // Named, not there: it's in the user's own environment.
+            "echo %API_KEY% && echo \"$GH_TOKEN\"",
+            "risk-assessment-report --keyboard=us",
+        ] {
+            assert_eq!(save_command("dev", line), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_command_name_that_looks_like_a_secret() {
+        // `--command "API_KEY=hunter2 npm start"`, with the command's own name forgotten.
+        for (name, shown) in [
+            ("API_KEY", "API_"),
+            ("ghp_hunter2abcdef", "ghp_"),
+            ("deploy --token", "--to"),
+        ] {
+            let err = save_command(name, "npm start").unwrap_err().to_string();
+            assert!(err.contains(&format!("\"{shown}...\" looks like")), "{err}");
+            assert!(!err.contains(name), "{err}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_command_that_starts_a_cli_and_points_to_profiles() {
+        for (line, tool) in [
+            (r#"claude -p "go on""#, "claude"),
+            ("claude", "claude"),
+            ("Claude.EXE --continue", "claude"),
+            ("gemini.cmd", "gemini"),
+            ("copilot&echo done", "copilot"),
+            (r"C:\Users\me\.local\bin\claude.exe -c", "claude"),
+            (r#""C:\Program Files\x\codex.exe" exec x"#, "codex"),
+            ("/usr/local/bin/codex exec x", "codex"),
+            ("& 'C:\\my tools\\claude.exe' -c", "claude"),
+            ("(claude -c)", "claude"),
+        ] {
+            let err = save_command("go", line).expect_err(line).to_string();
+            assert!(err.contains(r#"workspace "api": command "go""#), "{err}");
+            assert!(
+                err.contains(&format!("cliws profile add <name> --tool {tool}")),
+                "{err}"
+            );
+        }
+        // Another program, or a CLI's name that isn't what is started.
+        for line in [
+            "claude-code-router start",
+            "npm run claude",
+            r"C:\claude\serve.exe",
+            r#""C:\claude code\serve.exe" claude"#,
+            "codexx",
+        ] {
+            assert_eq!(save_command("go", line), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_command_without_a_usable_name_or_line() {
+        for (name, line, why) in [
+            (
+                "has space",
+                "npm test",
+                "command name \"has space\" is invalid",
+            ),
+            ("", "npm test", "command name \"\" is invalid"),
+            ("dev", "", "command \"dev\" is empty"),
+            ("dev", "  ", "command \"dev\" is empty"),
+            (
+                "dev",
+                "npm test\nnpm start",
+                "command \"dev\" must be one line",
+            ),
+        ] {
+            let err = save_command(name, line).unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+        }
     }
 
     #[test]

@@ -22,6 +22,9 @@ folder = "work"      # shown inside work/ in the sidebar
 icon = "star"        # built-in icon, drawn in orange
 color = "orange"
 
+[workspaces.shop.commands]   # started from the workspace's menu
+dev = "npm run dev"
+
 [workspaces.shop-review]
 dir = 'D:\code\shop'  # same folder, different workspace
 icon = "AP"
@@ -34,7 +37,7 @@ args = ["--verbose"]
 
 [tui]
 prefix = "ctrl+q"    # key that starts a command in `cliws tui` (default "ctrl+]")
-shell = "pwsh"       # shell for shell tabs and `ws open --here` (default: %COMSPEC%, i.e. cmd.exe)
+shell = "pwsh"       # shell for shell tabs, saved commands and `ws open --here` (default: %COMSPEC%, i.e. cmd.exe)
 
 [appearance]
 folder_color = "gray"  # folders without a color of their own (or a parent's)
@@ -43,6 +46,8 @@ opacity = 75           # the window's background over the backdrop, 20-100 perce
 ```
 
 `prefix` can be Ctrl plus a letter, `space`, or one of `\ ] ^ _`. Keys programs need (Ctrl+C, Ctrl+D, Enter, Tab, Backspace) aren't allowed.
+
+Saved [commands](workspaces.md#commands) are new in 0.2.5. Once a workspace has one, 0.2.4 and older can't read the file anymore; remove the commands (`cliws ws set <name> --no-command <command>`) to go back to such a version.
 
 Environment variables:
 

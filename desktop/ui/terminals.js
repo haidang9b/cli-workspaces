@@ -83,7 +83,7 @@ export class TerminalSession {
    * @param {HTMLElement} options.pane      the tab's `.terminal-pane` (in the DOM, owned by app.js)
    * @param {string} options.dir            folder to start in
    * @param {string|null} options.workspace workspace name, or null
-   * @param {object} options.launch         { kind: 'shell' } or { kind: 'tool', tool, profile }
+   * @param {object} options.launch         { kind: 'shell' }, { kind: 'tool', tool, profile } or { kind: 'command', name }
    * @param {number} options.fontSize       px
    * @param {number|null} options.windowsBuild  Windows build number, or null
    * @param {(code: number) => void} [options.onExit]       the program ended
@@ -210,6 +210,11 @@ export class TerminalSession {
   setCloseLabel(label) {
     this._closeLabel = String(label);
     if (this._closeButton) this._closeButton.textContent = this._closeLabel;
+  }
+
+  /** The workspace has another name now. A saved command is looked up in it at the next restart. */
+  setWorkspace(name) {
+    this._workspace = name;
   }
 
   setFontSize(px) {

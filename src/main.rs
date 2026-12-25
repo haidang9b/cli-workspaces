@@ -119,6 +119,8 @@ fn real_main() -> Result<i32> {
                 layout,
                 panes,
                 no_layout,
+                commands,
+                no_commands,
             } => workspaces::set(
                 &paths,
                 &name,
@@ -133,6 +135,11 @@ fn real_main() -> Result<i32> {
                     layout,
                     panes: (!panes.is_empty()).then_some(panes),
                     clear_layout: no_layout,
+                    remove_commands: no_commands,
+                    commands: commands
+                        .iter()
+                        .map(|text| workspaces::split_command(text))
+                        .collect::<Result<_>>()?,
                 },
             )?,
             WorkspaceCommand::Rename { old, new } => workspaces::rename(&paths, &old, &new)?,

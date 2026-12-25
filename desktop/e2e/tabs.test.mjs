@@ -12,8 +12,8 @@ import { openWindow, tempHome } from './window.mjs';
 const TITLE = 'Fix the login test'; // what the stub CLI says it's doing
 const SAY_YES = '.dialog-confirm .dialog-actions button:not(.dialog-cancel)';
 
-/** Workspaces `demo`, `api` and `docs`, each with a directory, and a stub `claude`. */
-async function withHome(check) {
+/** Workspaces `demo` (with `commands`: { name: line }), `api` and `docs`, each with a directory, and a stub `claude`. */
+async function withHome(check, commands = {}) {
   const home = await tempHome();
   const windows = [];
   const names = ['demo', 'api', 'docs'];
@@ -24,6 +24,8 @@ async function withHome(check) {
     const config = path.join(home.root, 'cliws', 'config');
     await mkdir(config, { recursive: true });
     const saved = names.map((name) => `[workspaces.${name}]\ndir = ${JSON.stringify(dirs[name])}\n`);
+    const lines = Object.entries(commands).map(([name, line]) => `${name} = ${JSON.stringify(line)}\n`);
+    if (lines.length) saved.push(`[workspaces.demo.commands]\n${lines.join('')}`);
     await writeFile(path.join(config, 'config.toml'), saved.join('\n'));
     const state = () => readFile(home.stateFile, 'utf8').catch(() => '');
     await check({
@@ -243,6 +245,27 @@ describe('The tabs of last time', { concurrency: 3 }, () => {
       assert.deepEqual(window.problems, []);
       assert.match(await state(), /workspace_used/);
     });
+  });
+
+  test('come back with a saved command waiting on top, which runs when it is picked', async () => {
+    const line = 'echo ran>> runs.txt';
+    await withHome(async ({ dirs, open, writeState }) => {
+      const launch = { kind: 'command', name: 'note' };
+      await writeState({ workspace_used: {}, tabs: [{ dir: dirs.demo, workspace: 'demo', layout: 'single', panes: [{ launch }], front: true }] });
+      const window = await open();
+      await offered(window, 1);
+      await window.click('#last-tabs button', 'Reopen 1 tab');
+      await window.waitFor('the list', () => document.querySelector('.pane-picker')?.getClientRects().length);
+      const first = await window.look(() => document.querySelector('.pane-choice-label').textContent);
+      assert.equal(first, 'note');
+      const runs = () => readFile(path.join(dirs.demo, 'runs.txt'), 'utf8').catch(() => '');
+      await sleep(500);
+      assert.equal(await runs(), '', 'it waits to be picked');
+      await window.click('.pane-choice', 'note');
+      for (let i = 0; i < 50 && !(await runs()); i++) await sleep(100);
+      assert.match(await runs(), /^ran/);
+      assert.deepEqual(window.problems, []);
+    }, { note: line });
   });
 
   test('are those of the window that was quit last, when there were two', async () => {

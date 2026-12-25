@@ -58,7 +58,8 @@ These come from the project's CLAUDE.md and are not optional.
 
 ```js
 {
-  workspaces: [{ name, dir, folder, icon, symbol, color, hex, used, exists, layout, panes, hasLayout }],
+  workspaces: [{ name, dir, folder, icon, symbol, color, hex, used, exists, layout, panes, hasLayout,
+                 commands }],
   //   folder: the sidebar folder it's in ('work/clients') or null (top level)
   //   icon: as saved (built-in name like "star", or custom text) or null
   //   symbol: what to draw ("★", "AP", "🧪") or null
@@ -66,6 +67,7 @@ These come from the project's CLAUDE.md and are not optional.
   //   used: "now" | "5m" | "3h" | "2d" | "" (never); exists: folder exists
   //   layout: 'single' | 'columns' | 'rows' | 'main-side' | 'grid' ('single' when none is saved)
   //   panes: one launch per pane of that layout (shells where nothing is saved); hasLayout: one is saved
+  //   commands: the saved commands, [{ name: 'dev', value: 'npm run dev' }]
   //   Already ordered most recently used first.
   folders: [{ path, name, parent, depth, color, hex, count }],   // parents before children
   //   path 'work/clients', name 'clients', parent 'work' | null; color: its own as saved or null;
@@ -88,7 +90,8 @@ These come from the project's CLAUDE.md and are not optional.
 }
 ```
 
-- `launch` values: `{ kind: 'shell' }` or `{ kind: 'tool', tool: 'claude', profile: null | 'work' }`.
+- `launch` values: `{ kind: 'shell' }`, `{ kind: 'tool', tool: 'claude', profile: null | 'work' }` or
+  `{ kind: 'command', name: 'dev' }` (one of the workspace's `commands`; the backend looks its line up).
 - `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
@@ -306,6 +309,7 @@ export class TerminalSession {
   focus()
   fit()                  // fit to the pane; sends api.resize when rows/cols changed
   setFontSize(px)
+  setWorkspace(name)     // the workspace got another name; used at the next restart
   // module function: setSeeThrough(on): see-through terminals draw no background (allowTransparency +
   // a clear theme background); live ones switch too.
   async restart()        // after exit: clear the screen, start the same launch again
@@ -459,12 +463,14 @@ one. What is listed, in which order and what matches is decided here; the list i
   `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
   the view minus a 2px gap) and `.pane-divider.x|.y` grab bars that drag the split (15-85%, double-click = even).
   A pane is either a `.terminal-pane` with its `TerminalSession`, or empty: a `.pane-picker` listing Shell, the
-  tools and the profiles (keys 1-9, arrows). Nothing starts in a pane unless the user picks it or saved it.
+  tools, the profiles and the workspace's commands (keys 1-9, arrows). Nothing starts in a pane unless the user
+  picks it or saved it.
 - Opening a tab (`openLayoutTab`): build the view and panes, activate it, then start every pane at once. A
   one-pane tab that fails is removed and the error goes to the status bar; in a split tab a failed pane becomes a
   picker that says why. Split tabs show a `.pane-header` per pane (number, label = the pane's name or
-  "Shell"/"Claude Code · work", dim `.pane-title` = its program's tidied title, badge, ×); × ends that pane's
-  session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close pane" there.
+  "Shell"/"Claude Code · work"/"dev" for a saved command, dim `.pane-title` = its program's tidied title, badge,
+  ×); × ends that pane's session (asking if it runs) and leaves the pane empty. The exit bar's button says "Close
+  pane" there. A saved command's title doesn't count while it is only the path of its shell.
 - Reopening tabs (`reopenTabs`): all of them are built in one go, before anything is waited for, so none flashes
   by. A pane gets a shell, or a picker with `pane.before`, the CLI that ran there, on top. The first output of
   reopened tabs counts as seen.

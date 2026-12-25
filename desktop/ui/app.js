@@ -467,6 +467,7 @@ function renameTabTargets(oldName, newName) {
     if (tab.target.workspace !== oldName) continue;
     tab.target.workspace = newName;
     if (tab.target.name === oldName) tab.target.name = newName;
+    for (const pane of tab.panes) pane.session?.setWorkspace(newName);
   }
 }
 
@@ -499,8 +500,11 @@ function workspaceIcon(ws) {
   return hex ? { symbol: ws.symbol, hex } : { symbol: ws.symbol };
 }
 
-/** The Open menu's items: Shell, each tool, each profile. Values are `launch` objects. */
-function launchItems(overview) {
+/**
+ * The Open menu's items: Shell, each tool, each profile, each command saved in the workspace
+ * `ws` (null for a folder without one). Values are `launch` objects.
+ */
+function launchItems(overview, ws) {
   const items = [menuItem({ label: 'Shell', detail: overview.shell, value: { kind: 'shell' } })];
   overview.tools.forEach((tool, index) => {
     items.push(
@@ -524,16 +528,25 @@ function launchItems(overview) {
       }),
     );
   });
+  ws?.commands.forEach((command, index) => {
+    items.push(
+      menuItem({
+        label: command.name,
+        value: { kind: 'command', name: command.name },
+        detail: command.value,
+        separatorBefore: index === 0,
+      }),
+    );
+  });
   return items;
 }
 
-/** The Open menu for a folder: pick a shell, a tool or a profile, and open a tab there. */
 /** The Open menu for a workspace or folder. Resolves to true when something was opened. */
 async function openLaunchMenu(target, anchor) {
   const overview = await ensureOverview();
   if (folderMissing(target)) return false;
-  const items = launchItems(overview);
   const ws = target.workspace ? findWorkspace(target.workspace) : null;
+  const items = launchItems(overview, ws);
   if (ws?.hasLayout) {
     const { info, panes } = savedLayout(ws);
     items[0].separatorBefore = true;
@@ -1717,6 +1730,7 @@ function layoutInfo(id) {
 const allLayouts = () => LAYOUTS.map((layout) => layoutInfo(layout.id));
 
 function isLaunch(value) {
+  if (value?.kind === 'command') return typeof value.name === 'string';
   return Boolean(value) && (value.kind === 'shell' || (value.kind === 'tool' && typeof value.tool === 'string'));
 }
 
@@ -1945,10 +1959,11 @@ function createPane(tab) {
   return pane;
 }
 
-/** "Shell", "Claude Code", "Claude Code · work", or "Empty". */
+/** "Shell", "Claude Code", "Claude Code · work", a saved command's name, or "Empty". */
 function paneLabel(pane) {
   const launch = pane.launch;
   if (!launch) return 'Empty';
+  if (launch.kind === 'command') return launch.name;
   if (launch.kind !== 'tool') return 'Shell';
   const name = toolName(launch.tool);
   return launch.profile ? `${name} · ${launch.profile}` : name;
@@ -1970,14 +1985,21 @@ function tidyTitle(title) {
     .trim();
 }
 
+// The title Windows gives a program that sets none: its own path.
+const ONLY_A_PATH = /^[A-Za-z]:[\\/][^:*?"<>|]*\.exe$/i;
+
 /** What the pane's program says it's doing (its title, tidied), or ''. */
 function paneProgramTitle(pane) {
-  return tidyTitle(pane.programTitle || quietly(() => pane.session?.title) || '');
+  const title = pane.programTitle || quietly(() => pane.session?.title) || '';
+  // A saved command has a name, which says more than the path of the shell it runs in.
+  if (pane.launch?.kind === 'command' && ONLY_A_PATH.test(title)) return '';
+  return tidyTitle(title);
 }
 
-/** The pane in a few words: its name, else its program's title, else what was started ("claude:work"). */
+/** The pane in a few words: its name, else its program's title, else what was started ("claude:work", "dev"). */
 function paneText(pane) {
-  return pane.name || paneProgramTitle(pane) || (pane.launch ? launchLabel(pane.launch) : 'empty');
+  const { name, launch } = pane;
+  return name || paneProgramTitle(pane) || (launch?.kind === 'command' ? launch.name : launch ? launchLabel(launch) : 'empty');
 }
 
 function paintPaneHeader(pane) {
@@ -2065,9 +2087,10 @@ function showPicker(pane) {
   paintPaneHeader(pane);
 }
 
-/** What an empty pane offers: the Open menu's items, with the CLI that ran in a reopened pane first. */
+/** What an empty pane offers: the Open menu's items, with the CLI or command that ran in a reopened pane first. */
 function pickerItems(pane) {
-  const items = launchItems(state.overview ?? normalizeOverview({}));
+  const { workspace } = pane.tab.target;
+  const items = launchItems(state.overview ?? normalizeOverview({}), workspace ? findWorkspace(workspace) : null);
   const at = pane.before ? items.findIndex((item) => launchLabel(item.value) === launchLabel(pane.before)) : -1;
   if (at > 0) {
     const [ran] = items.splice(at, 1);
@@ -2359,7 +2382,9 @@ function paneBySession(id) {
   return null;
 }
 
+/** Written as `cliws` does: "shell", "claude", "claude:work", "run:dev". */
 function launchLabel(launch) {
+  if (launch?.kind === 'command') return `run:${launch.name}`;
   if (!launch || launch.kind !== 'tool') return 'shell';
   return launch.profile ? `${launch.tool}:${launch.profile}` : launch.tool;
 }

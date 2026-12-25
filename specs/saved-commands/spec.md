@@ -1,10 +1,10 @@
 # Saved commands: a pane that runs `npm run dev`
 
-Status: draft
+Status: agreed
 Milestone: M3.6
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview.
 
 ## Problem
 
@@ -49,10 +49,22 @@ Save `npm run dev` in a workspace as `dev`. It is then in the workspace's menu n
 | Tool files: read-only, or backup + merge + dry run | Not affected |
 | Git: a repository changes only on a click, nothing forced | Not affected |
 
+## Decisions
+
+- **Per workspace, not for all of them.** `npm run dev` means something in one project.
+- **A new key in `config.toml`**, which an older cliws can't read once it's used. Layouts did the same.
+- **CLIs are refused by the first word only** (B5): a signpost, not a lock.
+- **The shell is the one a shell pane starts.**
+
+Added while building ticket 01, not asked:
+
+- **A secret-looking name is refused too** (B4), like a variable's in a profile: `--command "API_KEY=... npm start"`, with the command's own name forgotten, would otherwise save the key. It also refuses a harmless name such as `auth`.
+
 ## Where it lives
 
 - `src/config.rs`: `[workspaces.<name>.commands]` with `dev = "npm run dev"`. **An older cliws refuses the whole file** once a command is saved (`deny_unknown_fields`); it stays readable until then.
 - `src/launcher.rs`: a third kind of `Launch`, with its label, and its part of `session_spec`.
+- `src/pty/shell.rs`: how a line reaches each shell unchanged.
 - `src/workspaces.rs`: save, remove, check. The window and the TUI call the same functions.
 
 ## Test seams
@@ -73,7 +85,4 @@ Save `npm run dev` in a workspace as `dev`. It is then in the workspace's menu n
 
 ## Open questions
 
-1. **Per workspace, not for all of them?** → Yes: `npm run dev` means something in one project.
-2. **A new key in `config.toml`** that an older cliws can't read, once it's used? → Yes. Layouts did the same.
-3. **Refusing CLIs in commands** (B5)? It checks the first word only, so it's a signpost, not a lock. → Yes.
-4. **Which shell?** → The one a shell pane starts.
+None.

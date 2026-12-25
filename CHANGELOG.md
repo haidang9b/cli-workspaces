@@ -36,6 +36,13 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   the workspace. Tabs that wait for you come first, so Ctrl+Shift+P and Enter
   takes you to the next one. Enter or Esc held a moment too long in a menu or
   dialog no longer goes on to the program behind it.
+- **Save the commands you start in a workspace**, such as the dev server:
+  `cliws ws set api --command dev="npm run dev"`. In the window they are in
+  the workspace's menu and in an empty pane's list. A command runs in the
+  workspace's folder, in your usual shell, and only when you pick it; when it
+  ends, Enter runs it again. Tokens and options like `--api-key` are refused.
+  So are the CLIs themselves, which have profiles. Once you've saved one, 0.2.4
+  and older can't read `config.toml` anymore.
 
 ## 0.2.4 (2026-12-25)
 

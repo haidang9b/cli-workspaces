@@ -228,6 +228,19 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_command_waits_first_in_its_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = tab(dir.path(), Layout::Columns, &["run:dev", "shell"]);
+        assert_eq!(
+            panes(&returning(&config(""), vec![ran])),
+            [
+                (None, Some("run:dev".to_owned())),
+                (Some("shell".to_owned()), None),
+            ]
+        );
+    }
+
+    #[test]
     fn a_pane_whose_profile_is_gone_comes_back_empty_and_says_so() {
         let dir = tempfile::tempdir().unwrap();
         // `home` is there, but by now it's a profile of another CLI.

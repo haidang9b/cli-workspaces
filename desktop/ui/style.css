@@ -1220,7 +1220,11 @@ mark.search-hit {
 }
 
 .pane-choice-detail {
+  flex: none;
+  max-width: 60%;
   margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11.5px;
   color: var(--text-faint);
 }

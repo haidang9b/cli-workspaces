@@ -575,6 +575,63 @@ fn everything_in(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn a_command_from_saving_it_to_removing_it() {
+    let home = Home::new();
+    home.cliws(&["ws", "add", "api", "api"]).ok();
+    let without = home.config();
+
+    home.cliws(&[
+        "ws",
+        "set",
+        "api",
+        "--command",
+        "dev=npm run dev -- --port=80",
+        "--command",
+        r#"check=npm test && echo "all good""#,
+    ])
+    .ok();
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    let listed = "  commands   check  npm test && echo \"all good\"\n             \
+                  dev    npm run dev -- --port=80\n";
+    assert!(shown.contains(listed), "{shown}");
+
+    // Refused: nothing is saved, and a secret is repeated nowhere.
+    let saved = home.config();
+    let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    let refuse = |command: &str, why: &str| {
+        let ran = home
+            .cliws(&["ws", "set", "api", "--command", command])
+            .refused(why);
+        for text in [&ran.out, &ran.err] {
+            assert!(!text.contains(&secret[..5]), "it shows the secret:\n{text}");
+        }
+        assert_eq!(home.config(), saved);
+    };
+    refuse(&format!("up=deploy {secret}"), "looks like a key");
+    refuse(&format!("up=deploy --api-key={secret}"), "looks like a key");
+    refuse(&format!("API_KEY={secret} npm start"), "looks like a key");
+    refuse(secret, "--command dev=\"npm run dev\"");
+    refuse("go=claude -p \"go on\"", "cliws profile add");
+    assert!(!home.everything_written().contains(secret));
+
+    home.cliws(&["ws", "set", "api", "--no-command", "deploy"])
+        .refused("has no command \"deploy\"");
+    home.cliws(&[
+        "ws",
+        "set",
+        "api",
+        "--no-command",
+        "dev",
+        "--no-command",
+        "check",
+    ])
+    .ok();
+    let shown = home.cliws(&["ws", "show", "api"]).ok().out;
+    assert!(!shown.contains("commands"), "{shown}");
+    assert_eq!(home.config(), without);
+}
+
+#[test]
 fn a_closed_pipe_is_not_an_error() {
     // `cliws ws icons | head -1`: the reader leaves before we're done.
     use std::process::Stdio;

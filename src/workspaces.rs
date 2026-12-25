@@ -4,7 +4,8 @@
 //! A workspace remembers a folder. Opening one starts a plain shell there.
 //! The user can also save a layout by hand: then the desktop window opens the
 //! workspace as one tab split into panes, each starting the program saved for
-//! it (a shell or a CLI). Removing a workspace never touches the folder.
+//! it (a shell or a CLI). A workspace may also have saved commands, which start
+//! only when the user picks one. Removing a workspace never touches the folder.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -171,6 +172,11 @@ pub fn show(paths: &Paths, name: &str) -> Result<()> {
         let layout = ws.layout();
         println!("  layout     {layout} ({})", layout.name());
         println!("  panes      {}", pane_labels(ws));
+    }
+    let name_w = ws.commands.keys().map(String::len).max().unwrap_or(0);
+    for (i, (command, line)) in ws.commands.iter().enumerate() {
+        let heading = if i == 0 { "commands" } else { "" };
+        println!("  {heading:<9}  {command:<name_w$}  {line}");
     }
     println!(
         "  last used  {}",
@@ -416,9 +422,21 @@ pub struct SetOptions {
     pub panes: Option<Vec<Launch>>,
     /// Go back to no layout: one plain shell. Applied before `layout` / `panes`.
     pub clear_layout: bool,
+    /// Names of saved commands to remove. Applied before `commands`.
+    pub remove_commands: Vec<String>,
+    /// Commands to save, as (name, command line). A name in use gets the new line.
+    pub commands: Vec<(String, String)>,
 }
 
-/// Change a workspace's folder, icon, color, layout or folder.
+/// Split `dev=npm run dev`, as `ws set --command` takes it.
+pub fn split_command(text: &str) -> Result<(String, String)> {
+    let (name, line) = text
+        .split_once('=')
+        .context("a saved command needs a name: --command dev=\"npm run dev\"")?;
+    Ok((name.to_owned(), line.to_owned()))
+}
+
+/// Change a workspace's folder, icon, color, layout, commands or folder.
 pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
     let workspace = update(paths, name, options)?;
     println!("Updated workspace {}.", workspace.label(name));
@@ -426,7 +444,8 @@ pub fn set(paths: &Paths, name: &str, options: SetOptions) -> Result<()> {
     Ok(())
 }
 
-/// Change a workspace's folder, icon, color or layout without printing. Shared with the desktop app.
+/// Change a workspace's folder, icon, color, layout or commands without printing.
+/// Shared with the desktop app.
 pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspace> {
     let config = Config::load(&paths.config_file())?;
     let mut workspace = config.workspace(name)?.clone();
@@ -459,6 +478,15 @@ pub fn update(paths: &Paths, name: &str, options: SetOptions) -> Result<Workspac
         let layout = options.layout.unwrap_or_else(|| workspace.layout());
         let panes = options.panes.unwrap_or_default();
         set_layout(&config, name, &mut workspace, layout, panes)?;
+    }
+    for command in &options.remove_commands {
+        config.command(name, command)?;
+        workspace.commands.remove(command);
+    }
+    for (command, line) in &options.commands {
+        workspace
+            .commands
+            .insert(command.trim().to_owned(), line.trim().to_owned());
     }
     let mut file = ConfigFile::open(&paths.config_file())?;
     if let Some(folder) = &workspace.folder {
@@ -971,6 +999,155 @@ mod tests {
             ..SetOptions::default()
         };
         assert!(update(&paths, "api", moved).is_err());
+    }
+
+    fn commands(remove: &[&str], save: &[(&str, &str)]) -> SetOptions {
+        SetOptions {
+            remove_commands: remove.iter().map(|name| (*name).to_owned()).collect(),
+            commands: save
+                .iter()
+                .map(|(name, line)| ((*name).to_owned(), (*line).to_owned()))
+                .collect(),
+            ..SetOptions::default()
+        }
+    }
+
+    fn saved_commands(paths: &Paths) -> Vec<(String, String)> {
+        saved(paths, "api").commands.into_iter().collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        commands(&[], expected).commands
+    }
+
+    #[test]
+    fn a_command_is_saved_changed_and_removed() {
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        let before = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(!before.contains("commands"), "{before}");
+
+        let change = |options: SetOptions| update(&paths, "api", options);
+        change(commands(
+            &[],
+            &[("test", " npm test "), ("dev", "npm run dev")],
+        ))
+        .unwrap();
+        assert_eq!(
+            saved_commands(&paths),
+            pairs(&[("dev", "npm run dev"), ("test", "npm test")])
+        );
+
+        // The same name again changes it; taking one away and saving the line
+        // under another name renames it. Other changes leave them alone.
+        change(commands(&[], &[("dev", "npm start -- --port=80")])).unwrap();
+        change(commands(&["test"], &[("unit", "npm test")])).unwrap();
+        change(SetOptions {
+            color: Some("red".into()),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        assert_eq!(
+            saved_commands(&paths),
+            pairs(&[("dev", "npm start -- --port=80"), ("unit", "npm test")])
+        );
+
+        // Without any left, the config is what it was, so an older cliws can read it again.
+        change(commands(&["dev", "unit"], &[])).unwrap();
+        change(SetOptions {
+            color: Some("blue".into()),
+            ..SetOptions::default()
+        })
+        .unwrap();
+        let after = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn a_layout_does_not_take_a_saved_command_yet() {
+        // specs/saved-commands/tickets/02-layouts.md changes this.
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        update(&paths, "api", commands(&[], &[("dev", "npm run dev")])).unwrap();
+        let options = SetOptions {
+            layout: Some(Layout::Columns),
+            panes: Some(panes(&["shell", "run:dev"])),
+            ..SetOptions::default()
+        };
+        let err = update(&paths, "api", options).unwrap_err().to_string();
+        assert!(
+            err.contains("pane 2: a layout can't run a saved command"),
+            "{err}"
+        );
+        assert!(!saved(&paths, "api").has_layout());
+    }
+
+    #[test]
+    fn removing_a_command_that_is_not_there_changes_nothing() {
+        let (_tmp, paths) = setup();
+        add(&paths, "api", options("projects/api")).unwrap();
+        update(&paths, "api", commands(&[], &[("dev", "npm run dev")])).unwrap();
+        let both = commands(&["dve"], &[("test", "npm test")]);
+        let err = update(&paths, "api", both).unwrap_err().to_string();
+        assert!(
+            err.contains(r#"workspace "api" has no command "dve""#),
+            "{err}"
+        );
+        assert_eq!(saved_commands(&paths), pairs(&[("dev", "npm run dev")]));
+    }
+
+    #[test]
+    fn saving_commands_keeps_the_comments_and_the_order_of_the_config() {
+        let (tmp, paths) = setup();
+        let dir = tmp.path().join("projects/api").display().to_string();
+        let write = |text: &str| {
+            std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+            std::fs::write(paths.config_file(), text.replace("DIR", &dir)).unwrap();
+        };
+        let read = || {
+            std::fs::read_to_string(paths.config_file())
+                .unwrap()
+                .replace(&dir, "DIR")
+        };
+        write(
+            "# mine\n[workspaces.web]\ndir = 'DIR'\n\n[workspaces.api] # the API\ncolor = \"red\"\n\
+             dir = 'DIR'\n\n# at work\n[profiles.work]\ntool = \"claude\"\n",
+        );
+
+        let save = commands(&[], &[("dev", "npm run dev"), ("say", r#"echo "a b""#)]);
+        update(&paths, "api", save).unwrap();
+        assert_eq!(
+            read(),
+            "# mine\n[workspaces.web]\ndir = 'DIR'\n\n[workspaces.api] # the API\ncolor = \"red\"\n\
+             dir = 'DIR'\n\n[workspaces.api.commands]\ndev = \"npm run dev\"\nsay = 'echo \"a b\"'\n\n\
+             # at work\n[profiles.work]\ntool = \"claude\"\n"
+        );
+
+        // Written by hand: the order and the comments of the others stay.
+        write(
+            "[workspaces.api]\ndir = 'DIR'\n\n# start these first\n[workspaces.api.commands]\n\
+             web = \"npm run dev\" # port 80\n# slow\ntest = \"npm test\"\nold = \"x\"\n",
+        );
+        update(&paths, "api", commands(&["old"], &[("test", "npm t")])).unwrap();
+        assert_eq!(
+            read(),
+            "[workspaces.api]\ndir = 'DIR'\n\n# start these first\n[workspaces.api.commands]\n\
+             web = \"npm run dev\" # port 80\n# slow\ntest = \"npm t\"\n"
+        );
+
+        // The same on one line.
+        write(
+            "[workspaces.api]\ndir = 'DIR'\n# mine\n\
+             commands = { web = \"npm run dev\", old = \"x\" } # port 80\n",
+        );
+        update(&paths, "api", commands(&["old"], &[("test", "npm t")])).unwrap();
+        let text = read();
+        assert!(text.contains("# mine\ncommands = { web = "), "{text}");
+        assert!(text.ends_with("} # port 80\n"), "{text}");
+        assert_eq!(
+            saved_commands(&paths),
+            pairs(&[("test", "npm t"), ("web", "npm run dev")])
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! Threads: a reader thread per session hands output to `on_event`, and a
 //! writer thread writes input, so a busy program can never block the UI.
 
+pub mod shell;
 pub mod shim;
 
 use std::ffi::OsString;

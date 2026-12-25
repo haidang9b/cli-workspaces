@@ -107,6 +107,7 @@ cliws profile list | show <n> | add <n> --tool T [--cwd] [--config-dir] [--env K
 cliws ws list [FOLDER] | show <n> | icons | colors | layouts
 cliws ws add <n> [DIR] [--folder F] [--icon I] [--color C] [--layout L] [--pane P]...
 cliws ws set <n> [--dir] [--folder F|--no-folder] [--icon|--no-icon] [--color|--no-color] [--layout L] [--pane P]... [--no-layout]
+             [--command NAME=LINE]... [--no-command NAME]...   # saved commands: run:NAME, not in a layout yet
 #   L: single | columns | rows | main-side | grid;  P: shell | <tool> | <tool>:<profile>, one per pane
 cliws ws rename <old> <new> | rm <n> | path <n> | open <n> [--here]
 cliws folder list | add <path> [--color C] | set <path> --color C|--no-color | rename <old> <new> | rm <path>
@@ -165,6 +166,7 @@ src/
   tabs.rs        # the window's tabs as remembered between runs, and what can come back of them. No program titles
   pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
                  #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
+                 #   shell.rs: a saved command's line -> the user's shell, with cmd's quoting
   tui/           # mod.rs: terminal setup/restore, input thread, event loop
                  # app.rs: all state + key/mouse/output handling   render.rs: drawing (pure)
                  # layout.rs: geometry shared by drawing and mouse hit-tests

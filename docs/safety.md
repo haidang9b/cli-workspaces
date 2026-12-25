@@ -7,7 +7,7 @@ CLI Workspaces is built so that, to Anthropic, GitHub, Google or OpenAI, it look
 - **It wraps, never rewrites.** It starts the real, installed CLIs and passes your keystrokes through untouched. It has no chat of its own.
 - **No AI or API traffic.** CLI Workspaces makes no network calls of its own. The one thing that goes online is **your own git**, with its own login, when you click something in the [review panel](review.md) that says so: push, pull, sync, fetch, adding a remote, or a branch or tag on a remote. Nothing is fetched in the background.
 - **No credentials.** It never reads, copies or reuses a CLI's login files or tokens. Each CLI logs in by itself.
-- **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles refuse them.
+- **No secrets stored.** No keys, tokens or passwords in config, state, logs or the OS keyring. Profiles and saved commands refuse them.
 - **No automation.** It never types into a session, auto-approves, retries, or switches accounts for you. The only bytes it sends a program on its own are the standard answers every terminal gives when a program asks (cursor position, terminal type). Windows' console needs them to start.
 - **Your review stays yours.** **Copy review** puts your comments on the clipboard; you paste them into a CLI yourself. Comments quote your code, so they're kept only while the window is open and never written to config, state or logs.
 - **Tabs are remembered, not what was in them.** To [reopen your tabs](desktop-window.md#reopening-the-tabs-of-last-time), CLI Workspaces saves their folders, layouts, which CLI ran and the names you gave. Never what was on the screen, nor a program's own title, because that can quote a conversation.

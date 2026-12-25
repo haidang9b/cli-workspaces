@@ -156,7 +156,7 @@ pub enum WorkspaceCommand {
         /// Only this folder (and the folders inside it)
         folder: Option<String>,
     },
-    /// Show one workspace: folder, icon, color, layout, repository, branch
+    /// Show one workspace: folder, icon, color, layout, commands, repository, branch
     Show { name: String },
     /// Preview the built-in icons
     Icons,
@@ -188,7 +188,7 @@ pub enum WorkspaceCommand {
         #[arg(long = "pane", value_name = "PROGRAM")]
         panes: Vec<Launch>,
     },
-    /// Change a workspace's folder on disk, place in the tree, icon, color or layout
+    /// Change a workspace's folder on disk, place in the tree, icon, color, layout or commands
     Set {
         name: String,
         /// Point it at another folder on disk
@@ -220,6 +220,14 @@ pub enum WorkspaceCommand {
         /// Remove the layout: the workspace opens one plain shell again
         #[arg(long)]
         no_layout: bool,
+        /// Save a command to start in this workspace, such as dev="npm run dev" (repeatable).
+        /// Keys, tokens and passwords are refused, and so are the CLIs: they have profiles
+        // Not parsed here: clap repeats what it can't parse, and that could be a token.
+        #[arg(long = "command", value_name = "NAME=COMMAND")]
+        commands: Vec<String>,
+        /// Remove a saved command (repeatable)
+        #[arg(long = "no-command", value_name = "NAME")]
+        no_commands: Vec<String>,
     },
     /// Rename a workspace
     Rename { old: String, new: String },

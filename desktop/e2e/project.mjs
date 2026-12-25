@@ -30,8 +30,12 @@ export function git(dir, ...args) {
  * `shell: false`: only select the workspace, and start nothing.
  * `also`: more workspaces, { name: directory inside this one }.
  * `profiles`: [{ name, tool, env: { VARIABLE: directory inside this one } }].
+ * `commands`: the workspace's saved commands, { name: line }.
  */
-export async function withProject({ files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [] }, check) {
+export async function withProject(
+  { files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [], commands = {} },
+  check,
+) {
   const home = await tempHome();
   const dir = home.projects;
   const project = {
@@ -76,6 +80,8 @@ export async function withProject({ files, repo = true, uncommitted = {}, shell 
       const lines = Object.entries(env).map(([key, inside]) => `${key} = ${JSON.stringify(path.join(dir, inside))}\n`);
       return `[profiles.${name}]\ntool = "${tool}"\n[profiles.${name}.env]\n${lines.join('')}`;
     });
+    const lines = Object.entries(commands).map(([name, line]) => `${name} = ${JSON.stringify(line)}\n`);
+    if (lines.length) saved.push(`[workspaces.demo.commands]\n${lines.join('')}`);
     await writeFile(path.join(config, 'config.toml'), [...workspaces, ...saved].join('\n'));
     window = await openWindow(home);
     await window.click('#workspace-list li', 'demo');

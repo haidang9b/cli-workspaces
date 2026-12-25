@@ -91,6 +91,8 @@ struct WorkspaceView {
     panes: Vec<Launch>,
     /// Whether the user saved a layout. If not, opening the workspace starts one plain shell.
     has_layout: bool,
+    /// The commands saved in it, by name; `value` is the command line.
+    commands: Vec<Named>,
 }
 
 #[derive(Serialize)]
@@ -274,6 +276,14 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
                 layout: ws.layout(),
                 panes: ws.pane_launches(),
                 has_layout: ws.has_layout(),
+                commands: ws
+                    .commands
+                    .iter()
+                    .map(|(name, line)| Named {
+                        name: name.clone(),
+                        value: line.clone(),
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -419,7 +429,7 @@ pub async fn save_workspace(
                 color,
                 layout,
                 panes,
-                clear_layout: false,
+                ..SetOptions::default()
             };
             workspaces::update(paths, &original, options).map_err(fail)?;
             if name != original {
@@ -659,7 +669,7 @@ pub async fn git_status(desk: State<'_, Desktop>, dir: String) -> Reply<Option<G
     .map_err(fail)
 }
 
-/// Start a shell or a CLI in `dir` and stream its output to `output`.
+/// Start a shell, a CLI or a saved command in `dir` and stream its output to `output`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_session(

@@ -14,14 +14,15 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::{self, Adapter, ToolId};
-use crate::config::{Config, ConfigError, Profile, validate_profile_name};
+use crate::config::{Config, ConfigError, Profile, validate_command_name, validate_profile_name};
 use crate::detect;
 use crate::history::{SavedSession, without_codes};
 use crate::paths::Paths;
-use crate::pty::SpawnSpec;
+use crate::pty::{SpawnSpec, shell};
 use crate::workspaces;
 
-/// What a terminal session runs: a plain shell, or a CLI (optionally with a profile).
+/// What a terminal session runs: a plain shell, a CLI (optionally with a
+/// profile), or a command saved in the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Launch {
@@ -31,10 +32,14 @@ pub enum Launch {
         #[serde(default)]
         profile: Option<String>,
     },
+    /// By its name only: the command line is looked up in the config when it starts.
+    Command {
+        name: String,
+    },
 }
 
 impl Launch {
-    /// "shell", "claude", "claude:work"
+    /// "shell", "claude", "claude:work", "run:dev"
     pub fn label(&self) -> String {
         match self {
             Launch::Shell => "shell".to_owned(),
@@ -46,6 +51,7 @@ impl Launch {
                 tool,
                 profile: Some(profile),
             } => format!("{tool}:{profile}"),
+            Launch::Command { name } => format!("run:{name}"),
         }
     }
 }
@@ -70,14 +76,20 @@ fn tool_names() -> String {
         .join(", ")
 }
 
-/// The inverse of [`Launch::label`]: "shell", "claude", "claude:work".
-/// Only the profile's name is checked here, not that it exists.
+/// The inverse of [`Launch::label`]: "shell", "claude", "claude:work", "run:dev".
+/// Only the profile's or command's name is checked here, not that it exists.
 impl FromStr for Launch {
     type Err = BadLaunch;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text == "shell" {
             return Ok(Launch::Shell);
+        }
+        if let Some(name) = text.strip_prefix("run:") {
+            validate_command_name(name)?;
+            return Ok(Launch::Command {
+                name: name.to_owned(),
+            });
         }
         let (tool, profile) = match text.split_once(':') {
             Some((tool, profile)) => (tool, Some(profile)),
@@ -138,6 +150,17 @@ pub fn session_spec(
                 cwd: dir.to_path_buf(),
                 env,
             })
+        }
+        Launch::Command { name } => {
+            let workspace = workspace.with_context(|| {
+                format!(
+                    "{} is a command of a workspace, and this isn't one",
+                    launch.label()
+                )
+            })?;
+            let line = config.command(workspace, name)?;
+            let shell = workspaces::shell_program(config, paths)?;
+            Ok(shell::run_line(shell, line, dir, env))
         }
     }
 }
@@ -327,6 +350,7 @@ pub fn cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Workspace;
 
     fn found(adapter: &dyn Adapter) -> Option<PathBuf> {
         Some(PathBuf::from(format!("/bin/{}", adapter.binary_name())))
@@ -368,6 +392,60 @@ mod tests {
             let err = text.parse::<Launch>().unwrap_err();
             assert!(matches!(err, BadLaunch::BadProfile(_)), "{text:?}: {err}");
         }
+    }
+
+    #[test]
+    fn a_saved_command_is_written_as_run_and_its_name() {
+        let dev = Launch::Command { name: "dev".into() };
+        assert_eq!(dev.label(), "run:dev");
+        assert_eq!("run:dev".parse::<Launch>(), Ok(dev.clone()));
+        assert_eq!(
+            serde_json::to_value(&dev).unwrap(),
+            serde_json::json!({"kind": "command", "name": "dev"})
+        );
+        for text in ["run:", "run:npm run dev"] {
+            let err = text.parse::<Launch>().unwrap_err().to_string();
+            assert!(err.contains("command name"), "{text:?}: {err}");
+        }
+        assert!(matches!(
+            "run".parse::<Launch>(),
+            Err(BadLaunch::Unknown(_))
+        ));
+    }
+
+    #[test]
+    fn a_saved_command_runs_in_the_users_shell_in_the_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        let shell = tmp.path().join("zsh");
+        fs::write(&shell, "").unwrap();
+        let mut config = Config::default();
+        config.tui.shell = Some(shell.display().to_string());
+        let mut api = Workspace::new(tmp.path().to_path_buf());
+        api.commands.insert("dev".into(), "npm run dev".into());
+        config.workspaces.insert("api".into(), api);
+
+        let spec = |workspace: Option<&str>, name: &str| {
+            let launch = Launch::Command { name: name.into() };
+            session_spec(&paths, &config, tmp.path(), workspace, &launch)
+        };
+        let dev = spec(Some("api"), "dev").unwrap();
+        assert_eq!(dev.program, shell);
+        assert_eq!(dev.args, ["-c", "npm run dev"].map(OsString::from));
+        assert_eq!(dev.cwd, tmp.path());
+        assert!(
+            dev.env
+                .contains(&("CLIWS_WORKSPACE".to_owned(), "api".into()))
+        );
+
+        // It says so when the command was removed, and outside a workspace there are none.
+        let err = spec(Some("api"), "test").unwrap_err().to_string();
+        assert!(
+            err.contains(r#"workspace "api" has no command "test""#),
+            "{err}"
+        );
+        let err = spec(None, "dev").unwrap_err().to_string();
+        assert!(err.contains("run:dev is a command of a workspace"), "{err}");
     }
 
     #[test]

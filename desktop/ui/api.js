@@ -240,7 +240,7 @@ export const api = {
   filesUnsaved: (count) => invoke('files_unsaved', { count }),
 
   /**
-   * Start a session. `launch` is {kind:'shell'} or {kind:'tool', tool, profile}.
+   * Start a session. `launch` is {kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}.
    * `onOutput(Uint8Array)` receives everything the program prints, in order.
    * Resolves to the session id; rejects with an error string.
    */

@@ -35,8 +35,12 @@ A saved way to start one **tool**: config directory, start directory, arguments 
 _Avoid_: account, credentials
 
 **Launch**:
-What a **session** runs: a shell, a **tool**, or a tool with a **profile**. Written `shell`, `claude`, `claude:work`.
-_Avoid_: command, preset
+What a **session** runs: a shell, a **tool**, a tool with a **profile**, or a **saved command**. Written `shell`, `claude`, `claude:work`, `run:dev`.
+_Avoid_: command (that's one the user saved), preset
+
+**Saved command**:
+A command line that the user saved in one **workspace** under a name, such as `dev` for `npm run dev`. Its **session** ends when the line does. Text shown to users says "command".
+_Avoid_: script, task, macro
 
 **Session**:
 One real program running in a terminal inside CLI Workspaces, from its start until it exits or is closed. It always comes from a **launch** the user picked or saved.
