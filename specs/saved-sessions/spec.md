@@ -66,8 +66,8 @@ One list of the conversations your CLIs saved, newest first, with a title, the d
 
 ## Where it lives
 
-- `src/adapters/<tool>.rs`: `list_sessions` and `resume_spec`, with everything that is particular to one CLI.
-- `src/history/`: the common `SessionMeta`, reading the start and end of a file, order, filter.
+- `src/adapters/<tool>.rs`: `saved_sessions` and `resume_spec`, with everything that is particular to one CLI.
+- `src/history/`: the common `SavedSession`, reading the start and end of a file, order, filter.
 - `src/launcher.rs`: a launch that resumes. It isn't one of the launches a layout can save.
 - `desktop/src/api.rs` and `desktop/ui/`: a thin command, and the list (`pickDialog` in `prompts.js`).
 - No new key in `config.toml` or `state.json`.

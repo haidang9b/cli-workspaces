@@ -15,6 +15,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.5 (unreleased)
 
+- **Find a past conversation**: `cliws history` lists the sessions Claude Code
+  saved, the most recently used first, with title, age and folder on disk.
+  Add words to search titles, first prompts and paths, `--project .` for one
+  folder on disk, or `--json` for scripts. It only reads. The other CLIs, and resuming one
+  from here, come next. Guide: `docs/history.md`.
+
 ## 0.2.4 (2026-12-25)
 
 - **What you type stays where you clicked.** A file or terminal that was still

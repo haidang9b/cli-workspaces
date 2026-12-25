@@ -15,7 +15,7 @@ Guidance for Claude Code when working in this repository.
    **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
-4. **Session history** (planned): list the **saved sessions** of every CLI, search them, and resume one from a single place.
+4. **Session history** (in progress: `cliws history` lists Claude Code's): list the **saved sessions** of every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
@@ -114,8 +114,8 @@ cliws folder default-color [C|--none]       # color of folders without one of th
 cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
+cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; Claude Code's so far
 # planned
-cliws history [query] [--tool T] [--project DIR]   # M3
 cliws resume <session-id>             # M3
 cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
 ```
@@ -168,11 +168,14 @@ src/
                  # layout.rs: geometry shared by drawing and mouse hit-tests
                  # keys.rs: key/mouse -> xterm bytes, prefix key   form.rs: text input, menus, workspace form
                  # activity.rs: the waiting-for-input heuristic
-  history/       # (M3) tool session files -> common SessionMeta; search; resume
+  history/       # saved sessions. mod.rs: SavedSession (its title), list (order, read_all: several files at once), Filter,
+                 #   `cliws history`. ends.rs: only the start and end of a file. How a CLI saves them is in its adapter.
+                 #   Resuming comes with M3's next tickets
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
-                         #   workspaces, running-clis, configuration, safety, troubleshooting). Detail goes here.
+                         #   workspaces, files, review, running-clis, history, configuration, safety, troubleshooting).
+                         #   Detail goes here.
 GLOSSARY.md              # the project's own words, and which ones to avoid
 specs/                   # specs and tickets of features being built, decisions, test seams. Not in docs/: that ships
                          #   to users in the zip and the installer
@@ -231,8 +234,8 @@ pub trait Adapter {
     fn launch_spec(&self, profile: &Profile) -> LaunchSpec;         // program, args, env, cwd
     fn render_instructions(&self, shared: &str) -> FileEdit;        // for sync
     fn render_mcp(&self, servers: &[McpServer]) -> FileEdit;        // for sync
-    fn list_sessions(&self, paths: &Paths) -> Result<Vec<SessionMeta>>;
-    fn resume_spec(&self, session: &SessionMeta) -> LaunchSpec;
+    fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
+    fn resume_spec(&self, session: &SavedSession) -> LaunchSpec;
     fn idle_hint(&self, screen: &vt100::Screen) -> bool;           // "waiting for input?"
 }
 ```
@@ -256,9 +259,9 @@ These are undocumented internals that change between releases. Keep them inside 
 | Instructions file | ✅ `CLAUDE.md` | ❓ `AGENTS.md`, `.github/copilot-instructions.md` | ✅ `GEMINI.md` | ❓ `AGENTS.md` |
 | User settings | ✅ `~/.claude/settings.json` | ✅ `~/.copilot/settings.json`, `~/.copilot/config.json` (not plain JSON: may have comments) | ❓ `~/.gemini/settings.json` | ❓ `~/.codex/config.toml` |
 | User MCP servers | ❓ `~/.claude.json` `mcpServers`; project `.mcp.json` | ❓ `~/.copilot/mcp-config.json` | ❓ `mcpServers` in settings.json | ❓ `[mcp_servers.<name>]` in config.toml |
-| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` | ❓ unknown | ❓ unknown | ❓ `CODEX_HOME` |
+| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ unknown | ❓ unknown | ❓ `CODEX_HOME` |
 | API-key env (refused in profiles, never stored) | ❓ `ANTHROPIC_API_KEY` | ❓ `GH_TOKEN` / `GITHUB_TOKEN` | ❓ `GEMINI_API_KEY` | ❓ `OPENAI_API_KEY` |
-| Session files | ✅ `~/.claude/projects/<cwd with \ : / replaced by ->/<uuid>.jsonl` | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` + `workspace.yaml`; also `~/.copilot/session-store.db` | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time><id>.jsonl` there (what is in them ❓) | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
+| Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` + `workspace.yaml`; also `~/.copilot/session-store.db` | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time><id>.jsonl` there (what is in them ❓) | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
 | Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (per project, by index, not id) | ❓ `codex resume <id>` |
 
 Never open `session-store.db` (or any tool's database) for writing, and open it read-only only if the tool isn't holding a lock. Prefer the plain files.
@@ -405,7 +408,7 @@ The exes aren't code-signed.
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `windows-sys` (console mode, the Recycle Bin), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 
@@ -434,6 +437,6 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M2.6 Review panel** (done): `git/` and the desktop review panel: changes with line comments and "Copy review", commit graph and history, stage / commit / discard / push / pull, worktrees. Not in the CLI or TUI yet. Left out on purpose: sending comments to a session, AI commit messages, creating pull requests (they'd need to drive a CLI or call an API).
 - **M2.7 Files** (done): `files/` and the desktop Files view: tree, search, editor, viewers. Spec: `specs/files/spec.md`. Not in the CLI or TUI. Left out on purpose: anything that runs a file, goes online or types into a session (format on save, notebook kernels, remote pictures, "send to CLI"), and language servers.
 - **M2.8 Git operations** (done): branches (from the status bar too), stash, merge / rebase / cherry-pick / revert with conflicts, blocks and lines, undo, sync, tags, remotes. Spec: `specs/git-operations/spec.md`. Not in the CLI or TUI. Left out on purpose: force push, amend, `branch -D`, fetching on a timer, cloning.
-- **M3 Session history**: adapters list saved sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a **Resume…** list (desktop and TUI) that opens the resumed session in a new tab. No index on disk. Spec: `specs/saved-sessions/spec.md`.
+- **M3 Session history**: adapters list saved sessions as `SavedSession` (tool, directory, last used, title, first prompt, id), plus `history <query>`, `resume <id>`, and a **Resume…** list (desktop and TUI) that opens the resumed session in a new tab. No index on disk. Spec: `specs/saved-sessions/spec.md`.
 - **M3.1-M3.6** (draft specs with tickets, each still to be settled with the user), in this order: reopen the last tabs on a click (`specs/reopen-tabs/`), notice a waiting session from outside the window (`specs/attention/`), copy the files git ignores into a new worktree (`specs/worktree-files/`), one box to jump to a tab, workspace or file (`specs/jump/`), search the output and open the paths in it (`specs/terminal-find/`), saved commands as panes (`specs/saved-commands/`). Left out on purpose: a background process that keeps programs alive after the window closes, reading usage limits with a CLI's login, hooks in a CLI's settings.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

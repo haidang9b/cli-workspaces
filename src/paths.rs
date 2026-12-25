@@ -116,10 +116,16 @@ pub fn comparable(path: &Path) -> PathBuf {
         .canonicalize()
         .map(strip_verbatim)
         .unwrap_or_else(|_| path.to_owned());
+    comparable_as_is(&path)
+}
+
+/// The same without looking at the disk: for a path that may be on a drive or
+/// a server that isn't there, which can take long to answer.
+pub fn comparable_as_is(path: &Path) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(path.to_string_lossy().replace('/', "\\").to_lowercase())
     } else {
-        path
+        path.to_owned()
     }
 }
 

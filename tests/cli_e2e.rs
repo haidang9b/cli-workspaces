@@ -38,6 +38,10 @@ impl Home {
             .args(args)
             .current_dir(self.path("projects"))
             .env("CLIWS_HOME", self.path("cliws-home"))
+            .env("CLIWS_LOG", "debug")
+            // On Windows the home dir can't be moved, but Claude Code's can:
+            // no test sees the user's own sessions.
+            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
             .env("PATH", std::env::join_paths(search).unwrap())
             .output()
             .expect("start cliws");
@@ -65,6 +69,24 @@ impl Home {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    /// A conversation as Claude Code saves it, about `prompt`, in `projects/<dir>`.
+    fn saved_session(&self, id: &str, dir: &str, prompt: &str, title: &str, day: u32) -> PathBuf {
+        let project = self.path("claude/projects").join(dir);
+        std::fs::create_dir_all(&project).unwrap();
+        let cwd = self.path("projects").join(dir);
+        let lines = [
+            serde_json::json!({
+                "type": "user", "entrypoint": "cli", "cwd": cwd, "sessionId": id,
+                "timestamp": format!("2026-03-{day:02}T10:00:00.000Z"),
+                "message": { "role": "user", "content": prompt },
+            }),
+            serde_json::json!({ "type": "ai-title", "aiTitle": title, "sessionId": id }),
+        ];
+        let file = project.join(format!("{id}.jsonl"));
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
     }
 
     fn config(&self) -> String {
@@ -229,6 +251,149 @@ fn a_secret_is_refused_and_written_nowhere() {
     }
     assert!(!home.config().contains("work"), "{}", home.config());
     assert!(!home.everything_written().contains(secret));
+}
+
+#[test]
+fn saved_sessions_are_listed_and_narrowed_down() {
+    let home = Home::new();
+    assert!(
+        home.cliws(&["history"])
+            .ok()
+            .out
+            .contains("No saved sessions")
+    );
+
+    let ids = ["11111111-aaaa", "22222222-bbbb", "33333333-cccc"];
+    let files = [
+        home.saved_session(ids[0], "api", "the login fails", "Fix the login", 1),
+        home.saved_session(
+            ids[1],
+            "docs",
+            "translate the login page",
+            "Trang Đà Nẵng",
+            3,
+        ),
+        home.saved_session(ids[2], "api", "speed it up", "Faster start", 2),
+    ];
+    // A file cut off in the middle of a line, and one that can't be read at all.
+    let half = "{\"type\":\"user\",\"message\":{\"content\":\"half a sec";
+    let text = std::fs::read_to_string(&files[2]).unwrap();
+    std::fs::write(&files[2], format!("not json either\n{text}{half}")).unwrap();
+    std::fs::create_dir(files[0].with_file_name("unreadable.jsonl")).unwrap();
+    std::fs::write(home.path("claude/projects/stray.txt"), "a stray login").unwrap();
+    // One is still being written to, as by a CLI that runs.
+    let _running = std::fs::File::options()
+        .append(true)
+        .open(&files[0])
+        .unwrap();
+    let there = everything_in(&home.path("claude"));
+    let before = files.each_ref().map(|file| {
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (std::fs::read(file).unwrap(), modified)
+    });
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["claude", "22222222", "Trang Đà Nẵng", "docs"],
+        ["claude", "33333333", "Faster start", "api"],
+        ["claude", "11111111", "Fix the login", "api"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    assert!(list.trim_end().ends_with("3 saved sessions."), "{list}");
+
+    // Words of the title, the first prompt or the directory, in any order.
+    let titles = |args: &[&str]| {
+        let mut all = vec!["history", "--json"];
+        all.extend(args);
+        let out = home.cliws(&all).ok().out;
+        let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let sessions = listing["saved_sessions"].as_array().unwrap().clone();
+        let titles: Vec<String> = sessions
+            .iter()
+            .map(|session| session["title"].as_str().unwrap().to_owned())
+            .collect();
+        (listing["total"].as_u64().unwrap(), titles)
+    };
+    let out = home.cliws(&["history", "--json", "nang"]).ok().out;
+    let listing: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let expected = serde_json::json!({
+        "total": 1,
+        "saved_sessions": [{
+            "tool": "claude",
+            "id": "22222222-bbbb",
+            "title": "Trang Đà Nẵng",
+            "dir": home.path("projects").join("docs"),
+            "used": 1_772_532_000,
+        }],
+    });
+    assert_eq!(listing, expected);
+    let (login, danang) = ("Fix the login".to_owned(), "Trang Đà Nẵng".to_owned());
+    assert_eq!(titles(&["LOGIN"]), (2, vec![danang.clone(), login.clone()]));
+    assert_eq!(titles(&["da", "nang"]), (1, vec![danang.clone()]));
+    assert_eq!(titles(&["login", "--project", "api"]), (1, vec![login]));
+    assert_eq!(
+        titles(&["--limit", "1", "--tool", "claude"]),
+        (3, vec![danang])
+    );
+    assert_eq!(titles(&["nothing like it"]), (0, vec![]));
+    let one = home.cliws(&["history", "--limit", "1"]).ok().out;
+    assert!(one.contains("1 of 3 saved sessions"), "{one}");
+    home.cliws(&["history", "--tool", "gemini"])
+        .refused("can't list the saved sessions of Gemini CLI yet");
+
+    // Claude Code's files are as they were, and what they say is in none of ours.
+    for (file, (bytes, modified)) in files.iter().zip(&before) {
+        assert_eq!(&std::fs::read(file).unwrap(), bytes);
+        assert_eq!(&file.metadata().unwrap().modified().unwrap(), modified);
+    }
+    assert_eq!(everything_in(&home.path("claude")), there);
+    let written = home.everything_written();
+    for skipped in ["unreadable.jsonl", "33333333-cccc.jsonl", "stray.txt"] {
+        assert!(written.contains(skipped), "no {skipped} in:\n{written}");
+    }
+    assert!(
+        !written.contains("22222222-bbbb"),
+        "nothing was wrong with it"
+    );
+    for text in ["login", "Faster", "speed it up", "half a sec", "not json"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
+    }
+}
+
+#[test]
+fn the_newest_20_saved_sessions_are_shown() {
+    let home = Home::new();
+    for day in 1..=21 {
+        home.saved_session(&format!("{day:08}"), "api", "hello", "Greeting", day);
+    }
+    let list = home.cliws(&["history"]).ok().out;
+    assert!(list.starts_with("claude  00000021  "), "{list}");
+    assert!(
+        list.contains("00000002") && !list.contains("00000001"),
+        "{list}"
+    );
+    assert!(list.contains("20 of 21 saved sessions"), "{list}");
+}
+
+/// The paths of all there is in a directory.
+fn everything_in(dir: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        all.push(entry.path());
+        all.extend(everything_in(&entry.path()));
+    }
+    all.sort();
+    all
 }
 
 #[test]

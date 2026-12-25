@@ -10,10 +10,11 @@ mod copilot;
 mod gemini;
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::history::SavedSession;
 use crate::paths::Paths;
 
 #[derive(
@@ -116,6 +117,17 @@ pub trait Adapter: Send + Sync {
     /// Files that hold, or may hold, its login: how their names start, in
     /// lower case. Known only to be refused: nothing here ever reads one.
     fn login_files(&self) -> &'static [&'static str];
+
+    /// The saved sessions in one of its config dirs, in no particular order.
+    /// Read-only. What can't be read or isn't understood is left out.
+    fn saved_sessions(&self, _config_dir: &Path) -> Vec<SavedSession> {
+        Vec::new()
+    }
+
+    /// Whether `saved_sessions` knows how this tool saves them.
+    fn lists_saved_sessions(&self) -> bool {
+        false
+    }
 }
 
 /// Every supported tool, in display order.

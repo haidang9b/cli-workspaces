@@ -13,6 +13,7 @@ pub mod doctor;
 pub mod files;
 pub mod folders;
 pub mod git;
+pub mod history;
 pub mod icon;
 pub mod launcher;
 pub mod layout;

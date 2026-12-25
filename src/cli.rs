@@ -1,5 +1,5 @@
 //! Command-line interface. Only commands that actually work are listed here;
-//! later milestones add the TUI, `history`, `resume` and `sync`.
+//! later milestones add `resume` and `sync`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -47,9 +47,31 @@ pub enum Command {
     /// Folders that group your workspaces, such as work/ and learning/ (nested ok)
     #[command(subcommand)]
     Folder(FolderCommand),
+    /// List the conversations your CLIs saved, the most recently used first
+    /// (Claude Code's for now)
+    History(HistoryArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
     Config(ConfigCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    /// Only those with all these words in their title, first prompt or folder on disk
+    pub query: Vec<String>,
+    /// Only this CLI's
+    #[arg(long, value_enum)]
+    pub tool: Option<ToolId>,
+    /// Only those of this folder on disk, or of one inside it
+    #[arg(long, value_name = "DIR")]
+    pub project: Option<PathBuf>,
+    /// How many to show at most
+    #[arg(short = 'n', long, value_name = "N", default_value_t = 20,
+          value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: u32,
+    /// Print them as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

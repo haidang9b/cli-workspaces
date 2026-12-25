@@ -19,5 +19,6 @@ Conversations of a profile with its own config directory, such as `claude:work`,
 
 ## Notes
 
-- `CLAUDE_CONFIG_DIR` is still ❓ in Tool facts: verify it first.
+- `CLAUDE_CONFIG_DIR`: Claude Code's docs say settings and sessions move there. Not tried on this machine, so still ❓ in Tool facts.
+- `history::usual_dir` picks the config directory (the user's own `CLAUDE_CONFIG_DIR`, else `~/.claude`); the profiles' come next to it. `docs/history.md` says they aren't listed yet.
 - `Profile::tool_dirs` in `src/config.rs` already knows both ways a profile sets the directory.

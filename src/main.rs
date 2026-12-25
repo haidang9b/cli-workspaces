@@ -9,7 +9,7 @@ use cli_workspaces::cli::{
 use cli_workspaces::paths::Paths;
 use cli_workspaces::profiles::{self, AddOptions};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
-use cli_workspaces::{detect, doctor, folders, launcher, logging};
+use cli_workspaces::{detect, doctor, folders, history, launcher, logging};
 
 fn main() {
     quiet_on_closed_stdout();
@@ -156,6 +156,16 @@ fn real_main() -> Result<i32> {
                 folders::default_color(&paths, color, none)?;
             }
         },
+        Command::History(args) => history::cmd(
+            &paths,
+            &history::Options {
+                query: args.query.join(" "),
+                tool: args.tool,
+                project: args.project,
+                limit: args.limit as usize,
+                json: args.json,
+            },
+        )?,
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
     Ok(0)

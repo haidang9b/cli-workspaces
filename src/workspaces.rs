@@ -28,7 +28,7 @@ use crate::launcher::{self, Launch};
 use crate::layout::Layout;
 use crate::paths::{self, Paths};
 use crate::state::{self, State};
-use crate::term;
+use crate::term::{self, pad};
 
 /// `ws list [FOLDER]`: the workspace tree (or one folder of it), with each
 /// workspace's repository and git status.
@@ -257,12 +257,6 @@ pub fn colors() {
         }
     }
     println!("\nOr any #RRGGBB, e.g. --color \"#1E90FF\".");
-}
-
-/// `text` followed by spaces up to `target` screen cells. `width` is the
-/// width of `text` as shown, which excludes any color codes in it.
-fn pad(text: &str, width: usize, target: usize) -> String {
-    format!("{text}{}", " ".repeat(target.saturating_sub(width)))
 }
 
 /// Icon and name in the workspace's color.

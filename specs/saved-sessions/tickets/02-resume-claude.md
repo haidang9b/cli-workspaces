@@ -20,4 +20,6 @@ Covers: B9, B10, B11
 
 ## Notes
 
-- `claude --resume <id>` is ✅ in Tool facts. To check: whether it finds a session from another directory, or only from its own.
+- `claude --resume <id>` is ✅ in Tool facts. Its docs (code.claude.com/docs/en/sessions): it works from any directory, looks in the current project first, and says the id isn't found when two projects have a copy. If the session's own worktree is gone, it goes on in the current directory.
+- `SavedSession` has the full id, the directory and `used`. `used` is the last message, not the file's date, which is what B11 needs: `Ends::modified`.
+- 7 of the 171 sessions listed here belong to a directory that is gone (B10).

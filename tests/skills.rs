@@ -90,8 +90,13 @@ fn every_skill_is_named_after_its_directory_and_says_when_to_use_it() {
 fn links_lead_somewhere() {
     let mut files = vec![root().join("GLOSSARY.md")];
     let mut dirs = vec![root().join(".claude"), root().join("specs")];
+    // Where Claude Code puts other checkouts of this repository, builds and all.
+    let worktrees = root().join(".claude/worktrees");
     while let Some(dir) = dirs.pop() {
         for path in entries(&dir) {
+            if path == worktrees {
+                continue;
+            }
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|ext| ext == "md") {

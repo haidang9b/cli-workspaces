@@ -17,6 +17,7 @@ use crate::color::Rgb;
 use crate::config::folder_name;
 use crate::folders::{self, TreeRow};
 use crate::state;
+use crate::term::truncate;
 
 use super::activity::Activity;
 use super::app::{App, Confirm, Focus, Popup, Tab, Tone};
@@ -69,26 +70,8 @@ fn tone_color(tone: Tone) -> Color {
     }
 }
 
-/// `text` cut to `max` screen cells, ending in "…" if it was cut.
 /// Screen cells a tab's name may take; longer names end in "…".
 const TAB_TITLE_MAX: usize = 36;
-
-fn truncate(text: &str, max: usize) -> String {
-    if text.width() <= max {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for c in text.chars() {
-        if out.width() + c.to_string().width() + 1 > max {
-            break;
-        }
-        out.push(c);
-    }
-    if max > 0 {
-        out.push('…');
-    }
-    out
-}
 
 /// `text` cut from the left to `max` cells: "…ning\bash-workspace".
 fn truncate_left(text: &str, max: usize) -> String {
@@ -1277,10 +1260,7 @@ mod tests {
 
     #[test]
     fn truncation_by_screen_width() {
-        assert_eq!(truncate("workspace", 5), "work…");
-        assert_eq!(truncate("🚀🚀🚀", 4), "🚀…");
         assert_eq!(truncate_left(r"D:\Learning\bash", 8), "…ng\\bash");
-        assert_eq!(truncate("ok", 5), "ok");
     }
 
     #[test]
