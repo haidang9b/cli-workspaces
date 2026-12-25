@@ -55,6 +55,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   starts to while you're elsewhere: once, until you've looked at it. The flash
   can be turned off in Settings. Only the number shows there, never what a
   session says.
+- **Write your instructions once: config sync.** `cliws sync --init` makes a
+  file for what your CLI should know in every project. `cliws sync` shows what
+  would change in Claude Code's own `CLAUDE.md`, and `cliws sync --apply`
+  writes it, after a backup. The text you wrote there yourself stays exactly as
+  it is. The other CLIs and MCP servers come next. Guide:
+  `docs/config-sync.md`.
 - Fixed: `cliws profile add --env` without a name (`--env <value>`) repeated the
   whole value in its error message, and that could be a token.
 - Fixed: in a repository where git takes more than three seconds, the review

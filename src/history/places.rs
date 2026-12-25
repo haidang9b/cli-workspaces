@@ -65,18 +65,11 @@ pub(super) fn places(paths: &Paths, config: &Config, adapter: &dyn Adapter) -> V
 
 /// The one it uses when it's started without a profile.
 fn usual(paths: &Paths, adapter: &dyn Adapter) -> Place {
-    let own = paths
-        .tool_dirs
-        .iter()
-        .find(|(tool, _)| *tool == adapter.id())
-        .map(|(_, dir)| dir.clone());
     Place {
-        dir: own
-            .clone()
-            .unwrap_or_else(|| paths.in_home(adapter.config_dir_name())),
+        dir: paths.tool_config_dir(adapter),
         starts: vec![Start {
             profile: None,
-            config_dir: own,
+            config_dir: paths.tool_dir_from_env(adapter.id()).map(Path::to_owned),
         }],
     }
 }

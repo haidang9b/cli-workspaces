@@ -42,6 +42,7 @@ impl Home {
             env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
             env("COPILOT_HOME", self.path("copilot").into()),
             env("GEMINI_CLI_HOME", self.path("gemini").into()),
+            env("CODEX_HOME", self.path("codex").into()),
         ]
     }
 
@@ -1092,6 +1093,107 @@ fn a_layout_with_a_command_from_saving_it_to_removing_it() {
 
     set(&["--no-layout", "--no-command", "dev"]).ok();
     assert_eq!(home.config(), without);
+}
+
+#[test]
+fn instructions_from_the_shared_file_to_claude_codes_own() {
+    let home = Home::new();
+    home.stub("claude");
+    let text = |file: &Path| std::fs::read_to_string(file).unwrap();
+    let own = "# Mine\r\n\r\nThe staging key is ghp_hunter2hunter2.\r\n";
+    let claude_md = home.path("claude/CLAUDE.md");
+    std::fs::create_dir_all(home.path("claude")).unwrap();
+    std::fs::write(&claude_md, own).unwrap();
+    std::fs::write(home.path("claude/.claude.json"), "{\"state\": 1}").unwrap();
+
+    let ran = home.cliws(&["sync"]).ok();
+    assert!(ran.out.contains("cliws sync --init"), "{}", ran.out);
+
+    // Make the shared file. A second time leaves it as it is.
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    let ran = home.cliws(&["sync", "--init"]).ok();
+    assert_same_dir(&ran.line("Made "), &shared);
+    assert_eq!(text(&shared), "");
+    std::fs::write(&shared, "Be brief.\nUse tabs.\n").unwrap();
+    home.cliws(&["sync", "--init"]).ok();
+    assert_eq!(text(&shared), "Be brief.\nUse tabs.\n");
+
+    // Look first: nothing is written, and the user's own lines aren't shown.
+    let ran = home.cliws(&["sync"]).ok().started_nothing();
+    for part in [
+        "Claude Code",
+        "CLAUDE.md",
+        "+ Use tabs.",
+        "cliws sync --apply",
+    ] {
+        assert!(ran.out.contains(part), "no {part:?} in:\n{}", ran.out);
+    }
+    assert!(
+        !ran.out.contains("Mine") && !ran.out.contains("ghp_"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(text(&claude_md), own);
+    assert!(!home.path("cliws-home/data/backups").exists());
+
+    // Before anything is written: it's the file in here, not the real one.
+    assert_same_dir(&ran.line("Claude Code: "), &claude_md);
+
+    let ran = home.cliws(&["sync", "--apply"]).ok().started_nothing();
+    assert_eq!(
+        text(&claude_md),
+        format!(
+            "<!-- cliws:begin -->\r\nBe brief.\r\nUse tabs.\r\n<!-- cliws:end -->\r\n\r\n{own}"
+        )
+    );
+    let backup = PathBuf::from(ran.line("Backup: "));
+    assert_eq!(text(&backup.join("claude/CLAUDE.md")), own);
+
+    // Nothing left to do.
+    for args in [&["sync"][..], &["sync", "--apply"]] {
+        let ran = home.cliws(args).ok();
+        assert!(ran.out.contains("up to date"), "{}", ran.out);
+    }
+    let backups = || everything_in(&home.path("cliws-home/data/backups")).len();
+    let before = backups();
+
+    std::fs::write(&shared, "Be brief.\nUse spaces.\n").unwrap();
+    let ran = home.cliws(&["sync"]).ok();
+    assert!(ran.out.contains("- Use tabs.") && ran.out.contains("+ Use spaces."));
+    assert!(!ran.out.contains("Be brief."), "{}", ran.out);
+    home.cliws(&["sync", "--apply"]).ok();
+    assert!(text(&claude_md).ends_with(own) && text(&claude_md).contains("Use spaces."));
+    assert!(backups() > before);
+
+    // A key in the shared file stops it.
+    let now = text(&claude_md);
+    std::fs::write(&shared, "Be brief.\nUse sk-ant-hunter2hunter2.\n").unwrap();
+    for args in [&["sync"][..], &["sync", "--apply"]] {
+        let ran = home.cliws(args).refused("instructions.md, line 2");
+        assert!(!ran.err.contains("hunter2"), "{}", ran.err);
+    }
+    assert_eq!(text(&claude_md), now);
+    assert_eq!(text(&home.path("claude/.claude.json")), "{\"state\": 1}");
+}
+
+#[test]
+fn config_sync_writes_also_when_nobody_reads_its_output() {
+    // `cliws sync --apply | head -1`
+    use std::process::Stdio;
+    let home = Home::new();
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "Be brief.\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cliws"))
+        .args(["sync", "--apply"])
+        .envs(home.env())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let written = std::fs::read_to_string(home.path("claude/CLAUDE.md")).unwrap();
+    assert!(written.contains("Be brief."), "{written}");
 }
 
 #[test]

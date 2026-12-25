@@ -44,8 +44,8 @@ A CLI's own environment variable for its config directory, such as `CODEX_HOME`,
 
 ### `cliws sync`
 
-- **B12.** `cliws sync` shows, for each CLI and file, the lines that would be added and taken out, and writes nothing. It shows only what is or was config sync's own. Other lines of those files, which may hold a key, are never shown.
-- **B13.** `cliws sync --apply` first copies each file it will change to `backups/<time>/<tool>/` in the data directory, then writes it, and says where the backup is. If the copy fails, that file isn't written. The backups of the last 10 runs are kept.
+- **B12.** `cliws sync` shows, for each CLI and file, the lines that would be added and taken out, and writes nothing. It shows only what is or was config sync's own. Other lines of those files, which may hold a key, are never shown. Neither is a line of the shared part that goes away and looks like it has a key: the user may have typed it there.
+- **B13.** `cliws sync --apply` first copies each file it will change to `backups/<time>/<tool>/` in the data directory, then writes it, and says where the backup is. If the copy fails, that file isn't written. If the writing itself fails, the message says where the copy is. The backups of the last 10 runs are kept.
 - **B14.** A file that changed after it was compared isn't written; the output says to run it again. A file that is a link stays one, and what it leads to is changed.
 - **B15.** A CLI that isn't installed is skipped, in one line. `--tool <cli>` does only that one, also when it isn't installed.
 - **B16.** `--profile <name>` does only that profile's CLI, in that profile's config directory. Without it, no profile's own directory is touched, and the output names those it left out. A profile that has no config directory of its own is refused, with the reason, and so is `--profile` together with `--tool`. For Claude Code the commands then start with `cliws run claude --profile <name> --`.

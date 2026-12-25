@@ -16,7 +16,7 @@ Guidance for Claude Code when working in this repository.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, a CLI with a profile, or a saved command), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (in progress: `cliws history` lists Claude Code's, Gemini CLI's and Copilot CLI's; `cliws resume`, or **Resume…** in the desktop window, goes on with one, not with Copilot's yet): list the **saved sessions** of every CLI, search them, and resume one from a single place.
-5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
+5. **Config sync** (in progress: `cliws sync` writes the instructions for Claude Code): the user's shared files, one for instructions and one for MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
 CLI Workspaces **manages** the real CLIs. It does **not** re-implement or replace any of them.
@@ -117,8 +117,9 @@ cliws tui                             # the terminal manager inside this termina
 cliws                                 # (no command) opens the desktop window, cliws-app
 cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; all but Codex CLI's so far
 cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
+cliws sync [--init] [--apply]         # config sync: the shared instructions into Claude Code's CLAUDE.md. Shows the changes, writes only with --apply
 # planned
-cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
+cliws sync [--tool T] [--profile P]   # M4: the other CLIs, MCP servers, a profile's config directory
 ```
 
 ## Architecture
@@ -184,10 +185,12 @@ src/
                  #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
                  #   page.rs: what a Resume… list shows, in the window and the TUI
                  #   (`resume_session_spec` for a tab)
-  sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
+  sync/          # config sync. mod.rs: plan (compare, write nothing) and apply, `cliws sync`. shared.rs: the user's shared
+                 #   files, refused with a key in them (secrets.rs). markdown.rs: the shared part of an instructions file.
+                 #   compare.rs: which lines to show. backup.rs: a copy of each file first, the last 10 runs kept
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
-                         #   workspaces, files, review, running-clis, history, configuration, safety, troubleshooting).
+                         #   workspaces, files, review, running-clis, history, config-sync, configuration, safety, troubleshooting).
                          #   Detail goes here.
 GLOSSARY.md              # the project's own words, and which ones to avoid
 specs/                   # specs and tickets of features being built, decisions, test seams. Not in docs/: that ships
@@ -244,8 +247,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
 ```
 
 The app's own files (via `directories::BaseDirs`):
-- Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). Later the sync sources go in `...\cli-workspaces\shared\`.
-- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `logs/`, and later `backups/` and the history index.
+- Config: `%APPDATA%\cli-workspaces\config.toml` (profiles, workspaces). `shared\instructions.md` next to it is what config sync writes into the tools' own files.
+- Data: `%LOCALAPPDATA%\cli-workspaces\` holds `state.json` (recent workspaces, the window's tabs), `logs/` and `backups/` (what config sync changed, as it was before).
 - `CLIWS_HOME=<dir>` moves both under `<dir>\config` and `<dir>\data`. Use it to try things without touching the real config.
 
 ### The Adapter trait
@@ -257,7 +260,7 @@ pub trait Adapter {
     fn id(&self) -> ToolId;
     fn detect(&self, paths: &Paths) -> Option<Installed>;          // resolved binary + version
     fn launch_spec(&self, profile: &Profile) -> LaunchSpec;         // program, args, env, cwd
-    fn render_instructions(&self, shared: &str) -> FileEdit;        // for sync
+    fn instructions_file(&self) -> Option<&'static str>;           // in its config dir; config sync writes its part there
     fn render_mcp(&self, servers: &[McpServer]) -> FileEdit;        // for sync
     fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>>;  // arguments; None: it can't
@@ -470,4 +473,4 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M2.8 Git operations** (done): branches (from the status bar too), stash, merge / rebase / cherry-pick / revert with conflicts, blocks and lines, undo, sync, tags, remotes. Spec: `specs/git-operations/spec.md`. Not in the CLI or TUI. Left out on purpose: force push, amend, `branch -D`, fetching on a timer, cloning.
 - **M3 Session history**: adapters list saved sessions as `SavedSession` (tool, directory, last used, title, first prompt, id), plus `history <query>`, `resume <id>`, and a **Resume…** list (desktop and TUI) that opens the resumed session in a new tab. No index on disk. Spec: `specs/saved-sessions/spec.md`.
 - **M3.1-M3.6** (agreed specs with tickets; `/next` shows how far each is): reopen the last tabs on a click (`specs/reopen-tabs/`), notice a waiting session from outside the window (`specs/attention/`), copy the files git ignores into a new worktree (`specs/worktree-files/`), one box to jump to a tab, workspace or file (`specs/jump/`), search the output and open the paths in it (`specs/terminal-find/`), saved commands as panes (`specs/saved-commands/`). Left out on purpose: a background process that keeps programs alive after the window closes, reading usage limits with a CLI's login, hooks in a CLI's settings.
-- **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.
+- **M4 Config sync** (in progress): `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`. Claude Code's MCP servers are in `~/.claude.json`, which is never opened, so for those the user gets commands to run. Spec: `specs/config-sync/spec.md`.

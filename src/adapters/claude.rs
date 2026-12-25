@@ -40,6 +40,10 @@ impl Adapter for Claude {
         ".claude"
     }
 
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("CLAUDE.md")
+    }
+
     /// `.claude.json` can hold an API key, and so can its backups.
     fn login_files(&self) -> &'static [&'static str] {
         &[".credentials.json", ".claude.json"]

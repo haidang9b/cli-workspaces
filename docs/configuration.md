@@ -6,6 +6,8 @@
 |---|---|
 | Config: profiles and workspaces | `%APPDATA%\cli-workspaces\config.toml` (`cliws config path` prints it) |
 | Recently used workspaces, recently opened folders, and the window's tabs, to [reopen them](desktop-window.md#reopening-the-tabs-of-last-time) | `%LOCALAPPDATA%\cli-workspaces\state.json` |
+| [Config sync](config-sync.md): the instructions you write once | `%APPDATA%\cli-workspaces\shared\instructions.md` |
+| Copies of the files config sync changed (the last 10 runs) | `%LOCALAPPDATA%\cli-workspaces\backups\` |
 | Logs (7 days kept) | `%LOCALAPPDATA%\cli-workspaces\logs\` |
 
 `config.toml` is safe to edit by hand; CLI Workspaces keeps your comments and layout when it saves:

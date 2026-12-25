@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::adapters::{self, ToolId};
+use crate::adapters::{self, Adapter, ToolId};
 
 const APP: &str = "cli-workspaces";
 
@@ -79,6 +79,29 @@ impl Paths {
     /// Machine-written state, such as when each workspace was last used.
     pub fn state_file(&self) -> PathBuf {
         self.data_dir.join("state.json")
+    }
+
+    /// The shared files: what config sync writes into every CLI's own.
+    pub fn shared_dir(&self) -> PathBuf {
+        self.config_dir.join("shared")
+    }
+
+    /// Copies of the files config sync changed, as they were before.
+    pub fn backups_dir(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+
+    /// The config dir that the user's own env var gives a tool, if it's set.
+    pub fn tool_dir_from_env(&self, tool: ToolId) -> Option<&Path> {
+        let mut dirs = self.tool_dirs.iter();
+        dirs.find(|(of, _)| *of == tool).map(|(_, dir)| &**dir)
+    }
+
+    /// The config dir a tool uses when no profile says otherwise: the one its
+    /// own env var names, or the one in the home dir.
+    pub fn tool_config_dir(&self, adapter: &dyn Adapter) -> PathBuf {
+        self.tool_dir_from_env(adapter.id())
+            .map_or_else(|| self.in_home(adapter.config_dir_name()), Path::to_owned)
     }
 
     /// A path under the home dir, written with `/` separators: `in_home(".claude/settings.json")`.

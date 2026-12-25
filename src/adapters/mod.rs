@@ -151,6 +151,12 @@ pub trait Adapter: Send + Sync {
     /// The name of its config dir in the home dir, e.g. `.claude`.
     fn config_dir_name(&self) -> &'static str;
 
+    /// The file in its config dir with the user's instructions for all projects.
+    /// Config sync writes its shared part there.
+    fn instructions_file(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Files that hold, or may hold, its login: how their names start, in
     /// lower case. Known only to be refused: nothing here ever reads one.
     fn login_files(&self) -> &'static [&'static str];
@@ -236,6 +242,21 @@ mod tests {
                 assert_eq!(*name, name.to_lowercase(), "names are compared that way");
             }
         }
+    }
+
+    #[test]
+    fn config_sync_never_writes_a_file_that_may_hold_a_login() {
+        let written: Vec<_> = all()
+            .iter()
+            .filter_map(|adapter| {
+                let file = adapter.instructions_file()?;
+                let is_login = |login: &&str| file.to_lowercase().starts_with(*login);
+                assert!(!adapter.login_files().iter().any(is_login), "{file}");
+                assert!(file.ends_with(".md"), "{file}");
+                Some((adapter.id(), file))
+            })
+            .collect();
+        assert_eq!(written, [(ToolId::Claude, "CLAUDE.md")]);
     }
 
     #[test]

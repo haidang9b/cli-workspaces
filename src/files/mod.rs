@@ -173,7 +173,7 @@ fn io(path: &str) -> impl FnOnce(std::io::Error) -> FilesError {
 }
 
 #[cfg(test)]
-mod testing {
+pub(crate) mod testing {
     use std::path::{Path, PathBuf};
 
     use super::Root;
