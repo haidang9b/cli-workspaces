@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { git, justDrawn, openText, waitForDocument, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const MIDDLE = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'].join('\n');
 const text = (first, last) => `${first}\n${MIDDLE}\n${last}\n`;
@@ -91,7 +92,7 @@ const gone = (window, selector) =>
   window.waitFor(`no ${selector}`, (selector) => ![...document.querySelectorAll(selector)].some((node) => node.getClientRects().length), selector);
 
 // Each has its own window and directory, so they can run at the same time.
-describe('Git', { concurrency: 4 }, () => {
+describe('Git', { concurrency: WINDOWS }, () => {
   test('switch branches from the status bar, with changes in the way, then make, rename and delete one', async () => {
     await inRepository({}, async (window, project) => {
       identify(project.git);

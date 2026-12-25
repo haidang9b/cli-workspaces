@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { git, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 // The app's git, like ours, goes without the settings of the person running the tests.
 process.env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -70,7 +71,7 @@ const status = (window, text) =>
   window.waitFor(`the status ${text}`, (text) => document.querySelector('.status-message')?.textContent.includes(text), text);
 
 // Each has its own window and directory, so they can run at the same time.
-describe('Worktrees', { concurrency: 3 }, () => {
+describe('Worktrees', { concurrency: WINDOWS }, () => {
   test('a new worktree gets its own .env, unless you leave the files out', async () => {
     await withProject({ files: FILES, uncommitted: IGNORED, shell: false }, async (window, project) => {
       const inNew = (worktree, name) => readFile(path.join(`${project.dir}-worktrees`, worktree, name), 'utf8').catch(() => null);

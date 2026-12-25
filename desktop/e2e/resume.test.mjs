@@ -7,6 +7,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const LOGIN = '0a000000-0000-4000-8000-000000000001';
 const DANANG = '0a000000-0000-4000-8000-000000000002';
@@ -182,7 +183,7 @@ async function everythingWritten(home) {
   return Promise.all(files.map((file) => readFile(path.join(file.parentPath, file.name), 'utf8'))).then((all) => all.join('\n'));
 }
 
-describe('resume', { concurrency: 2 }, () => {
+describe('resume', { concurrency: WINDOWS }, () => {
   test('a saved session comes back in a tab, and Enter after it ended goes on with the same one', async () => {
     await withSaved(THREE, async (window, { home, dir, savedIn }) => {
       await resumeIn(window, 'shop');

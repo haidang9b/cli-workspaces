@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 /** Press the key in a terminal, and wait until the bar has the keyboard. */
 async function openBar(window) {
@@ -54,7 +55,7 @@ const marks = (window) =>
   );
 const barGone = (window) => window.waitFor('the find bar to go', () => !document.querySelector('.find-bar'));
 
-describe('Find in the output', { concurrency: 2 }, () => {
+describe('Find in the output', { concurrency: WINDOWS }, () => {
   test('a line that has scrolled away is found, and Enter goes from match to match', async () => {
     const errors = { 40: 'error: no such file', 120: 'Error: again', 250: 'error: and again', 490: 'error: the last one' };
     const log = Array.from({ length: 500 }, (_, i) => `line ${i + 1} ${errors[i + 1] ?? 'fine'}\n`).join('');

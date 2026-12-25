@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { waitForDocument, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const PRINT = process.platform === 'win32' ? 'type' : 'cat';
 const LINK = '.xterm-screen.xterm-cursor-pointer'; // xterm.js's own mark, next to the underline it draws
@@ -66,7 +67,7 @@ async function dismiss(window) {
 }
 const filesOpen = (window) => window.look(() => document.querySelector('.files-view').getClientRects().length > 0);
 
-describe('Output', { concurrency: 2 }, () => {
+describe('Output', { concurrency: WINDOWS }, () => {
   test('Ctrl+click on a path opens the file at that line', async () => {
     const out = 'error at src/app.js:12:7 here\nmissing src/gone.js:3 here\nlogin .codex/auth.json:1 here\n';
     await withProject({ files: { ...FILES, 'out.txt': out } }, async (window, project) => {

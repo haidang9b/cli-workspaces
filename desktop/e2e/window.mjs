@@ -16,6 +16,8 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TARGET = process.env.CARGO_TARGET_DIR ?? path.join(ROOT, 'target');
 const APP = path.join(TARGET, 'debug', process.platform === 'win32' ? 'cliws-app.exe' : 'cliws-app');
 const TIMEOUT = 20_000;
+/** How many tests of a file, so windows, run at the same time. Each is a whole browser, and someone may be working. */
+export const WINDOWS = Number(process.env.CLIWS_E2E_WINDOWS) || 2;
 
 /**
  * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/`, `gemini/`

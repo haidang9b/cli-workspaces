@@ -7,6 +7,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const DIALOG = 'form.dialog-workspace';
 const SAVE = `${DIALOG} button[type="submit"]`;
@@ -104,7 +105,7 @@ const ended = (window, tab, pane = 0) =>
     pane,
   );
 
-describe('The commands of a workspace', { concurrency: 2 }, () => {
+describe('The commands of a workspace', { concurrency: WINDOWS }, () => {
   test('are saved with a new workspace, whose layout runs them when it is opened', async () => {
     await withProject({ files: {}, repo: false, shell: false }, async (window, project) => {
       const dialog = dialogOf(window);

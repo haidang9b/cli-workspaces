@@ -71,7 +71,7 @@ build.cmd test               :: cargo test
 build.cmd test <name>        :: single test by name substring
 build.cmd fmt                :: cargo fmt
 build.cmd check              :: fmt --check + clippy -D warnings + test, both crates (run before calling a task done)
-build.cmd e2e                :: end-to-end tests in the real window (Node 22+, opens it for a few seconds)
+build.cmd e2e                :: end-to-end tests in the real window (Node 22+, a few minutes, two windows at a time)
 build.cmd eval list          :: the evals of the skills in .claude/skills; how to run them: specs/evals.md
 build.cmd dist [-Tag vX.Y.Z] :: release build of both, zip + release notes in dist\ (installer: CI only, see Versioning > Releases)
 ```

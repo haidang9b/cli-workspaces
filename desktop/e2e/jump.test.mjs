@@ -8,7 +8,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { waitForDocument, waitForRow, withProject } from './project.mjs';
-import { openWindow, tempHome } from './window.mjs';
+import { WINDOWS, openWindow, tempHome } from './window.mjs';
 
 /** Workspaces and recent folders: when each was last used, in seconds. `sandbox` never was. */
 const WORKSPACES = {
@@ -137,7 +137,7 @@ async function letStartsFail(window, left) {
 }
 
 // Each has its own window and directory, so they can run at the same time.
-describe('Jump', { concurrency: 3 }, () => {
+describe('Jump', { concurrency: WINDOWS }, () => {
   test('the box opens over a terminal, what is typed stays in it, and Esc gives the keyboard back', async () => {
     await withPlaces(['one'], async (window) => {
       const screen = async () => (await window.tabs())[0].screen;

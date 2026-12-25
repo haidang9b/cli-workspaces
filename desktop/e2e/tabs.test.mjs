@@ -7,7 +7,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { openWindow, tempHome } from './window.mjs';
+import { WINDOWS, openWindow, tempHome } from './window.mjs';
 
 const TITLE = 'Fix the login test'; // what the stub CLI says it's doing
 const SAY_YES = '.dialog-confirm .dialog-actions button:not(.dialog-cancel)';
@@ -115,7 +115,7 @@ async function closeTab(window) {
   await window.waitFor('the question to go away', () => !document.querySelector('.dialog-confirm'));
 }
 
-describe('The tabs of last time', { concurrency: 3 }, () => {
+describe('The tabs of last time', { concurrency: WINDOWS }, () => {
   test('come back on a click with their layouts and names, and a CLI waits for a choice', async () => {
     await withHome(async ({ dirs, open, remembers, state }) => {
       let window = await open();
@@ -328,7 +328,7 @@ const closeByMouse = async (window, name) => {
   await window.waitFor(`${name} to close`, (name) => !window.cliws.tabs().some((tab) => tab.customName === name), name);
 };
 
-describe('A closed tab', { concurrency: 3 }, () => {
+describe('A closed tab', { concurrency: WINDOWS }, () => {
   test('comes back in its place with its layout and names, by key or from the menu', async () => {
     await withHome(async ({ open, remembers, state }) => {
       const window = await open();

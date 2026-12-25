@@ -9,7 +9,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withProject } from './project.mjs';
-import { openWindow } from './window.mjs';
+import { WINDOWS, openWindow } from './window.mjs';
 
 /** A program that prints what the test writes to the file it's given, one line every 50 ms. */
 const PROGRAM = `
@@ -136,7 +136,7 @@ function clockAt(window, ms) {
   }, ms);
 }
 
-describe('the taskbar button', { concurrency: true }, () => {
+describe('the taskbar button', { concurrency: WINDOWS }, () => {
   test('flashes once for a session that waits while the user is elsewhere, and counts the tabs until they are seen', async () => {
     await withProject({ files: { 'says.mjs': PROGRAM }, repo: false }, async (window, project) => {
       await twoPrograms(window);
@@ -246,7 +246,7 @@ describe('the taskbar button', { concurrency: true }, () => {
   });
 });
 
-describe('a waiting session', { concurrency: true }, () => {
+describe('a waiting session', { concurrency: WINDOWS }, () => {
   test('is one key away, in tab order from the tab in front, and in the pane that waits', async () => {
     await withProject({ files: { 'says.mjs': PROGRAM }, repo: false, before: withFolders }, async (window, project) => {
       await startProgram(window, 0, 'one.txt');

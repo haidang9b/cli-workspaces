@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { waitForDocument, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 /** A PNG of one color. */
 function png(width, height, [r, g, b]) {
@@ -75,7 +76,7 @@ async function openFile(window, name) {
   await waitForDocument(window, name);
 }
 
-describe('Viewers', { concurrency: 5 }, () => {
+describe('Viewers', { concurrency: WINDOWS }, () => {
   test('Markdown reads as a page, and a block is edited in place', async () => {
     const text = [
       '---',

@@ -9,6 +9,7 @@ import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { git, openText, treeNames, waitForDocument, waitForRow, withProject } from './project.mjs';
+import { WINDOWS } from './window.mjs';
 
 const BANNER = '.doc-banner:not([hidden])';
 const NEXT_LOOK = 4000; // ms: by then the window has looked at the disk again, which it does every 3 s
@@ -37,7 +38,7 @@ async function showsDot(window, edit) {
 }
 
 // Each has its own window and directory, so they can run at the same time.
-describe('Files', { concurrency: 5 }, () => {
+describe('Files', { concurrency: WINDOWS }, () => {
   test('the tree shows the directory, keeps up with it, and organizes it', async () => {
     await withProject({ files: FILES, uncommitted: { 'fresh.txt': 'new\n', 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window, project) => {
       await window.press('e', { ctrl: true, shift: true });
