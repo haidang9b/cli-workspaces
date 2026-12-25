@@ -5,9 +5,10 @@
 
 use std::io::{self, IsTerminal, Write};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use super::{SavedSession, list_with, table};
+use crate::adapters::ToolId;
 use crate::config::Config;
 use crate::paths::Paths;
 use crate::state::now;
@@ -26,6 +27,31 @@ pub fn matching<'a>(all: &'a [SavedSession], id: &str) -> Vec<&'a SavedSession> 
     all.iter()
         .filter(|session| session.id.starts_with(id))
         .collect()
+}
+
+/// The saved session of `tool` with exactly this id, as its file is now: when
+/// one is picked from a list, something may have written to it since. `label`
+/// is what it was marked with ([`SavedSession::label`]), or one of the ways to
+/// start the tool in it: a copy of it can be in another profile's config dir.
+pub fn find(paths: &Paths, tool: ToolId, label: &str, id: &str) -> Result<SavedSession> {
+    // Without the config, one that several profiles share would look like the
+    // tool's own.
+    let config = Config::load(&paths.config_file())?;
+    let mut found = list_with(paths, &config, Some(tool));
+    found.retain(|session| {
+        let mut starts = session.starts.iter();
+        session.id == id
+            && (session.label() == label || starts.any(|start| start.label(tool) == label))
+    });
+    match found.len() {
+        0 | 1 => found
+            .pop()
+            .context("this saved session isn't there anymore"),
+        count => bail!(
+            "{count} saved sessions have this id. Resume the one you mean with its own CLI, in \
+             its folder on disk"
+        ),
+    }
 }
 
 /// `cliws resume <id>`
@@ -103,7 +129,6 @@ fn which_one(found: &[&SavedSession], id: &str, now: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::ToolId;
     use crate::config::Profile;
     use crate::history::Start;
 
@@ -172,6 +197,84 @@ mod tests {
             assert!(text.contains("\nclaude       5e1f"), "{text}");
             assert!(text.contains("\nclaude:work  5e1f"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_picked_one_is_the_one_of_the_profile_it_was_listed_with() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        let work = tmp.path().join("claude-work");
+        // As after copying ~/.claude to start a profile with it.
+        for config_dir in [&paths.in_home(".claude"), &work] {
+            let dir = config_dir.join("projects/-code-api");
+            std::fs::create_dir_all(&dir).unwrap();
+            let line = r#"{"type":"user","message":{"content":"hi"},"cwd":"/code/api"}"#;
+            std::fs::write(dir.join("5e1f.jsonl"), line).unwrap();
+        }
+        let profiles = |names: &[&str]| {
+            let mut text = String::new();
+            for name in names {
+                text += &format!(
+                    "[profiles.{name}]\ntool = \"claude\"\nconfig_dir = '{}'\n",
+                    work.display()
+                );
+            }
+            std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+            std::fs::write(paths.config_file(), text).unwrap();
+        };
+        let find = |label: &str| find(&paths, ToolId::Claude, label, "5e1f");
+
+        profiles(&["work"]);
+        for label in ["claude", "claude:work"] {
+            assert_eq!(find(label).unwrap().label(), label);
+        }
+        let err = find("claude:side").unwrap_err().to_string();
+        assert!(err.contains("isn't there anymore"), "{err}");
+
+        // Another profile shares it now: found with both, so that resuming doesn't choose.
+        profiles(&["home", "work"]);
+        for label in ["claude:work", "claude:home, claude:work"] {
+            assert_eq!(find(label).unwrap().starts.len(), 2, "{label}");
+        }
+
+        // Without the profiles it could look like nobody else's.
+        std::fs::write(paths.config_file(), "[profiles.work\n").unwrap();
+        assert!(find("claude").is_err());
+    }
+
+    #[test]
+    fn a_picked_one_is_found_anew_by_its_whole_id_and_tool() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        let save = |project: &str, id: &str| {
+            let dir = paths.in_home(".claude/projects").join(project);
+            std::fs::create_dir_all(&dir).unwrap();
+            let line = r#"{"type":"user","message":{"content":"hi"},"cwd":"/code/api"}"#;
+            std::fs::write(dir.join(format!("{id}.jsonl")), line).unwrap();
+        };
+        save("-code-api", "3f2a-1111");
+        save("-code-api", "3f2a-1111-2");
+        let found = find(&paths, ToolId::Claude, "claude", "3f2a-1111").unwrap();
+        assert_eq!(found.id, "3f2a-1111");
+        assert!(found.may_be_running(now()), "as its file is now");
+
+        // The start of an id is for people. One that is gone is never another one.
+        for (tool, id) in [
+            (ToolId::Claude, "3f2a"),
+            (ToolId::Claude, ""),
+            (ToolId::Gemini, "3f2a-1111"),
+        ] {
+            let err = find(&paths, tool, tool.as_str(), id)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("isn't there anymore"), "{id:?}: {err}");
+        }
+
+        save("-code-web", "3f2a-1111");
+        let err = find(&paths, ToolId::Claude, "claude", "3f2a-1111").unwrap_err();
+        let err = err.to_string();
+        assert!(err.contains("2 saved sessions have this id"), "{err}");
+        assert!(!err.contains('\n'), "one line, for the status bar: {err}");
     }
 
     #[test]

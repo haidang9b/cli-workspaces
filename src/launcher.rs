@@ -120,10 +120,7 @@ pub fn session_spec(
     workspace: Option<&str>,
     launch: &Launch,
 ) -> Result<SpawnSpec> {
-    let mut env: Vec<(String, OsString)> = Vec::new();
-    if let Some(name) = workspace {
-        env.push(("CLIWS_WORKSPACE".to_owned(), name.into()));
-    }
+    let mut env = workspace_env(workspace);
     match launch {
         Launch::Shell => Ok(SpawnSpec {
             program: workspaces::shell_program(config, paths)?,
@@ -312,6 +309,32 @@ fn which_start(starts: &[Start], adapter: &dyn Adapter, args: &[OsString], dir: 
         without_codes(&dir.to_string_lossy()),
         commands.collect::<String>()
     )
+}
+
+/// What to start in a terminal session (a tab or a pane) to go on with a saved
+/// session: [`resume_plan`], for one that may belong to a workspace.
+pub fn resume_session_spec(
+    paths: &Paths,
+    workspace: Option<&str>,
+    session: &SavedSession,
+) -> Result<SpawnSpec> {
+    let plan = resume_plan(session, |adapter| {
+        detect::find_binary(adapter.binary_name(), paths)
+    })?;
+    let mut env = workspace_env(workspace);
+    env.extend(plan.env);
+    Ok(SpawnSpec {
+        program: plan.program,
+        args: plan.args,
+        cwd: plan.cwd.unwrap_or_else(|| paths.cwd.clone()),
+        env,
+    })
+}
+
+/// How a program in a terminal session knows its workspace.
+fn workspace_env(workspace: Option<&str>) -> Vec<(String, OsString)> {
+    let name = workspace.map(|name| ("CLIWS_WORKSPACE".to_owned(), name.into()));
+    name.into_iter().collect()
 }
 
 /// Whether `id` can be an argument of any program: never taken for an option,
@@ -653,6 +676,52 @@ mod tests {
         ] {
             assert!(err.contains(text), "no {text:?} in: {err}");
         }
+    }
+
+    #[test]
+    fn a_resumed_terminal_session_runs_in_the_saved_directory_and_knows_its_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::under(tmp.path());
+        let shop = tmp.path().join("shop");
+        fs::create_dir_all(&shop).unwrap();
+        let session = saved("0a1b", Some(&shop));
+        let err = resume_session_spec(&paths, None, &session).unwrap_err();
+        assert!(err.to_string().contains("claude isn't installed"), "{err}");
+
+        let bin = tmp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join(if cfg!(windows) {
+            "claude.exe"
+        } else {
+            "claude"
+        });
+        fs::write(&program, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let spec = resume_session_spec(&paths, Some("api"), &session).unwrap();
+        assert_eq!(spec.program.file_stem(), program.file_stem());
+        assert_eq!(spec.args, ["--resume", "0a1b"].map(OsString::from));
+        assert_eq!(spec.cwd, shop);
+        assert_eq!(spec.env, [("CLIWS_WORKSPACE".to_owned(), "api".into())]);
+        let without = resume_session_spec(&paths, None, &session).unwrap();
+        assert!(without.env.is_empty());
+
+        // The profile's account, not the one the tool uses anyway.
+        let work = SavedSession {
+            starts: vec![start(Some(("work", Profile::new(ToolId::Claude))), "/work")],
+            ..session
+        };
+        let spec = resume_session_spec(&paths, Some("api"), &work).unwrap();
+        assert_eq!(
+            spec.env,
+            [
+                ("CLIWS_WORKSPACE".to_owned(), "api".into()),
+                ("CLAUDE_CONFIG_DIR".to_owned(), "/work".into()),
+            ]
+        );
     }
 
     #[test]

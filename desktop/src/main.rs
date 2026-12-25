@@ -14,6 +14,7 @@ mod api;
 mod files;
 mod gitops;
 mod review;
+mod saved;
 mod sessions;
 mod taskbar;
 
@@ -65,6 +66,7 @@ fn main() {
             quitting: AtomicBool::new(false),
             unsaved: AtomicUsize::new(0),
         })
+        .manage(saved::Listed::default())
         .invoke_handler(tauri::generate_handler![
             api::about,
             api::overview,
@@ -155,6 +157,10 @@ fn main() {
             api::close_session,
             api::reset_sessions,
             api::quit,
+            saved::read_saved_sessions,
+            saved::saved_sessions,
+            saved::check_saved_session,
+            saved::resume_session,
         ])
         .setup(|app| {
             // The saved backdrop (Mica, Acrylic) shows through the page's background.

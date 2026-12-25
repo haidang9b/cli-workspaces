@@ -31,9 +31,10 @@ export function git(dir, ...args) {
  * `also`: more workspaces, { name: directory inside this one }.
  * `profiles`: [{ name, tool, env: { VARIABLE: directory inside this one } }].
  * `commands`: the workspace's saved commands, { name: line }.
+ * `before(project)`: what has to be there when the window opens, such as saved sessions.
  */
 export async function withProject(
-  { files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [], commands = {} },
+  { files, repo = true, uncommitted = {}, shell = true, also = {}, profiles = [], commands = {}, before = null },
   check,
 ) {
   const home = await tempHome();
@@ -83,6 +84,7 @@ export async function withProject(
     const lines = Object.entries(commands).map(([name, line]) => `${name} = ${JSON.stringify(line)}\n`);
     if (lines.length) saved.push(`[workspaces.demo.commands]\n${lines.join('')}`);
     await writeFile(path.join(config, 'config.toml'), [...workspaces, ...saved].join('\n'));
+    await before?.(project);
     window = await openWindow(home);
     await window.click('#workspace-list li', 'demo');
     if (shell) {

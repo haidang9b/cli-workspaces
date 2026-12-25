@@ -256,14 +256,36 @@ export const api = {
   /** How many documents have edits that aren't saved: closing the window then asks the page first. */
   filesUnsaved: (count) => invoke('files_unsaved', { count }),
 
+  // Saved sessions: the conversations the CLIs keep on disk (desktop/src/saved.rs). Titles are untrusted text, and
+  // nothing here may save or log one.
+
+  /** Read the CLIs' files, once when a list opens. Can take seconds the first time. */
+  readSavedSessions: () => invoke('read_saved_sessions'),
+  /**
+   * Those that `query` finds in what was read, latest first: { items: [{ tool, label, id, title, dir, used }], more }.
+   * `label`: "claude", or with the profiles it belongs to: "claude:work". `dir`: only those of this directory and what
+   * is inside it; null: of every one.
+   */
+  savedSessions: (query, dir = null) => invoke('saved_sessions', { query, dir }),
+  /**
+   * { launch, dir, mayBeRunning } of one as it is now. Rejects when something it needs is missing, and when several
+   * profiles share it: then the message has a line with a command for each. Starts nothing.
+   */
+  checkSavedSession: (tool, label, id) => invoke('check_saved_session', { tool, label, id }),
+
   /**
    * Start a session. `launch` is {kind:'shell'}, {kind:'tool', tool, profile} or {kind:'command', name}.
+   * With `resume`, the id of a saved session of that tool, it goes on with that one, in its own directory: ask
+   * `checkSavedSession` first whether it may still be running.
    * `onOutput(Uint8Array)` receives everything the program prints, in order.
    * Resolves to the session id; rejects with an error string.
    */
   openSession: ({ dir, workspace = null, launch, rows, cols, onOutput }) => {
     const output = new Channel();
     output.onmessage = (data) => onOutput(new Uint8Array(data));
+    if (launch.resume) {
+      return invoke('resume_session', { launch, id: launch.resume, workspace, rows, cols, output });
+    }
     return invoke('open_session', { dir, workspace, launch, rows, cols, output });
   },
 

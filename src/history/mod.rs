@@ -31,7 +31,7 @@ use places::places;
 
 pub use ends::Ends;
 pub use places::Start;
-pub use resume::{cmd as resume_cmd, matching};
+pub use resume::{cmd as resume_cmd, find, matching};
 
 /// How many files are read at once.
 const READERS: usize = 16;

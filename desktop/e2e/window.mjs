@@ -17,24 +17,51 @@ const TARGET = process.env.CARGO_TARGET_DIR ?? path.join(ROOT, 'target');
 const APP = path.join(TARGET, 'debug', process.platform === 'win32' ? 'cliws-app.exe' : 'cliws-app');
 const TIMEOUT = 20_000;
 
-/** A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. */
+/**
+ * A temp dir with CLI Workspaces' config and data (`cliws/`) and a `projects/` directory. `claude/` and `gemini/`
+ * are where those CLIs keep their files, and `bin/` is the first place where programs are looked for (`stub`).
+ */
 export async function tempHome() {
   const root = await mkdtemp(path.join(tmpdir(), 'cliws-e2e-'));
   await mkdir(path.join(root, 'projects'));
   return {
     root,
     projects: path.join(root, 'projects'),
+    claude: path.join(root, 'claude'),
+    gemini: path.join(root, 'gemini'),
+    env: {}, // more variables for the window
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
     stateFile: path.join(root, 'cliws', 'data', 'state.json'),
-    /** A stand-in for a CLI, found before the real one. It sets the terminal's title to `title` and waits for a key. */
+    /**
+     * A stand-in for a CLI, found before the real one. It sets the terminal's title to `title`, says what it was
+     * started with, one "name=value;" a line, and ends when it's told `exit`.
+     */
     async stub(name, title) {
+      const script = path.join(root, 'bin', `${name}.mjs`);
+      await mkdir(path.dirname(script), { recursive: true });
+      const said = {
+        args: "process.argv.slice(2).join(' ')",
+        cwd: 'process.cwd()',
+        workspace: 'process.env.CLIWS_WORKSPACE',
+        claude: 'process.env.CLAUDE_CONFIG_DIR',
+        gemini: 'process.env.GEMINI_CLI_HOME',
+      };
+      await writeFile(
+        script,
+        `import { createInterface } from 'node:readline';
+process.stdout.write(${JSON.stringify(`\x1b]0;${title}\x07`)});
+console.log(${JSON.stringify(`stub ${name}`)});
+${Object.entries(said).map(([what, value]) => `console.log('${what}=' + (${value} ?? '') + ';');`).join('\n')}
+for await (const line of createInterface({ input: process.stdin })) if (line.trim() === 'exit') break;
+process.exit(0);
+`,
+      );
       const windows = process.platform === 'win32';
-      const file = path.join(root, 'bin', windows ? `${name}.cmd` : name);
-      await mkdir(path.dirname(file), { recursive: true });
-      const script = windows
-        ? `@echo off\r\ntitle ${title}\r\necho stub ${name}\r\npause >nul\r\n`
-        : `#!/bin/sh\nprintf '\\033]0;${title}\\007'\necho stub ${name}\nread key\n`;
-      await writeFile(file, script, { mode: 0o755 });
+      await writeFile(
+        path.join(root, 'bin', windows ? `${name}.cmd` : name),
+        windows ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+        { mode: 0o755 },
+      );
     },
     /**
      * WebView2 lets go of its files a moment after the window has closed, on a busy computer much later. Not with
@@ -77,19 +104,23 @@ export async function openWindow(home, { browser = 'webview' } = {}) {
   const lock = path.join(webview, 'EBWebView', 'lockfile');
   await until('the browser of the last window to end', () => !existsSync(lock));
   await rm(path.join(webview, 'EBWebView', 'DevToolsActivePort'), { force: true });
+  // CLIWS_WORKSPACE is there when the tests run in a tab of CLI Workspaces itself.
+  const { CLIWS_WORKSPACE: _, ...env } = process.env;
   const child = spawn(APP, [], {
     cwd: home.projects,
     stdio: 'ignore',
     env: {
-      ...process.env,
+      ...env,
       ...withStubs(home),
+      // No window ever lists the conversations of the person running the tests.
+      CLAUDE_CONFIG_DIR: home.claude,
+      GEMINI_CLI_HOME: home.gemini,
+      ...home.env,
       CLIWS_HOME: path.join(home.root, 'cliws'),
       CLIWS_LAUNCH_CWD: home.projects,
       WEBVIEW2_USER_DATA_FOLDER: webview,
       // Port 0: the browser picks a free one and writes it to DevToolsActivePort.
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0',
-      // The conversations Gemini CLI saved for the person running the tests are none of ours.
-      GEMINI_CLI_HOME: path.join(home.root, 'gemini'),
     },
   });
   const window = new Window(child);

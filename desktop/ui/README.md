@@ -42,9 +42,10 @@ These come from the project's CLAUDE.md and are not optional.
 | `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
-| `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
+| `prompts.js` | done | `pickDialog` (pick from a list by typing: `items` it filters by label, `find` for one that answers at once and can change while it's open, `search` for one that is asked elsewhere, with `toggle` for a switch), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons, or only Close) |
 | `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces, recent folders and the active tab's files (see below) |
 | `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
+| `resume.js` | done | `pickSavedSession`: Resume…, the list of what the CLIs saved, and the question before one that may still be running |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
@@ -93,7 +94,15 @@ These come from the project's CLAUDE.md and are not optional.
 ```
 
 - `launch` values: `{ kind: 'shell' }`, `{ kind: 'tool', tool: 'claude', profile: null | 'work' }` or
-  `{ kind: 'command', name: 'dev' }` (one of the workspace's `commands`; the backend looks its line up).
+  `{ kind: 'command', name: 'dev' }` (one of the workspace's `commands`; the backend looks its line up). A tool's with
+  `resume: '<id>'` too goes on with that saved session of it, also on every restart. It's only ever in a pane: a
+  saved layout and a remembered tab keep the CLI and its profile, never the id (`savedLaunch`).
+- `api.readSavedSessions()` reads the CLIs' files when the list opens; `api.savedSessions(query, dir | null)` →
+  `{ items: [{ tool, label, id, title, dir, used }], more }`; `api.checkSavedSession(tool, label, id)` →
+  `{ launch, dir, mayBeRunning }`, or rejects with what is missing. `label` is `claude`, or with the profile it belongs
+  to, `claude:work`: a copy with the same id can be in another profile's config directory, and that is another account.
+  `launch` has that profile; add `resume` to it. Shared by several profiles it's refused, with a command for each.
+  A title is untrusted text, and never goes into localStorage, a tab's name or a message that is kept.
 - `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
@@ -446,7 +455,8 @@ files, and going to one. What is listed, in which order and what matches is deci
   creating or moving an item the search would hide ends the search.
   Workspaces: Click a workspace → select it and
   open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
-  "not installed" when missing), then each profile ("Claude Code · profile work"). Picking opens a tab there.
+  "not installed" when missing), then each profile ("Claude Code · profile work"),
+  then the workspace's saved commands, then Resume…. Picking opens a tab there.
   A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
   Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
   "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
@@ -476,14 +486,18 @@ files, and going to one. What is listed, in which order and what matches is deci
   automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live on the tab or
   pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
 - "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
-  workspace (with icon) → then the Open menu for that folder.
+  workspace (with icon) → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
+- **Resume…** (`resumeSaved(target, pane = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
+  It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
+  directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
+  that empty pane moves along.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
   left to right, top to bottom, `main-side` pane 1 = the big one). Each tab has a `.tab-view` in
   `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
   the view minus a 2px gap) and `.pane-divider.x|.y` grab bars that drag the split (15-85%, double-click = even).
   A pane is either a `.terminal-pane` with its `TerminalSession`, or empty: a `.pane-picker` listing Shell, the
-  tools, the profiles and the workspace's commands (keys 1-9, arrows). Nothing starts in a pane unless the user
-  picks it or saved it.
+  tools, the profiles, the workspace's commands and Resume… (keys 1-9, arrows). Nothing starts in a pane unless the
+  user picks it or saved it.
 - Opening a tab (`openLayoutTab`): build the view and panes, activate it, then start every pane at once. A
   one-pane tab that fails is removed and the error goes to the status bar; in a split tab a failed pane becomes a
   picker that says why. Split tabs show a `.pane-header` per pane (number, label = the pane's name or

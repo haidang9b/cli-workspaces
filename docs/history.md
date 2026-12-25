@@ -2,7 +2,7 @@
 
 # Saved sessions
 
-The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. For now they know **Claude Code's** and **Gemini CLI's**; the other CLIs come next.
+The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. The [desktop window](#in-the-window) has the same list under **Resume…**. For now they know **Claude Code's** and **Gemini CLI's**; the other CLIs come next.
 
 ```cmd
 cliws history                        :: the newest 20
@@ -51,8 +51,20 @@ A [profile](running-clis.md#profiles) with its own config folder keeps its conve
 
 - **The version**: resuming needs one that takes a saved session's whole id after `--resume`. Version 0.73.0 does, according to its source code; it wasn't tried with others. An older one may only know `latest` and numbers, and then can't find the saved session.
 - **Its folders on disk** are shown in lower case on Windows, as Gemini CLI saves them.
-- **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and `cliws resume` says so and starts nothing.
+- **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and resuming says so and starts nothing. In the window it's only under **Every folder on disk**.
 - **Not listed**: what its own list (`gemini --list-sessions`) leaves out, such as a conversation you took back completely, and long ones (over 128 KB) that an older version saved in one piece, as `.json`.
+
+## In the window
+
+**Resume…** is in three places of the [desktop window](desktop-window.md): the menu you get when you click a workspace, the **+** menu (for the tab in front, or the selected workspace), and an empty pane of a split tab. It lists the saved sessions of that folder on disk and what is inside it, the most recently used first.
+
+- **Type** to find one, in the same places as `cliws history`: the title, your first prompt and the path, without regard to case and accents. ↑/↓ choose, Enter or a click resumes, Esc closes.
+- **Every folder on disk** (click it, or Tab and then Space) shows all of them, wherever they are.
+- **Where it opens**: in a new tab, or in the pane you picked it from. It always runs in the folder on disk it belongs to, and the tab goes under the workspace of that folder if you have one. In a split tab, a pane can run in another folder than the rest; Files and the review panel then still follow the tab.
+- **One of a [profile](#profiles)** is marked with it, such as `claude:work`, and goes on with that profile. When several share it, the window starts nothing either: it shows the command for each, to copy into a terminal. A copy with the same id in another profile's config folder is a line of its own here, and goes on with the profile on that line.
+- **When it ends, press Enter** to go on with the same conversation, with the same profile. It doesn't start a new one.
+- **It asks first** when the saved session changed less than a minute ago, and says what's missing when it can't be resumed, as `cliws resume` does.
+- **Saving a tab's layout** saves the CLI and profile of such a pane, not the conversation: opening the layout starts a new one.
 
 ## What it does with the CLIs' files
 

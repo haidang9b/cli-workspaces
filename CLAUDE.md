@@ -15,7 +15,7 @@ Guidance for Claude Code when working in this repository.
    **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, with a copy of the files git ignores that `.worktreeinclude` lists; open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
-4. **Session history** (in progress: `cliws history` lists Claude Code's and Gemini CLI's, `cliws resume` goes on with one): list the **saved sessions** of every CLI, search them, and resume one from a single place.
+4. **Session history** (in progress: `cliws history` lists Claude Code's and Gemini CLI's; `cliws resume`, or **Resume…** in the desktop window, goes on with one): list the **saved sessions** of every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
@@ -179,6 +179,7 @@ src/
                  #   places.rs: which config dirs to look in, and how the tool is started to use each (`Start`: a profile
                  #   or none; several that share one are never chosen between)
                  #   resume.rs: which one an id means, and `cliws resume`; what it starts is `launcher::resume_plan`
+                 #   (`resume_session_spec` for a tab)
   sync/          # (M4) shared instructions + MCP -> per-tool files, with diff / backup / apply
 README.md                # the landing page: what, why, install, quick start, links. Keep it short.
 docs/                    # the user guides it links to, one page per feature (install, desktop-window, tui,
@@ -208,6 +209,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
   src/taskbar.rs # the taskbar button: how many tabs are waiting (drawn over the icon), and the flash
+  src/saved.rs   # #[tauri::command]s of Resume…: list and filter saved sessions, check one, start its CLI's resume.
+                 #   The page sends only the CLI, the profile and the id
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
   tauri.conf.json (decorations off: the UI draws its own title bar), icons/
   capabilities/default.json  # core:default + the window calls the title bar needs (minimize,
@@ -221,7 +224,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # min/max/close, window title), attention.js (when the taskbar button counts and flashes),
                  # icons.js (line SVGs built with DOM calls),
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
-                 # offers them on the start screen), style.css, the review panel
+                 # offers them on the start screen), resume.js (Resume…: pick a saved session), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
                  # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files

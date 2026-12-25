@@ -1868,6 +1868,48 @@ mark.search-hit {
   content: " · ";
 }
 
+/* With a second line under the first. */
+.picker-item.two-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+  height: auto;
+  padding: 5px 10px 6px;
+}
+
+.picker-under {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.picker-switch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0 6px 6px;
+  padding: 0 2px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.picker-switch input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.picker-switch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .picker-note {
   margin: 0;
   padding: 8px 10px;

@@ -20,6 +20,7 @@ import { createJump } from './jump.js';
 import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
+import { pickSavedSession } from './resume.js';
 import { initTooltips, setTip } from './tooltip.js';
 
 // ---------------------------------------------------------------------------
@@ -514,9 +515,16 @@ function workspaceIcon(ws) {
   return hex ? { symbol: ws.symbol, hex } : { symbol: ws.symbol };
 }
 
+/** Not a launch yet: which saved session is asked next (resumeSaved). */
+const RESUME = Object.freeze({ kind: 'resume' });
+
+function resumeItem() {
+  return menuItem({ label: 'Resume…', value: RESUME, detail: 'a saved session', separatorBefore: true });
+}
+
 /**
  * The Open menu's items: Shell, each tool, each profile, each command saved in the workspace
- * `ws` (null for a folder without one). Values are `launch` objects.
+ * `ws` (null for a folder without one), and RESUME. The other values are `launch` objects.
  */
 function launchItems(overview, ws) {
   const items = [menuItem({ label: 'Shell', detail: overview.shell, value: { kind: 'shell' } })];
@@ -552,6 +560,7 @@ function launchItems(overview, ws) {
       }),
     );
   });
+  items.push(resumeItem());
   return items;
 }
 
@@ -574,6 +583,7 @@ async function openLaunchMenu(target, anchor) {
   }
   const choice = await showMenu({ anchor, title: target.name, subtitle: target.dir, items });
   if (!choice) return false;
+  if (choice === RESUME) return resumeSaved(target);
   if (choice.saved) await openSavedLayout(choice.saved);
   else await openTab(target, choice);
   return true;
@@ -582,7 +592,7 @@ async function openLaunchMenu(target, anchor) {
 /** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
 async function newSessionMenu(anchor) {
   const overview = await ensureOverview();
-  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' })];
+  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' }), resumeItem()];
   overview.recentDirs.slice(0, RECENT_SHOWN).forEach((recent, index) => {
     items.push(
       menuItem({
@@ -607,6 +617,10 @@ async function newSessionMenu(anchor) {
   });
   const choice = await showMenu({ anchor, title: 'New session', subtitle: 'Where should it start?', items });
   if (!choice) return;
+  if (choice === RESUME) {
+    await resumeSaved(hereTarget(overview));
+    return;
+  }
 
   let target;
   if (choice.pick) {
@@ -621,6 +635,26 @@ async function newSessionMenu(anchor) {
     target = workspaceTarget(ws);
   }
   await openLaunchMenu(target, anchor);
+}
+
+/** Where the user is: the tab in front, else the selected workspace, else where the window started. */
+function hereTarget(overview) {
+  const ws = state.selected !== null ? findWorkspace(state.selected) : null;
+  return activeTab()?.target ?? (ws ? workspaceTarget(ws) : folderTarget(overview.startDir));
+}
+
+/**
+ * Resume…: the user picks a saved session of `target`'s directory, or of another one, and it goes on in a new tab or
+ * in the empty `pane`. Resolves to true when something was opened.
+ */
+async function resumeSaved(target, pane = null) {
+  const picked = await pickSavedSession({ api, dir: target.dir, name: target.name });
+  if (!picked) return false;
+  // Several workspaces can have one directory: then it stays with the one it was picked from.
+  const where = samePath(picked.dir) === samePath(target.dir) ? target : targetForDir(picked.dir);
+  if (pane) await startPaneFromPicker(pane, picked.launch, where);
+  else await openTab(where, picked.launch);
+  return true;
 }
 
 /** ⋯ / right-click on a workspace: Open…, Edit…, Remove…. */
@@ -2097,7 +2131,9 @@ function showPicker(pane) {
       el('span', 'pane-choice-label', item.label),
       el('span', 'pane-choice-detail', item.detail ?? ''),
     );
-    button.addEventListener('click', () => run(() => startPaneFromPicker(pane, item.value)));
+    button.addEventListener('click', () =>
+      run(() => (item.value === RESUME ? resumeSaved(tab.target, pane) : startPaneFromPicker(pane, item.value))),
+    );
     list.append(button);
   });
   picker.append(list);
@@ -2146,9 +2182,10 @@ function onPickerKey(event, list) {
 
 /**
  * Starts `launch` in the pane (the pane must be showing, so it can be measured).
+ * `target`: where, when that isn't the tab's (a saved session of another directory).
  * On failure the pane becomes a picker that says why, and this rejects.
  */
-async function startPane(pane, launch) {
+async function startPane(pane, launch, target = pane.tab.target) {
   const tab = pane.tab;
   dropPaneContent(pane);
   pane.error = '';
@@ -2161,8 +2198,8 @@ async function startPane(pane, launch) {
     session = new TerminalSession({
       api,
       pane: content,
-      dir: tab.target.dir,
-      workspace: tab.target.workspace,
+      dir: target.dir,
+      workspace: target.workspace,
       launch,
       fontSize: state.fontSize,
       windowsBuild: state.overview?.windowsBuild ?? null,
@@ -2203,17 +2240,23 @@ function failPane(pane, launch, err) {
   renderTabs();
 }
 
-async function startPaneFromPicker(pane, launch) {
+async function startPaneFromPicker(pane, launch, target = pane.tab.target) {
   const tab = pane.tab;
-  if (!state.tabs.includes(tab) || folderMissing(tab.target)) return;
+  // Not into a pane that has something by now: that would end it.
+  if (!state.tabs.includes(tab) || !tab.panes.includes(pane) || pane.session || folderMissing(target)) return;
+  if (tab.panes.length === 1 && target !== tab.target) {
+    // The whole tab is this pane, so it belongs where that runs.
+    tab.target = { ...target };
+    refreshGit();
+  }
   const mayFocus = askFocus();
   try {
-    await startPane(pane, launch);
+    await startPane(pane, launch, target);
   } catch {
     return; // the pane shows why
   }
   if (activeTab() === tab && tab.panes[tab.focus] === pane && !isDialogOpen() && mayFocus()) quietly(() => pane.session?.focus());
-  if (tab.target.workspace) run(refreshOverview);
+  if (target.workspace) run(refreshOverview);
 }
 
 /** Closes one pane of a split tab (it becomes empty); in a one-pane tab, closes the tab. */
@@ -2295,7 +2338,7 @@ async function setTabLayout(tab, id) {
 async function saveTabLayout(tab) {
   const ws = tab.target.workspace ? findWorkspace(tab.target.workspace) : null;
   if (!ws) throw new Error('This tab is not in a workspace.');
-  const panes = tab.panes.map((pane) => pane.launch ?? SHELL);
+  const panes = tab.panes.map((pane) => savedLaunch(pane.launch ?? SHELL));
   await api.saveWorkspace({
     original: ws.name,
     name: ws.name,
@@ -2409,6 +2452,13 @@ function launchLabel(launch) {
   if (launch?.kind === 'command') return `run:${launch.name}`;
   if (!launch || launch.kind !== 'tool') return 'shell';
   return launch.profile ? `${launch.tool}:${launch.profile}` : launch.tool;
+}
+
+/** What is saved of a launch, in a layout or a remembered tab: its CLI and profile, never which conversation it was. */
+function savedLaunch(launch) {
+  if (!launch?.resume) return launch;
+  const { resume: _id, ...rest } = launch;
+  return rest;
 }
 
 /** What the tab started: "api: claude", or "api: claude + shell + gemini" for a split tab. */
@@ -2752,7 +2802,7 @@ function rememberedTab(tab) {
     workspace: tab.target.workspace,
     name: tab.name,
     layout: tab.layout,
-    panes: tab.panes.map((pane) => ({ launch: pane.launch ?? pane.before, name: pane.name })),
+    panes: tab.panes.map((pane) => ({ launch: savedLaunch(pane.launch ?? pane.before), name: pane.name })),
     front: tab === activeTab(),
   };
 }

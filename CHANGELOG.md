@@ -76,6 +76,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   with patterns as in `.gitignore`. **+ New worktree** then shows which files
   it copies and how big they are, with a box to leave them out. Nothing that
   is already there is replaced, and a CLI's login file is never copied.
+- **Resume… in the window**: in a workspace's menu, the **+** menu and an empty
+  pane. It lists the conversations Claude Code and Gemini CLI saved in that
+  folder on disk; type to find one, or switch to every folder. The one you pick
+  opens in a new tab or in that pane, where it belongs, and Enter goes on with
+  the same one after it ended.
 
 ## 0.2.4 (2026-12-25)
 

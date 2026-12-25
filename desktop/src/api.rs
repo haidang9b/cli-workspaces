@@ -12,7 +12,7 @@ use cli_workspaces::folders::{self, TreeRow};
 use cli_workspaces::launcher::{self, Launch};
 use cli_workspaces::layout::Layout;
 use cli_workspaces::paths::{self, Paths};
-use cli_workspaces::pty::Size;
+use cli_workspaces::pty::{Size, SpawnSpec};
 use cli_workspaces::state::{self, State as Recent};
 use cli_workspaces::tabs::{self, RememberedTab, Returning};
 use cli_workspaces::workspaces::{self, SetOptions, WorkspaceOptions};
@@ -180,7 +180,7 @@ struct Named {
     value: String,
 }
 
-fn short_ago(then: Option<u64>) -> String {
+pub(crate) fn short_ago(then: Option<u64>) -> String {
     match state::ago(then, state::now()).as_str() {
         "never" => String::new(),
         "just now" => "now".to_owned(),
@@ -703,16 +703,38 @@ pub async fn open_session(
         &launch,
     )
     .map_err(fail)?;
+    start_session(
+        &desk,
+        &spec,
+        workspace.as_deref(),
+        &launch.label(),
+        Size::new(rows, cols),
+        output,
+    )
+}
+
+/// Start what `spec` says and remember where: the workspace as used, else the
+/// folder as opened. `what` is for the log.
+pub(crate) fn start_session(
+    desk: &Desktop,
+    spec: &SpawnSpec,
+    workspace: Option<&str>,
+    what: &str,
+    size: Size,
+    output: Channel<InvokeResponseBody>,
+) -> Reply<u64> {
+    let paths = &desk.paths;
     let node = detect::find_binary("node", paths);
     let id = desk
         .sessions
-        .open(&spec, Size::new(rows, cols), node.as_deref(), output)
+        .open(spec, size, node.as_deref(), output)
         .map_err(fail)?;
-    match &workspace {
+    let dir = spec.cwd.display().to_string();
+    match workspace {
         Some(name) => workspaces::mark_used(paths, name),
         None => remember_dir(paths, &dir),
     }
-    tracing::info!(id, what = %launch.label(), dir, "desktop session opened");
+    tracing::info!(id, what, dir, "desktop session opened");
     Ok(id)
 }
 
