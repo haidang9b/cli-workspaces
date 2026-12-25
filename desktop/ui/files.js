@@ -9,7 +9,7 @@
 import { confirmDialog, showMenu } from './dialogs.js';
 import { Documents, recall, remember } from './documents.js';
 import { icon } from './icons.js';
-import { button, el } from './reviewparts.js';
+import { button, el, steady } from './reviewparts.js';
 
 const FIND_DELAY = 120; // ms after the last key, for names
 const SEARCH_DELAY = 400; // the same for text, which takes longer
@@ -254,7 +254,7 @@ export function createFiles({ api, host, fontSize }) {
     return all;
   }
 
-  function renderTree() {
+  const renderTree = steady(tree, () => {
     // The row being typed in, or dragged, has to stay. So does the one files are held over:
     // the browser drops nothing on a row that was just replaced.
     if (state.naming || state.dragging || performance.now() < state.filesOver) return;
@@ -266,7 +266,7 @@ export function createFiles({ api, host, fontSize }) {
     const top = tree.scrollTop;
     tree.replaceChildren(...all.map(({ entry, note, depth }) => (entry ? entryRow(entry, depth) : noteRow(note, depth))));
     tree.scrollTop = top;
-  }
+  });
 
   const redraw = () => {
     state.key = null;

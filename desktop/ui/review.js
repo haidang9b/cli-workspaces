@@ -16,7 +16,7 @@ import { confirmDialog, showMenu, worktreeDialog } from './dialogs.js';
 import { createFiles } from './files.js';
 import { HistoryView } from './history.js';
 import { icon } from './icons.js';
-import { button, el, fileRow, listKeys, plural } from './reviewparts.js';
+import { button, el, fileRow, listKeys, plural, steady } from './reviewparts.js';
 import { copyText } from './terminals.js';
 
 const STORAGE = { width: 'cliws.reviewWidth', open: 'cliws.reviewOpen', view: 'cliws.reviewView' };
@@ -560,6 +560,21 @@ export function createReview({ root, api, host, fontSize }) {
       const next = all.find(({ file }) => file.path === own.path) ?? all.find(({ section }) => section === 'unstaged') ?? all[0];
       if (!diff.editing) Object.assign(own, { section: next?.section ?? null, path: next?.file.path ?? null });
     }
+    renderRows();
+    // Comparing the branch, there's nothing to commit, but you may want to push it.
+    message.hidden = own.compare === 'branch';
+    commitButton.hidden = own.compare === 'branch';
+
+    const paths = new Set(all.map(({ file }) => file.path));
+    const fresh = all.filter(({ section, file }) => freshness(section, file)).length;
+    summary.textContent = paths.size ? plural(paths.size, 'file') + (fresh ? `, ${fresh} to look at` : '') : '';
+    lookedButton.hidden = !fresh;
+  }
+
+  const renderRows = steady(files, () => {
+    if (!state.changes) return; // another folder meanwhile
+    const own = recall();
+    const all = listed();
     const top = files.scrollTop;
     const nodes = [];
     if (own.compare === 'branch') {
@@ -578,15 +593,7 @@ export function createReview({ root, api, host, fontSize }) {
     }
     files.replaceChildren(...nodes);
     files.scrollTop = top;
-    // Comparing the branch, there's nothing to commit, but you may want to push it.
-    message.hidden = own.compare === 'branch';
-    commitButton.hidden = own.compare === 'branch';
-
-    const paths = new Set(all.map(({ file }) => file.path));
-    const fresh = all.filter(({ section, file }) => freshness(section, file)).length;
-    summary.textContent = paths.size ? plural(paths.size, 'file') + (fresh ? `, ${fresh} to look at` : '') : '';
-    lookedButton.hidden = !fresh;
-  }
+  });
 
   function rowFor({ section, file }) {
     const own = recall();
@@ -865,8 +872,12 @@ export function createReview({ root, api, host, fontSize }) {
     const key = JSON.stringify(worktrees);
     if (key === JSON.stringify(state.worktrees)) return;
     state.worktrees = worktrees;
-    worktreeList.replaceChildren(...worktrees.all.map(worktreeRow));
+    renderWorktreeRows();
   }
+
+  const renderWorktreeRows = steady(worktreeList, () => {
+    worktreeList.replaceChildren(...(state.worktrees?.all ?? []).map(worktreeRow));
+  });
 
   function worktreeRow(worktree) {
     const row = el('div', `worktree${worktree.current ? ' current' : ''}${worktree.missing ? ' missing' : ''}`);

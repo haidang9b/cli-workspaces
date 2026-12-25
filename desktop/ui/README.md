@@ -39,7 +39,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `history.js` | done | its History view: the commit graph (SVG) and one commit's changes |
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
-| `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`: what those share |
+| `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |

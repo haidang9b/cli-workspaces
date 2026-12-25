@@ -201,13 +201,16 @@ class Window {
     }
   }
 
-  /** Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click. */
-  async click(selector, text = '', { button = 'left', count = 1 } = {}) {
+  /**
+   * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click.
+   * `holding`: what happens while the button is down.
+   */
+  async click(selector, text = '', { button = 'left', count = 1, holding = null } = {}) {
     const at = await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
     for (let clickCount = 1; clickCount <= count; clickCount++) {
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await this.#send('Input.dispatchMouseEvent', { type, ...at, button, clickCount });
-      }
+      await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount });
+      await holding?.();
+      await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount });
     }
   }
 

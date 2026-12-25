@@ -11,7 +11,7 @@ import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
 import { createNotebook, isNotebook } from './notebook.js';
-import { button, el } from './reviewparts.js';
+import { button, el, steady } from './reviewparts.js';
 import { createTable } from './tableview.js';
 import { setTip } from './tooltip.js';
 
@@ -185,6 +185,7 @@ export class Documents {
   #dir = null;
   #sets = new Map(); // directory -> { open: [Doc], active: Doc | null }
   #code;
+  #paintStrip; // #drawStrip, when no click would get lost
   #told = 0; // how many unsaved documents the backend knows of
   #blameTimer = 0;
   #blames = new Map();
@@ -207,6 +208,7 @@ export class Documents {
     this.strip = el('div', 'doc-strip');
     this.strip.setAttribute('role', 'tablist');
     this.strip.setAttribute('aria-label', 'Open documents');
+    this.#paintStrip = steady(this.strip, () => this.#drawStrip());
     this.bar = el('div', 'doc-bar');
     this.path = el('span', 'doc-path');
     this.tools = el('span', 'doc-tools');
@@ -801,7 +803,7 @@ export class Documents {
     this.#host.changed();
   }
 
-  #paintStrip() {
+  #drawStrip() {
     const { open = [], active = null } = this.#set() ?? {};
     const key = JSON.stringify([open.map((doc) => [doc.path, doc.dirty, Boolean(doc.conflict), doc.gone]), active?.path]);
     if (key === this.strip.dataset.key) return;
