@@ -96,6 +96,7 @@ fn main() {
             review::git_pull,
             review::git_fetch,
             review::git_worktrees,
+            review::worktree_files,
             review::add_worktree,
             review::remove_worktree,
             gitops::git_branches,

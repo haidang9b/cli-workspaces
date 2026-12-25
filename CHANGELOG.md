@@ -71,6 +71,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   such as `src/main.rs:12`, and it opens in Files at that line. It works for
   files in the folder the terminal was started in, and the keyboard stays in the
   terminal. Without Ctrl, a click does what it always did.
+- **A new worktree can bring your `.env` along.** List the files git ignores
+  that your project needs in `.worktreeinclude`, at the top of the repository,
+  with patterns as in `.gitignore`. **+ New worktree** then shows which files
+  it copies and how big they are, with a box to leave them out. Nothing that
+  is already there is replaced, and a CLI's login file is never copied.
 
 ## 0.2.4 (2026-12-25)
 

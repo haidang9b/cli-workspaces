@@ -65,13 +65,19 @@ impl Git {
 
     /// Those of `paths` (from the top of the repository) that git ignores.
     pub(crate) fn ignored(&self, paths: &[String]) -> Result<HashSet<String>> {
+        // With `./` in front, a name that starts with `:` isn't pathspec magic.
+        // This command knows no `--literal-pathspecs`.
         let mut stdin = Vec::new();
         for path in paths {
+            stdin.extend_from_slice(b"./");
             stdin.extend_from_slice(path.as_bytes());
             stdin.push(0);
         }
         let output = self.ask(&["check-ignore", "-z", "--stdin"], Some(stdin))?;
-        Ok(output.fields().into_iter().collect())
+        let named = output.fields().into_iter();
+        Ok(named
+            .map(|path| path.strip_prefix("./").map(str::to_owned).unwrap_or(path))
+            .collect())
     }
 
     /// Every file here that git doesn't ignore, and whether there are more.
@@ -145,6 +151,17 @@ mod tests {
             b"one\r\n"
         );
         assert_eq!(git.committed("new.txt").unwrap(), None);
+    }
+
+    #[test]
+    fn a_name_that_starts_with_a_colon_is_only_a_name() {
+        let Some(repo) = Repo::new() else { return };
+        repo.file(".gitignore", "*.log\n");
+        let paths = [":(top)a.log", ":!b.log", "c d.log", "notes.txt"].map(str::to_owned);
+        let ignored = repo.open().ignored(&paths).unwrap();
+        let mut ignored: Vec<&str> = ignored.iter().map(String::as_str).collect();
+        ignored.sort_unstable();
+        assert_eq!(ignored, [":!b.log", ":(top)a.log", "c d.log"]);
     }
 
     #[test]

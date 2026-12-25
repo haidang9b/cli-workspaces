@@ -29,6 +29,9 @@ struct ToolDir {
 pub struct Root {
     dir: PathBuf,
     tools: Vec<ToolDir>,
+    /// Profiles' directories that aren't full paths: which one is meant
+    /// depends on where the CLI starts.
+    relative: Vec<ToolDir>,
 }
 
 impl Root {
@@ -47,13 +50,22 @@ impl Root {
                 dir: comparable(&paths.home.join(adapter.config_dir_name())),
             })
             .collect();
+        let mut relative = Vec::new();
         for profile in config.profiles.values() {
             for (tool, dir) in profile.tool_dirs() {
+                let tool = adapters::get(tool).display_name();
+                // A tab's program starts in the directory it shows.
+                let from_here = comparable(&real.join(&dir));
                 tools.push(ToolDir {
-                    tool: adapters::get(tool).display_name(),
-                    // A tab's program starts in the directory it shows.
-                    dir: comparable(&real.join(dir)),
+                    tool,
+                    dir: from_here,
                 });
+                let names = dir.components();
+                let names = names.filter(|part| matches!(part, Component::Normal(_)));
+                let names = comparable_name(&names.collect::<PathBuf>());
+                if dir.is_relative() && !names.as_os_str().is_empty() {
+                    relative.push(ToolDir { tool, dir: names });
+                }
             }
         }
         for (tool, dir) in &paths.tool_dirs {
@@ -62,7 +74,11 @@ impl Root {
                 dir: comparable(dir),
             });
         }
-        Ok(Self { dir: real, tools })
+        Ok(Self {
+            dir: real,
+            tools,
+            relative,
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -72,9 +88,15 @@ impl Root {
     /// The same rules for the whole repository the directory is in: paths then
     /// start at its top, as git's do.
     pub(super) fn repository(&self, git: &Git) -> Self {
+        self.moved_to(git.root())
+    }
+
+    /// The same rules for another directory.
+    pub(super) fn moved_to(&self, dir: &Path) -> Self {
         Self {
-            dir: git.root().to_owned(),
+            dir: dir.to_owned(),
             tools: self.tools.clone(),
+            relative: self.relative.clone(),
         }
     }
 
@@ -214,6 +236,37 @@ impl Root {
         [comparable_name(full), resolved(full)]
             .iter()
             .find_map(|path| self.login_at(path))
+    }
+
+    /// The same for a file that will be copied. `real` is where `full` leads to,
+    /// which the caller knows already. It is stricter: a profile's directory
+    /// that isn't a full path counts wherever it is in here, because its CLI
+    /// may have been started in any directory.
+    pub(super) fn login_to_copy(&self, full: &Path, real: &Path) -> Option<&'static str> {
+        let real = paths::strip_verbatim(real.to_owned());
+        [full, &real].iter().find_map(|path| {
+            let path = comparable_name(path);
+            let login = self.login_at(&path);
+            login.or_else(|| self.with_relative_on(&path).login_at(&path))
+        })
+    }
+
+    /// Only the directories in `relative`, where `path` goes through one.
+    fn with_relative_on(&self, path: &Path) -> Self {
+        let top = comparable_name(&self.dir);
+        let on_path = |own: &ToolDir| {
+            let inside = path.strip_prefix(&top).ok()?.ancestors().skip(1);
+            let dir = inside.filter(|dir| dir.ends_with(&own.dir)).last()?;
+            Some(ToolDir {
+                tool: own.tool,
+                dir: top.join(dir),
+            })
+        };
+        Self {
+            dir: self.dir.clone(),
+            tools: self.relative.iter().filter_map(on_path).collect(),
+            relative: Vec::new(),
+        }
     }
 
     fn login_at(&self, path: &Path) -> Option<&'static str> {

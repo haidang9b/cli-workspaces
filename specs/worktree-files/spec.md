@@ -1,10 +1,10 @@
 # Worktree files: a new worktree gets the files git leaves out
 
-Status: draft
+Status: shipped
 Milestone: M3.3
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview.
 
 ## Problem
 
@@ -41,10 +41,14 @@ In the **window**, the only surface that makes worktrees.
 
 - **Copies, not links.** With a link, a CLI that edits `.env` in one worktree changes it in all of them.
 - **`.worktreeinclude`**, the name Orca uses, instead of one of our own.
+- **Copying a file that may hold keys is fine on a click**, given B4 and B6. The rule against storing secrets is about our own files.
+- **The box is on by default**, up to the limit in B7: the user wrote the list, so it is what they want.
+- **Which files is worked out twice**: for the dialog, and again when the user presses Create. The window only sends yes or no, never a list of paths.
 
 ## Where it lives
 
-- `src/git/worktree.rs`: which files, and copying them. git does the matching, so the patterns mean what they mean in `.gitignore`.
+- `src/git/worktree.rs`: which files. git does the matching, so the patterns mean what they mean in `.gitignore`.
+- `src/files/worktree.rs`: what is left out, and copying the rest. Here and not in `git`, which doesn't know the CLIs' own files: `files::guard` does.
 - `desktop/src/review.rs` `add_worktree`, and `worktreeDialog` in `desktop/ui/dialogs.js`.
 
 ## Test seams
@@ -61,5 +65,4 @@ In the **window**, the only surface that makes worktrees.
 
 ## Open questions
 
-1. **Copying a file that may hold keys, on a click?** The rule against storing secrets is about our own files. → Yes, with B4 and B6.
-2. **Is the box on by default?** The user wrote the list, so it is what they want. → Yes, up to the limit in B7.
+None.

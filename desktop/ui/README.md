@@ -97,7 +97,8 @@ These come from the project's CLAUDE.md and are not optional.
 - `api.gitStatus(dir)`: `{ repo: "github.com/me/shop (api)", branch: "main" | null, commit: "4f2a9c8" | null,
   hasUpstream, ahead, behind, staged, modified, untracked, conflicted, status: "main ^1 ~2 ?1",
   tone: "good"|"warn"|"bad" }` or `null` outside a repository. `branch` is null when HEAD is detached.
-- `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees` read;
+- `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees /
+  worktreeFiles` read;
   `gitStage / gitUnstage / gitDiscard / gitCommit / gitPush / gitPull / gitFetch / addWorktree / removeWorktree`
   change something, so they're called only from their button's click. Shapes: `api.js` and `src/git/`.
   The same goes for branches, stash, merging, tags and remotes; those that only read are `gitBranches`,
@@ -286,6 +287,10 @@ export function folderDialog({ overview, existing = null, parent = null, save })
 //   save({ original, path, color }); fields: Name (no / or \), Inside (a <select class="folder-select"> of
 //   folders, minus the folder itself and its subfolders), Color ("Auto" = inherit + swatches + custom),
 //   Preview (folder icon + name in the color it will have).
+
+export function worktreeDialog({ current, branches, folder, workspaceName, like, files, save })   // → Promise<boolean>
+//   save({ branch, base, path, workspace, copy }). files() → api.worktreeFiles: the files git ignores that the
+//   worktree would get, shown as .worktree-files with a box (`copy`). Create waits until they're known.
 
 export function settingsDialog({ overview, flash, preview, save })   // → Promise<boolean>
 //   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);

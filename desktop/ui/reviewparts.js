@@ -17,6 +17,12 @@ export function button(className, text, title, onClick) {
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+export function sizeText(bytes) {
+  if (bytes < 1024) return plural(bytes, 'byte');
+  const mb = bytes / (1024 * 1024);
+  return mb < 1 ? `${Math.round(bytes / 1024)} KB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
+}
+
 /** Change kinds: the letter to show, and what it means. */
 const KINDS = {
   added: ['A', 'Added'],

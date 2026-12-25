@@ -11,6 +11,7 @@
 // focus can't leave it.
 
 import { icon } from './icons.js';
+import { plural, sizeText } from './reviewparts.js';
 
 const EDGE = 8; // keep menus this far from the window edges
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1006,13 +1007,79 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
 // ---------------------------------------------------------------------------
 // Worktree form
 
+/** "a, b, c and 4 more", of { count, first }. */
+function someOf({ count, first }) {
+  const shown = first.slice(0, 3);
+  const more = count - shown.length;
+  return shown.join(', ') + (more ? ` and ${more} more` : '');
+}
+
+/**
+ * The files a new worktree gets besides what's in git, with a box to leave them out. `look()` finds out
+ * which (api.worktreeFiles); `changed()` is called when that's known. Nothing shows if there are none.
+ */
+function worktreeFiles(id, look, changed) {
+  const box = attrs(make('input'), { id, type: 'checkbox' });
+  const title = make('span');
+  const label = attrs(make('label', 'check-row'), { for: id });
+  label.append(box, title);
+  const names = make('ul', 'worktree-file-names');
+  const notes = make('div', 'worktree-file-notes');
+  const element = attrs(make('div', 'field worktree-files'), { 'aria-live': 'polite' });
+  element.hidden = true;
+  const self = { element, box, looking: Boolean(look) };
+  const show = (...parts) => {
+    element.replaceChildren(...parts);
+    element.hidden = false;
+  };
+  const note = (text, warn = false) => {
+    if (text) notes.append(make('div', `field-hint${warn ? ' warn' : ''}`, text));
+  };
+
+  const slow = setTimeout(() => {
+    if (self.looking) show(make('div', 'field-hint', 'Looking for files to copy…'));
+  }, 400);
+  const found = ({ files, bytes, large, logins, outside, other }) => {
+    if (large) note("That's a lot, so it starts off.", true);
+    note(files.count ? 'Listed in .worktreeinclude, and copied from the main worktree.' : 'No file that git ignores matches .worktreeinclude.');
+    if (logins.count) note(`Left out: ${someOf(logins)}. ${logins.count > 1 ? 'They' : 'It'} can hold a CLI's login, which is never copied.`);
+    if (outside.count) note(`Left out: ${someOf(outside)}. A link leads out of the repository there.`);
+    if (other.count) note(`Left out: ${someOf(other)}. Only plain files are copied.`);
+    if (!files.count) return show(notes);
+    box.checked = !large;
+    title.textContent = `Copy ${plural(files.count, 'file')} git ignores (${sizeText(bytes)})`;
+    names.replaceChildren(...files.first.map((name) => make('li', '', name)));
+    const more = files.count - files.first.length;
+    if (more) names.append(make('li', 'more', `and ${more} more`));
+    return show(label, names, notes);
+  };
+  if (look) {
+    look()
+      .then((files) => {
+        if (files) found(files);
+        else element.hidden = true;
+      })
+      .catch((error) => {
+        note(`No files will be copied: ${errorText(error)}`, true);
+        show(notes);
+      })
+      .finally(() => {
+        clearTimeout(slow);
+        self.looking = false;
+        changed();
+      });
+  }
+  return self;
+}
+
 /**
  * Make a worktree: another folder of the repository, on its own branch. Resolves true once
- * `save({ branch, base, path, workspace })` succeeded, false when cancelled.
+ * `save({ branch, base, path, workspace, copy })` succeeded, false when cancelled.
  * `current`: the branch checked out now; `branches`: the others; `folder`: where worktrees go;
- * `workspaceName`: the workspace it's made from (`like`), or the repository's name.
+ * `workspaceName`: the workspace it's made from (`like`), or the repository's name;
+ * `files()`: which files git ignores it would get (`copy`: it gets them).
  */
-export function worktreeDialog({ current = null, branches = [], folder = '', workspaceName = '', like = false, save } = {}) {
+export function worktreeDialog({ current = null, branches = [], folder = '', workspaceName = '', like = false, files = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-worktree-${++nextId}`;
     let closed = false;
@@ -1062,6 +1129,9 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
     const nameHint = hint(`${base}-name-hint`, nameInput);
     body.append(field('Save as workspace', nameInput.id, nameInput, nameHint));
 
+    const extra = worktreeFiles(`${base}-copy`, files, () => update());
+    body.append(extra.element);
+
     const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
@@ -1088,8 +1158,10 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
       baseSelect.disabled = exists;
       showHint(nameHint, nameInput, nameError(), like ? `Listed next to ${workspaceName}, with its icon and color.` : null);
       saveButton.textContent = saving ? 'Creating…' : 'Create';
-      saveButton.disabled = saving || !branch || /\s/.test(branch) || !pathInput.value.trim() || Boolean(nameError());
+      // Nobody can say yes to files that aren't on show yet.
+      saveButton.disabled = saving || extra.looking || !branch || /\s/.test(branch) || !pathInput.value.trim() || Boolean(nameError());
       cancelButton.disabled = saving;
+      extra.box.disabled = saving;
     };
     const changed = () => {
       errorBox.hidden = true;
@@ -1108,6 +1180,7 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
           base: baseSelect.value || null,
           path: pathInput.value.trim(),
           workspace: nameInput.value.trim() || null,
+          copy: extra.box.checked,
         });
       } catch (error) {
         failure = errorText(error);

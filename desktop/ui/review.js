@@ -1206,6 +1206,7 @@ export function createReview({ root, api, host, fontSize }) {
         folder: state.worktrees.folder,
         workspaceName: like ?? main.split(/[\\/]/).pop() ?? '',
         like: like !== null,
+        files: () => api.worktreeFiles(dir),
         save: async (values) => {
           made = await api.addWorktree(dir, { ...values, like });
         },
@@ -1215,9 +1216,19 @@ export function createReview({ root, api, host, fontSize }) {
     }
     if (!made) return;
     await host.workspacesChanged();
-    await refresh();
-    host.message(made.workspace ? `Saved workspace ${made.workspace} for the new worktree.` : 'The worktree is ready.', 'good');
+    refresh(); // not waited for: where git is slow it can go on and on
+    const { files = 0, problem = null } = made.copied ?? {};
+    const ready = made.workspace ? `Saved workspace ${made.workspace} for the new worktree.` : 'The worktree is ready.';
+    host.message(files ? `${ready} Copied ${plural(files, 'file')}.` : ready, 'good');
     try {
+      // Before something starts there that needs them.
+      const goOn = !problem || (await confirmDialog({
+        title: 'Some files are missing',
+        message: `The worktree is ready, but not every file could be copied into it.\n\n${problem}`,
+        confirmLabel: 'Open it anyway',
+        cancelLabel: 'Not now',
+      }));
+      if (!goOn) return;
       await host.openMenu(made.dir, newWorktreeButton);
     } catch (err) {
       showError(err);

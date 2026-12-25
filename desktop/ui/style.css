@@ -1710,6 +1710,47 @@ mark.search-hit {
   width: min(480px, 100%);
 }
 
+/* New worktree: the files git ignores that it gets a copy of. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.check-row input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.worktree-file-names {
+  max-height: 92px;
+  margin: 0;
+  padding: 6px 10px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  list-style: none;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.worktree-file-names .more {
+  color: var(--text-dim);
+}
+
+.worktree-file-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* Pick from a list: at the top, like an editor's. */
 
 .picker-backdrop {

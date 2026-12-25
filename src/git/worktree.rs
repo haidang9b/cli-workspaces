@@ -43,7 +43,52 @@ pub struct NewWorktree {
     pub base: Option<String>,
 }
 
+/// Names files for new worktrees, as patterns like in `.gitignore`.
+const INCLUDE_FILE: &str = ".worktreeinclude";
+
 impl Git {
+    /// git in the repository's main worktree. `None` when it has none (a bare
+    /// repository), or when its directory is gone.
+    pub(crate) fn main_worktree(&self) -> Result<Option<Self>> {
+        let output = self.read(&["worktree", "list", "--porcelain"])?;
+        let all = parse_list(&output.text());
+        let Some(main) = all.first() else {
+            return Ok(None);
+        };
+        match Self::open(self.bin(), Path::new(&main.path)) {
+            Ok(main) => Ok(Some(main)),
+            Err(GitError::NotARepo(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The files here that a new worktree gets a copy of: those that a line in
+    /// `.worktreeinclude` matches and that git ignores. A directory with a
+    /// repository of its own is one entry, with a `/` at the end. `None`:
+    /// there's no such list.
+    pub(crate) fn listed_for_worktrees(&self) -> Result<Option<Vec<String>>> {
+        if !self.root().join(INCLUDE_FILE).is_file() {
+            return Ok(None);
+        }
+        let output = self.read(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            &format!("--exclude-from={INCLUDE_FILE}"),
+        ])?;
+        if output.truncated {
+            return refuse(format!(
+                "{INCLUDE_FILE} matches too many files; name fewer in it"
+            ));
+        }
+        let mut files = output.fields();
+        // Matched by the list isn't ignored: git would show the copy as a new file.
+        let ignored = self.ignored(&files)?;
+        files.retain(|file| ignored.contains(file));
+        Ok(Some(files))
+    }
+
     pub fn worktrees(&self) -> Result<Worktrees> {
         let output = self.read(&["worktree", "list", "--porcelain"])?;
         let mut all = parse_list(&output.text());
@@ -277,6 +322,62 @@ mod tests {
         assert!(
             repo.git(&["branch"]).contains("feat/login"),
             "the branch stays"
+        );
+    }
+
+    #[test]
+    fn the_main_worktree_is_found_from_every_other_one() {
+        let Some(repo) = Repo::new() else { return };
+        repo.commit("start");
+        let main = |dir: PathBuf| {
+            let git = Git::open(repo.open().bin(), &dir).unwrap();
+            let main = git.main_worktree().unwrap();
+            main.map(|main| main.root().to_owned())
+        };
+        repo.git(&["worktree", "add", "-q", "../other"]);
+        assert_eq!(main(repo.path()), Some(repo.path()));
+        assert_eq!(main(repo.outside().join("other")), Some(repo.path()));
+
+        repo.git(&["clone", "-q", "--bare", ".", "../bare.git"]);
+        let bare = repo.outside().join("bare.git");
+        repo.git_in(&bare, &["worktree", "add", "-q", "../of-bare"]);
+        assert_eq!(main(repo.outside().join("of-bare")), None);
+    }
+
+    #[test]
+    fn the_list_for_new_worktrees_reads_like_a_gitignore() {
+        let Some(repo) = Repo::new() else { return };
+        repo.file("start.txt", "");
+        repo.commit("start");
+        assert_eq!(repo.open().listed_for_worktrees().unwrap(), None);
+        for ignored in [
+            ".env",
+            ".env.example",
+            "sub dir/.env",
+            "certs/deep/local ch\u{e0}o.pem",
+            "a[1].local",
+            "b1.local",
+            "build/out.bin",
+        ] {
+            repo.file(ignored, "x\n");
+        }
+        repo.file("kept.local", "x\n");
+        repo.file("new.txt", "x\n");
+        repo.file(
+            ".gitignore",
+            ".env*\ncerts/\n*.local\n!kept.local\nbuild/\n",
+        );
+        repo.file(
+            ".worktreeinclude",
+            "# for a new worktree\r\n\r\n.env*\r\n!.env.example\r\n/certs/\r\na\\[1].local\r\n\
+             kept.local\r\nnew.txt\r\nstart.txt\r\n",
+        );
+        repo.git(&["add", "-f", "sub dir/.env"]);
+        let listed = repo.open().listed_for_worktrees().unwrap().unwrap();
+        // Not: matched by `!`, tracked (start.txt, sub dir/.env), or not ignored (kept.local, new.txt).
+        assert_eq!(
+            listed,
+            [".env", "a[1].local", "certs/deep/local ch\u{e0}o.pem"]
         );
     }
 

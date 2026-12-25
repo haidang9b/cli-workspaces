@@ -10,7 +10,7 @@ use crate::paths::{self, Paths};
 pub struct Repo {
     /// Holds the repository and what tests put next to it.
     dir: tempfile::TempDir,
-    bin: PathBuf,
+    pub bin: PathBuf,
 }
 
 impl Repo {

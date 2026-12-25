@@ -160,9 +160,18 @@ export const api = {
 
   /** { all: [{ path, branch, commit, main, current, missing, changed, ahead, behind }], folder }. */
   gitWorktrees: (dir) => invoke('git_worktrees', { dir }),
-  /** Make a worktree, saved as `workspace` if given (looking `like` another one). → { dir, workspace } */
-  addWorktree: (dir, { path, branch, base = null, workspace = null, like = null }) =>
-    invoke('add_worktree', { dir, path, branch, base, workspace, like }),
+  /**
+   * What a new worktree would get besides what's in git, or null when the repository has no .worktreeinclude:
+   * { files, bytes, large, logins, outside, other }. All but `bytes` and `large` are { count, first: [names] };
+   * the last three are left out.
+   */
+  worktreeFiles: (dir) => invoke('worktree_files', { dir }),
+  /**
+   * Make a worktree, saved as `workspace` if given (looking `like` another one). `copy`: with those files.
+   * → { dir, workspace, copied: null | { files, bytes, kept, failed, problem: null | text } }
+   */
+  addWorktree: (dir, { path, branch, base = null, workspace = null, like = null, copy = false }) =>
+    invoke('add_worktree', { dir, path, branch, base, workspace, like, copy }),
   /** Remove a worktree's folder. Resolves to the names of the workspaces forgotten with it. */
   removeWorktree: (dir, path) => invoke('remove_worktree', { dir, path }),
 

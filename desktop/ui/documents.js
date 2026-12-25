@@ -12,7 +12,7 @@ import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
 import { createNotebook, isNotebook } from './notebook.js';
-import { button, el, steady } from './reviewparts.js';
+import { button, el, sizeText, steady } from './reviewparts.js';
 import { createTable } from './tableview.js';
 import { setTip } from './tooltip.js';
 
@@ -76,12 +76,6 @@ function age(seconds) {
   if (!unit) return 'just now';
   const n = Math.floor(past / size);
   return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
-}
-
-function sizeText(bytes) {
-  if (bytes < 1024) return `${bytes} bytes`;
-  const mb = bytes / (1024 * 1024);
-  return mb < 1 ? `${Math.round(bytes / 1024)} KB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
 
 /** A file that is open. Viewers get this object as their `doc`. */
