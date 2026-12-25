@@ -111,3 +111,17 @@ _Avoid_: ours, theirs (git swaps them in a rebase)
 **In the way**:
 Said of uncommitted changes that checking out a branch would overwrite. Other uncommitted changes simply come along.
 _Avoid_: dirty, blocking
+
+## Config sync
+
+**Config sync**:
+Writing the **shared files** into each **tool**'s own files. Always both words in text shown to users: "Sync" alone is git's pull and push in the review panel.
+_Avoid_: sync on its own, settings sync, import
+
+**Shared files**:
+The user's `instructions.md` and `mcp.toml` in CLI Workspaces' config directory: what every **tool** should know, written once.
+_Avoid_: source, master copy, template
+
+**Shared part**:
+The lines between the two `cliws` markers in a **tool**'s instructions file. **Config sync** owns them; the rest of the file is the user's.
+_Avoid_: block (that's a part of a **page**), managed section, region
