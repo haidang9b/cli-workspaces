@@ -76,7 +76,6 @@ export function createReview({ root, api, host, fontSize }) {
     worktrees: null,
     listKey: null,
     diffKey: null,
-    again: false, // refresh once more when the running one is done
     acting: null, // the name of the git action that is running
     carry: null, // paths that stay looked at while they're staged or unstaged
   };
@@ -520,25 +519,29 @@ export function createReview({ root, api, host, fontSize }) {
     refresh();
   }
 
-  /** The refresh that is running, if any. */
+  /** The load that is running, and the one after it, if any. */
   let running = null;
+  let next = null;
 
-  /** Load what the open view shows. One at a time; asked again meanwhile, it runs once more. */
+  /**
+   * Load what the open view shows. One at a time; asked again meanwhile, it runs once more. Done when a load
+   * that began after the question is: in a big repository the timer asks again before each one ends, so
+   * waiting until nobody asks anymore could take forever.
+   */
   function refresh() {
     if (!state.open || !state.dir) return Promise.resolve();
-    if (running) {
-      state.again = true;
+    if (!running) {
+      running = load().finally(() => {
+        running = null;
+      });
       return running;
     }
-    running = (async () => {
-      do {
-        state.again = false;
-        await load();
-      } while (state.again);
-    })().finally(() => {
-      running = null;
-    });
-    return running;
+    const again = () => {
+      next = null;
+      return refresh();
+    };
+    next ??= running.then(again, again);
+    return next;
   }
 
   async function load() {

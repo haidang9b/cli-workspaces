@@ -293,6 +293,21 @@ describe('Git', { concurrency: 4 }, () => {
     });
   });
 
+  test('the panel catches up in a repository where a look takes longer than the pause between two', async () => {
+    const files = { 'a.txt': 'old\n', 'slow.txt': 'old\n', '.gitattributes': 'slow.txt filter=slow\n' };
+    await inRepository({ files, uncommitted: { 'a.txt': 'new\n', 'slow.txt': 'new\n' } }, async (window, project) => {
+      identify(project.git);
+      project.git('commit', '-q', '-m', 'A second one', 'a.txt');
+      // git runs it several times for one look, which then takes about 5 s. The panel asks for one every 3 s.
+      project.git('config', 'filter.slow.clean', 'sleep 0.7; cat');
+      await openPanel(window);
+      await window.waitFor('the files', () => document.querySelectorAll('.file-row').length === 1);
+      await menu(window, 'Undo last commit');
+      await window.waitFor('the message back', () => document.querySelector('.commit-message').value === 'A second one');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test("a row's buttons take the click that comes just as the list is drawn anew", async () => {
     await inRepository({}, async (window, project) => {
       await project.write('app.txt', text('ONE', 'ten'));

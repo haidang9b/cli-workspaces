@@ -56,6 +56,9 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   session says.
 - Fixed: `cliws profile add --env` without a name (`--env <value>`) repeated the
   whole value in its error message, and that could be a token.
+- Fixed: in a repository where git takes more than three seconds, the review
+  panel never caught up after some actions: **Stashing…** and renaming a branch
+  stayed open, and **Undo last commit** didn't bring the message back.
 
 ## 0.2.4 (2026-12-25)
 
