@@ -161,7 +161,7 @@ export class CodeView {
   #monaco = null;
   #editor = null;
   #diff = null;
-  #original = null; // the model on the left of the comparison
+  #comparison = null; // what the comparison shows, worked out by Monaco: { model: { original, modified }, dispose }
   #shown = null; // { doc, diff }
   #options;
   #seq = 0;
@@ -284,11 +284,10 @@ export class CodeView {
         });
         this.#listen(this.#diff.getModifiedEditor());
       }
-      if (!this.#original || this.#original.getValue() !== original || this.#diff.getModel()?.modified !== model) {
-        const old = this.#original;
-        this.#original = this.#monaco.editor.createModel(original, model.getLanguageId());
-        this.#diff.setModel({ original: this.#original, modified: model });
-        old?.dispose();
+      const now = this.#comparison?.model;
+      if (now?.original.getValue() !== original || now.modified !== model) {
+        const left = this.#monaco.editor.createModel(original, model.getLanguageId());
+        this.#compare(this.#diff.createViewModel({ original: left, modified: model }));
       }
       this.#diff.updateOptions(readOnly);
     } else {
@@ -302,11 +301,7 @@ export class CodeView {
       }
       this.#editor.updateOptions(readOnly);
       // Let go of a comparison nobody sees.
-      if (this.#diff?.getModel()) {
-        this.#diff.setModel(null);
-        this.#original?.dispose();
-        this.#original = null;
-      }
+      this.#compare(null);
     }
     const editor = this.#current;
     if (goTo) {
@@ -376,12 +371,24 @@ export class CodeView {
     this.#current?.trigger('menu', id, null);
   }
 
+  /**
+   * Show this comparison, or none, and let go of the one before it. Monaco keeps those it makes by itself, and goes on
+   * working out what differs in texts that are gone.
+   */
+  #compare(next) {
+    const before = this.#comparison;
+    this.#comparison = next;
+    this.#diff?.setModel(next);
+    before?.dispose();
+    before?.model.original.dispose();
+  }
+
   /** Let go of a document's model: it's closed, or shown as something else. */
   drop(doc) {
     if (this.#shown?.doc === doc) {
       this.#seq++;
       this.#editor?.setModel(null);
-      this.#diff?.setModel(null);
+      this.#compare(null);
       this.#shown = null;
     }
     const { model } = doc;

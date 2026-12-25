@@ -309,6 +309,43 @@ describe('Files', { concurrency: 5 }, () => {
     });
   });
 
+  test('a comparison closed before it was worked out leaves no error', async () => {
+    await withProject({ files: FILES, uncommitted: { 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window) => {
+      await window.click('#toggle-files');
+      // The editor's worker answers only when it's told to, like one that is still starting on a busy computer.
+      await window.look(() => {
+        const { set, get } = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+        const waiting = [];
+        globalThis.answers = () => {
+          globalThis.answers = null;
+          for (const answer of waiting) answer();
+        };
+        Object.defineProperty(Worker.prototype, 'onmessage', {
+          configurable: true,
+          get,
+          set(listener) {
+            const later = (event) => (globalThis.answers ? waiting.push(() => listener(event)) : listener(event));
+            set.call(this, listener && later);
+          },
+        });
+      });
+      await openText(window, 'notes.txt');
+      await window.click('.doc-changes');
+      await window.waitFor('the comparison', () => document.querySelector('.monaco-diff-editor')?.textContent.includes('two'));
+      await window.click('.doc-changes');
+      await window.waitFor('the text alone', () => document.querySelector('.code-view:not([hidden]) .view-line'));
+      await sleep(100); // Monaco lets go of the comparison a moment later
+      await window.look(() => globalThis.answers());
+      await sleep(1000);
+      assert.deepEqual(window.problems, []);
+
+      // The next one works.
+      await window.click('.doc-changes');
+      await window.waitFor('the changed line', () => document.querySelector('.monaco-diff-editor .line-insert'));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   const editorShows = (window) => window.waitFor('the editor', () => document.querySelector('.code-view:not([hidden]) .view-line'));
 
   test('a file that is still loading leaves the keys where the user went', async () => {
