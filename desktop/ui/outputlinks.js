@@ -1,8 +1,8 @@
-// The paths in a terminal's output that open a file: underlined while Ctrl is held and the pointer is on one, and
-// opened by Ctrl+click. Without Ctrl nothing is looked up, and a click is the terminal's or the program's.
+// The paths and web addresses in a terminal's output: underlined while Ctrl is held and the pointer is on one, and
+// followed by Ctrl+click. Without Ctrl nothing is looked up, and a click is the terminal's or the program's.
 //
 // Hard rule (CLAUDE.md): nothing here writes to a session, and the press on a link isn't passed on to its program.
-// The output is untrusted text: which parts of a line name a file is decided in src/files/output.rs.
+// The output is untrusted text: which parts of a line are links is decided in src/files/output.rs and src/web.rs.
 
 const REST_MS = 60; // a line that changes sooner isn't looked up, so output that rushes by asks nothing
 const MAX_ROWS = 50; // that one line wraps over
@@ -16,7 +16,8 @@ export class OutputLinks {
    * @param {object} options
    * @param {object} options.term   an xterm.js Terminal that is open
    * @param {(text: string) => Promise<{ start: number, end: number }[]>} options.find  the links in one line, by index
-   * @param {(link: object, event: MouseEvent) => void} options.open  one of them got a Ctrl+click
+   * @param {(link: object, event: MouseEvent) => void} options.open  one of them got a Ctrl+click, or { address } of a
+   *   link that the program made itself (OSC 8)
    */
   constructor({ term, find, open }) {
     this._term = term;
@@ -53,6 +54,14 @@ export class OutputLinks {
       event.stopPropagation();
       term.focus();
     }, { signal });
+    // Links that a program makes itself, with a text that can say anything. xterm.js finds them, and underlines them
+    // without Ctrl too. It asks for none but http and https.
+    term.options.linkHandler = {
+      allowNonHttpProtocols: false,
+      hover: () => (this._over = true),
+      leave: () => (this._over = false),
+      activate: (event, address) => this._follow({ address }, event),
+    };
     this._disposables = [
       term.registerLinkProvider(this),
       term.onRender(() => this._held && this._askAgain()), // something else may be under the pointer now
@@ -114,10 +123,12 @@ export class OutputLinks {
       text: text.slice(link.start, link.end),
       hover: () => (this._over = true),
       leave: () => (this._over = false),
-      activate: (event) => {
-        if (event.button === 0 && ctrlHeld(event)) this._open(link, event);
-      },
+      activate: (event) => this._follow(link, event),
     }));
+  }
+
+  _follow(link, event) {
+    if (event.button === 0 && ctrlHeld(event)) this._open(link, event);
   }
 
   /** Look up the line the pointer is on. One at a time. */

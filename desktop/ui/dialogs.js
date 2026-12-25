@@ -59,8 +59,9 @@ export function isDialogOpen() {
 /**
  * Show a menu and resolve to the picked item's `value`, or null when it's
  * dismissed (Esc, a click outside, the window losing focus or resizing).
+ * `details`: an element with more to read, under the title.
  */
-export function showMenu({ anchor = null, title = '', subtitle = '', items = [] } = {}) {
+export function showMenu({ anchor = null, title = '', subtitle = '', details = null, items = [] } = {}) {
   return new Promise((resolve) => {
     const list = Array.isArray(items) ? items.filter(Boolean) : [];
     const menu = attrs(make('div', 'menu'), {
@@ -69,10 +70,11 @@ export function showMenu({ anchor = null, title = '', subtitle = '', items = [] 
       'aria-label': title || null,
     });
 
-    if (title || subtitle) {
+    if (title || subtitle || details) {
       const head = make('div', 'menu-header');
       if (title) head.append(make('div', 'menu-title', title));
       if (subtitle) head.append(make('div', 'menu-subtitle', subtitle));
+      if (details) head.append(details);
       menu.append(head);
     }
 
@@ -156,6 +158,7 @@ export function showMenu({ anchor = null, title = '', subtitle = '', items = [] 
       if (index >= 0 && index !== active && !rows[index].disabled) activate(index, false);
     });
     body.addEventListener('click', (event) => {
+      if (event.detail > 1) return; // the second half of a double click on what opened this menu
       const index = rowIndex(event.target);
       if (index >= 0) pick(index);
     });

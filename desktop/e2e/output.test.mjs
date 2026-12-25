@@ -1,5 +1,5 @@
 // What a terminal's output offers, end to end. Run with `build.cmd e2e`.
-// Which parts of a line name a file is tested in src/files/output.rs.
+// Which parts of a line are links is tested in src/files/output.rs and src/web.rs.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -41,6 +41,29 @@ const noLink = (window) => window.waitFor('no link under the pointer', (link) =>
 /** How often the window asked which files a line names. */
 const asked = (window) =>
   window.look(() => performance.getEntriesByType('resource').filter(({ name }) => name.endsWith('/output_links')).length);
+/** What the menu of a web address shows, once it's there. */
+const addressShown = (window) =>
+  window.waitFor('the address', () => {
+    const shown = document.querySelector('.menu .web-address');
+    return shown && {
+      address: shown.querySelector('.web-address-text').textContent,
+      host: shown.querySelector('.web-address-text strong').textContent,
+      notes: [...shown.querySelectorAll('.web-address-note')].map((note) => note.textContent).join(' '),
+    };
+  });
+/** Ctrl+click `text` in the terminal. */
+const follow = (window, text) =>
+  window.holdingCtrl(async () => {
+    await window.pointAt(text);
+    await link(window, text);
+    await window.clickOutput(text);
+  });
+const menuThere = (window) => window.look(() => Boolean(document.querySelector('.menu')));
+/** Close the menu, which opens nothing. */
+async function dismiss(window) {
+  await window.press('Escape');
+  await window.waitFor('the menu to close', () => !document.querySelector('.menu'));
+}
 const filesOpen = (window) => window.look(() => document.querySelector('.files-view').getClientRects().length > 0);
 
 describe('Output', { concurrency: 2 }, () => {
@@ -149,6 +172,94 @@ const timer = setInterval(() => {
     });
   });
 
+  test('Ctrl+click on a web address shows where it leads, to open or copy it', async () => {
+    const long = `https://example.com/${'a-long-way/'.repeat(30)}end`;
+    const program = `const link = (address, text) => \`\\x1b]8;;\${address}\\x1b\\\\\${text}\\x1b]8;;\\x1b\\\\\`;
+console.log('Local: http://localhost:5173/app?a=1&b=2, and src/app.js:12');
+console.log('Far: ${long} there');
+console.log('Sign in at https://github.com@login.example/ now');
+console.log('Your account: https://\u0430pple.com/id');
+console.log('Read ' + link('https://login.example/really', 'https://github.com/ours') + ' or ' + link('file:///C:/none.txt', 'a-local-file'));
+`;
+    await withProject({ files: { ...FILES, 'links.mjs': program } }, async (window) => {
+      await window.catchCopies();
+      await window.catchOpens();
+      await window.type('node links.mjs');
+      await window.press('Enter');
+      const local = 'http://localhost:5173/app?a=1&b=2';
+
+      // Without Ctrl nothing happens, as ever.
+      for (const text of [local, 'https://github.com/ours']) {
+        await window.clickOutput(text);
+        await sleep(500);
+        assert.equal(await menuThere(window), false, text);
+      }
+
+      // Seeing it opens nothing, and neither does the rest of a double click.
+      await follow(window, local);
+      assert.deepEqual(await addressShown(window), { address: local, host: 'localhost', notes: '' });
+      await window.screenshot('output-address');
+      await window.click('.menu-item', 'Open in browser', { first: 2, count: 2 });
+      await dismiss(window);
+      assert.deepEqual(await window.opened(), []);
+
+      await follow(window, local);
+      await window.click('.menu-item', 'Open in browser');
+      await window.waitFor('it to be opened', () => window.opens.length);
+      assert.deepEqual(await window.opened(), [local]);
+      assert.equal(await menuThere(window), false);
+
+      // One that goes on over several rows is one address, shown to its end.
+      await follow(window, 'example.com/a-long-way');
+      assert.equal((await addressShown(window)).address, long);
+      await window.screenshot('output-address-long');
+      await window.click('.menu-item', 'Copy address');
+      assert.equal(await window.copied(1), long);
+      await window.waitFor('the message', () => document.body.textContent.includes('Copied the address.'));
+
+      // A name in front, letters that look like others, and a text that says something else.
+      await follow(window, 'github.com@login.example');
+      const named = await addressShown(window);
+      assert.equal(named.address, 'https://github.com@login.example/');
+      assert.equal(named.host, 'login.example');
+      assert.match(named.notes, /before the @ is a user name\. This leads to login\.example\./);
+      await window.screenshot('output-address-user');
+      await dismiss(window);
+
+      await follow(window, '\u0430pple.com/id');
+      const alike = await addressShown(window);
+      assert.equal(alike.address, 'https://xn--pple-43d.com/id');
+      assert.equal(alike.host, 'xn--pple-43d.com');
+      assert.match(alike.notes, /reads \u0430pple\.com\./);
+      await window.screenshot('output-address-letters');
+      await dismiss(window);
+
+      await follow(window, 'https://github.com/ours');
+      assert.deepEqual(await addressShown(window), {
+        address: 'https://login.example/really',
+        host: 'login.example',
+        notes: '',
+      });
+      await window.screenshot('output-address-hidden');
+      await window.click('.menu-item', 'Copy address');
+      assert.equal(await window.copied(2), 'https://login.example/really');
+
+      // Another kind of address is no link. A path next to one still is.
+      await window.holdingCtrl(async () => {
+        await window.pointAt('a-local-file');
+        await noLink(window);
+        await window.clickOutput('a-local-file');
+        await sleep(500);
+        assert.equal(await window.look((link) => document.querySelector(link), LINK), null);
+        assert.equal(await menuThere(window), false);
+      });
+      await follow(window, 'src/app.js:12');
+      await waitForDocument(window, 'src/app.js');
+      assert.deepEqual(await window.opened(), [local]);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test('without Ctrl a click selects, or goes to the program, as ever', async () => {
     // A program that follows the mouse, and writes down what it hears.
     const program = `import { appendFileSync } from 'node:fs';
@@ -156,6 +267,7 @@ process.stdin.setRawMode(true);
 process.stdin.on('data', (data) => appendFileSync('heard.txt', JSON.stringify(String(data)) + '\\n'));
 appendFileSync('heard.txt', '');
 process.stdout.write('\\x1b[?1003h\\x1b[?1006hmouse on, see src/app.js:12\\r\\n');
+process.stdout.write('or \\x1b]8;;https://login.example/\\x1b\\\\its-own-link\\x1b]8;;\\x1b\\\\\\r\\n');
 `;
     const files = { ...FILES, 'out.txt': 'see src/app.js:12 now\n', 'mouse.mjs': program };
     await withProject({ files }, async (window, project) => {
@@ -188,6 +300,13 @@ process.stdout.write('\\x1b[?1003h\\x1b[?1006hmouse on, see src/app.js:12\\r\\n'
       const [, cell] = /<0;(\d+;\d+)M/.exec(click);
       const more = (await heard()).slice(click.length).split('\n').filter((line) => line && !line.includes(`[<51;${cell}M`));
       assert.deepEqual(more, [], 'a click on a link is not for the program');
+
+      // The same with a link that the program made itself.
+      await follow(window, 'its-own-link');
+      assert.equal((await addressShown(window)).address, 'https://login.example/');
+      await dismiss(window);
+      await sleep(500);
+      assert.doesNotMatch((await heard()).slice(click.length), /\[<(0|16);/, 'no press, with Ctrl or without');
       assert.deepEqual(window.problems, []);
     });
   });

@@ -1,6 +1,6 @@
 # Terminal find: search the output, and open what it names
 
-Status: agreed
+Status: shipped
 Milestone: M3.5
 Written: 2026-12-25
 
@@ -68,18 +68,27 @@ Made while building ticket 01, and not asked about:
 - **At most 1,000 matches are marked and counted** (`1000+`), the oldest ones, and always the one the bar is at. Each mark costs time with every new line.
 - **The bar lies over the output**, at the top right, or at the bottom when the match would be under it. A row of its own would resize the terminal, and programs draw anew then.
 
+Made while building ticket 03, and not asked about:
+
+- **The menu shows an address in plain ASCII, exactly as it opens** (B6): `Hà_Nội` in a path is `H%C3%A0_N%E1%BB%99i`. That reads worse, but nothing in it can be invisible, turn the rest around or look like another letter. The site is in bold, and under it stands what could mislead: a user name in front of the site, and how a name in punycode reads. **Copy address** copies the same text.
+- **The backend decides what an address is, and opens only what it would show itself.** The page passes on what the program wrote, and gets back what may be shown. Sent something else to open, the backend refuses it.
+- **An address of more than 2,048 characters can be read and copied, but not opened**: Windows takes no more, and part of an address would be another one.
+- **`www.example.com` without `http://` isn't a link.** Neither is anything that a URL parser refuses, such as `https://$HOST/`.
+- **Links a program makes itself keep the underline xterm.js gives them without Ctrl.** They still open nothing without it (B8).
+
 ## Where it lives
 
 - `src/files/output.rs`: which parts of a line are paths of files in a directory, through `files::guard`. In the core, so that fast tests reach it.
-- `desktop/ui/outputlinks.js`: the link provider for xterm.js, and what Ctrl does. `desktop/ui/findbar.js`: the bar. The `linkHandler` in `desktop/ui/terminals.js` does nothing on purpose today: "a program's output shouldn't open anything". B6 keeps to that, because the user picks.
+- `desktop/ui/outputlinks.js`: the link provider for xterm.js, and what Ctrl does, also for the links of OSC 8 (`linkHandler`). `desktop/ui/findbar.js`: the bar.
+- `src/web.rs`: where a line has web addresses, what is shown of one, and handing one to the browser. In the core for the same reason. `desktop/src/web.rs`: its commands, with the URL parser that Tauri brings along, so without a new crate. `desktop/ui/webaddress.js`: the menu.
 - `desktop/ui/vendor/xterm/`: `@xterm/addon-search` (MIT), a plain file like the other addons.
-- Opening the browser: a command in `desktop/src/api.rs` that takes only `http` and `https`, without a new crate.
 
 ## Test seams
 
 | Seam | Covers |
 |---|---|
 | Core functions (`files`), with a table of real compiler and CLI lines | B3, B4, B5 |
+| Core functions (`web`): addresses in a line, what is refused, what would be opened. Nothing opens | B6, B7 |
 | End to end, window: print lines, find, next, Esc | B1, B2 |
 | End to end, window: Ctrl+click a path; a plain click; an address and its menu, without opening the browser | B3, B6, B7, B8 |
 

@@ -93,10 +93,12 @@ export class TerminalSession {
    * @param {string} [options.closeLabel]                   its text: 'Close tab' (default) or 'Close pane'
    * @param {(title: string) => void} [options.onTitle]     the program set its title ('' after a restart)
    * @param {(file: object) => void} [options.onOpenFile]   Ctrl+click on a path: { path in `dir`, line, column }
+   * @param {(address: string, at: { x, y }) => void} [options.onWebAddress]  Ctrl+click on a web address, as the
+   *   program wrote it
    */
   constructor({
     api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null,
-    onExit, onCloseRequest, onTitle, onOpenFile, closeLabel = 'Close tab',
+    onExit, onCloseRequest, onTitle, onOpenFile, onWebAddress, closeLabel = 'Close tab',
   }) {
     this._api = api;
     this._pane = pane;
@@ -109,6 +111,7 @@ export class TerminalSession {
     this._onCloseRequest = onCloseRequest;
     this._onTitle = onTitle;
     this._onOpenFile = onOpenFile;
+    this._onWebAddress = onWebAddress;
     this._closeLabel = closeLabel;
 
     this._state = 'new';
@@ -439,8 +442,8 @@ export class TerminalSession {
       allowProposedApi: true,
       allowTransparency: seeThrough,
       theme: themeFor(seeThrough),
-      // OSC 8 hyperlinks: the default handler would open the URL in a browser
-      // window. A program's output shouldn't open anything, so a click does nothing.
+      // OSC 8 hyperlinks: the default handler would open the URL in a browser window. A program's
+      // output shouldn't open anything: OutputLinks sets one that asks for a Ctrl+click.
       linkHandler: { activate() {}, allowNonHttpProtocols: false },
     };
     if (this._windowsBuild) {
@@ -496,8 +499,11 @@ export class TerminalSession {
     this._disposables.push(
       new OutputLinks({
         term,
-        find: (text) => this._api.outputLinks(this._dir, text),
-        open: ({ path, line, column }) => this._onOpenFile?.({ path, line, column }),
+        find: (text) => this._findLinks(text),
+        open: ({ address, path, line, column }, { clientX: x, clientY: y }) => {
+          if (address) this._onWebAddress?.(address, { x, y });
+          else this._onOpenFile?.({ path, line, column });
+        },
       }),
     );
 
@@ -508,6 +514,18 @@ export class TerminalSession {
     });
 
     if (this._isVisible()) this.focus();
+  }
+
+  /** The web addresses in one line of the output, and the files it names. */
+  async _findLinks(text) {
+    const web = async () => {
+      if (!text.includes('://')) return [];
+      const links = await this._api.webLinks(text);
+      return links.map(({ start, end }) => ({ start, end, address: text.slice(start, end) }));
+    };
+    const links = await Promise.allSettled([web(), this._api.outputLinks(this._dir, text)]);
+    for (const { reason } of links) if (reason) console.warn('links in the output', reason);
+    return links.flatMap(({ value }) => value ?? []);
   }
 
   /** Open a backend session for generation `gen`. Resolves quietly if superseded (closed). */

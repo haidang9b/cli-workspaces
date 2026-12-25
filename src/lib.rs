@@ -26,4 +26,5 @@ pub mod tabs;
 pub mod term;
 pub mod tui;
 pub mod version;
+pub mod web;
 pub mod workspaces;

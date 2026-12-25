@@ -17,6 +17,7 @@ mod review;
 mod saved;
 mod sessions;
 mod taskbar;
+mod web;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -162,6 +163,9 @@ fn main() {
             saved::saved_sessions,
             saved::check_saved_session,
             saved::resume_session,
+            web::web_links,
+            web::web_address,
+            web::open_web_address,
         ])
         .setup(|app| {
             // The saved backdrop (Mica, Acrylic) shows through the page's background.

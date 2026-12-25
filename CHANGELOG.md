@@ -128,6 +128,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   rename or remove it, and pick it for a pane of the layout right below. One
   that can't be saved, such as one with a token in it, says why below its field.
   Renaming a command takes the panes and tabs that run it along.
+- **Open or copy a web address from the output.** Ctrl+click on one in a
+  terminal, such as `http://localhost:5173`, shows all of it, with **Open in
+  browser** and **Copy address**. Nothing opens until you pick, and you see
+  where it really leads: also when a program put the address behind another
+  text, a user name in front, or letters that only look like the ones you know.
 
 ## 0.2.4 (2026-12-25)
 

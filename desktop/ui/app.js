@@ -22,6 +22,7 @@ import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
 import { pickSavedSession } from './resume.js';
 import { initTooltips, setTip } from './tooltip.js';
+import { showWebAddress } from './webaddress.js';
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -2250,6 +2251,7 @@ async function startPane(pane, launch, target = pane.tab.target) {
       onTitle: (title) => onPaneTitle(pane, title),
       // The keyboard stays in the terminal.
       onOpenFile: ({ path, line, column }) => run(() => review.openFile(tab.target.dir, path, { line, column, focus: false })),
+      onWebAddress: (text, at) => run(() => showWebAddress({ api, text, at, message: showMessage })),
     });
   } catch (err) {
     failPane(pane, launch, err);

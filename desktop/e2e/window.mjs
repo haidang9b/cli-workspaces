@@ -300,14 +300,14 @@ class Window {
   }
 
   /**
-   * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click.
+   * Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click, `first`: 2 for only its second half.
    * `aimed`: what happens when the pointer is there, just before the button goes down.
    * `holding`: what happens while the button is down.
    */
-  async click(selector, text = '', { button = 'left', count = 1, aimed = null, holding = null } = {}) {
+  async click(selector, text = '', { button = 'left', count = 1, first = 1, aimed = null, holding = null } = {}) {
     const at = await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
     await aimed?.();
-    for (let clickCount = 1; clickCount <= count; clickCount++) {
+    for (let clickCount = first; clickCount <= count; clickCount++) {
       await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount });
       await holding?.();
       await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount });
@@ -497,6 +497,27 @@ class Window {
   /** The text copied last, once there are `count` of them. */
   async copied(count) {
     return this.waitFor(`copy ${count}`, (count) => window.copies.length === count && window.copies.at(-1), count);
+  }
+
+  /**
+   * From now on "Open in browser" only adds to `opened()`. No test opens a page in the browser of the person running
+   * it, so this comes before anything that offers one.
+   */
+  async catchOpens() {
+    await this.look(async () => {
+      const { api } = await import('./api.js');
+      const loaded = performance.getEntriesByType('resource').filter(({ name }) => name.endsWith('/api.js')).length;
+      if (loaded !== 1) throw new Error('that is another api than the one of the window');
+      const answer = await api.openWebAddress('none:').catch((error) => error);
+      if (!/only http and https/.test(answer)) throw new Error(`the backend didn't refuse "none:": ${answer}`);
+      window.opens = [];
+      api.openWebAddress = async (address) => void window.opens.push(address);
+    });
+  }
+
+  /** The addresses that "Open in browser" was picked for. */
+  opened() {
+    return this.look(() => window.opens);
   }
 
   /** Load the page again: what it only had in memory is gone. */

@@ -1574,6 +1574,28 @@ mark.search-hit {
   overflow-wrap: anywhere;
 }
 
+/* All of an address, however long: it's what the user goes by. */
+.web-address-text {
+  max-height: 40vh;
+  margin-top: 3px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 var(--font-mono);
+  color: var(--text-dim);
+}
+
+.web-address-text strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.web-address-note {
+  margin: 5px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--warn);
+}
+
 .menu-items {
   flex: 1 1 auto;
   min-height: 0;

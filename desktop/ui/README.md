@@ -50,6 +50,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
+| `webaddress.js` | done | `showWebAddress`: the menu of a web address in the output, with all of it, to open or copy |
 | `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
@@ -255,9 +256,10 @@ Mono font: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace
 ## dialogs.js (agent A)
 
 ```js
-export function showMenu({ anchor, title, subtitle, items }) // → Promise<value | null>
+export function showMenu({ anchor, title, subtitle, details, items }) // → Promise<value | null>
 //   anchor: an Element (menu opens below it, or beside it for sidebar items; kept on screen)
 //           or { x, y } client coordinates.
+//   details: an element with more to read, under the title.
 //   items: [{ label, detail?, icon?: { symbol, hex? }, disabled?, value, separatorBefore? }]
 //   ↑/↓ move (skipping disabled), Enter picks, 1-9 pick the Nth item, Esc or a click outside → null.
 //   Shows the item number (1-9) faintly at the left; `detail` dim at the right.
@@ -332,7 +334,7 @@ down: its repeats would pick something in a menu that just opened, or answer the
 ```js
 export class TerminalSession {
   constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle,
-                onOpenFile, closeLabel = 'Close tab' })
+                onOpenFile, onWebAddress, closeLabel = 'Close tab' })
   setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (app.js calls show() first).
@@ -371,8 +373,11 @@ export class TerminalSession {
 - Links (outputlinks.js): with Ctrl held, and only then, the line under the pointer goes to `api.outputLinks(dir, text)`,
   which says what in it names a file (`src/files/output.rs`; the page never decides). One lookup at a time, for a line
   that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; app.js opens it with `review.openFile`.
-  The press on a link is kept from the program and from the selection. Links a program makes itself (OSC 8) still do
-  nothing: `linkHandler`.
+  The press on a link is kept from the program and from the selection.
+- Web addresses: `api.webLinks(text)` finds them in the same line (`src/web.rs`). Links a program makes itself (OSC 8)
+  come from xterm.js through `linkHandler`, which it asks for `http` and `https` only. Ctrl+click on either calls
+  `onWebAddress(address, at)` with the program's own text; app.js gives it to `showWebAddress`, and only what
+  `api.webAddress` makes of it is ever shown, copied or opened.
 - Finding (findbar.js): one `FindBar` per terminal, made by `find()` and gone when it closes; nothing of it is kept.
   It lies over `.xterm-mount`, so the terminal keeps its size and no program draws anew, and goes to the bottom when
   the match it stands on would be under it. `@xterm/addon-search` finds and marks, but sees the terminal through

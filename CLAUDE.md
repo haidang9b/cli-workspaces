@@ -134,6 +134,8 @@ A Cargo workspace with two crates:
 src/
   main.rs        # parse args, set up logging, dispatch, exit with the child's code. Keep thin.
   lib.rs         # module list; everything below is a library so tests can reach it
+  web.rs         # web addresses in a program's output: where they are in a line, what the user is shown of one, and
+                 #   handing one they picked to their browser. Only http and https; no address is logged
   version.rs     # VERSION, COMMIT, LONG ("0.2.0 (15a8575)"): the root build.rs reads the commit from git
   cli.rs         # clap derive structs
   paths.rs       # every filesystem root: home, our config + data dirs, PATH, cwd. `Paths::under(tmp)` for tests.
@@ -209,6 +211,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/gitops.rs  # #[tauri::command]s of its branch list and ⋯ menu: branches, stash, merge, conflicts, tags, remotes
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
+  src/web.rs     # #[tauri::command]s of the web addresses in the output: Tauri's URL parser, then cli_workspaces::web
   src/taskbar.rs # the taskbar button: how many tabs are waiting (drawn over the icon), and the flash
   src/saved.rs   # #[tauri::command]s of Resume…: list and filter saved sessions, check one, start its CLI's resume.
                  #   The page sends only the CLI, the profile and the id
@@ -233,7 +236,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
                  # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
-                 # tableview.js and their css, links.js), outputlinks.js (Ctrl+click on a path in the output),
+                 # tableview.js and their css, links.js), outputlinks.js (Ctrl+click on a path or web address in
+                 # the output), webaddress.js (the menu of an address: all of it, to open or copy),
                  # vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11; all MIT, each with a README on how it was made)
 ```
 
@@ -343,6 +347,8 @@ Gemini looks for a session only in *the project of the directory it's started in
 - Same hard rules as everything else. The UI writes to a session only what xterm.js emits from `onData` /
   `onBinary` (the user's keys and pastes, and xterm.js's standard answers to terminal queries, which ConPTY
   needs at startup). No buttons or features that send text to a session.
+- A web address in the output opens only through its menu (`webaddress.js`), which shows all of it first. What is
+  shown and opened is the address as `web::WebAddress` writes it, plain ASCII, never the program's own text.
 - No network: the CSP allows only `'self'` and Tauri IPC. No CDNs, web fonts or remote images. xterm.js is vendored.
 - Workspace names, folders, profile names and program titles are untrusted text in the UI: build DOM with
   `textContent`, never `innerHTML` with data. No inline scripts or handlers (CSP).
@@ -431,7 +437,7 @@ The exes aren't code-signed.
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin, opening the browser), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 

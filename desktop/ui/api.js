@@ -248,6 +248,16 @@ export const api = {
    * [{ start, end, path, line, column }]. start / end: where in `text`, in UTF-16 units. line / column: or null.
    */
   outputLinks: (dir, text) => invoke('output_links', { dir, text }),
+  /** The web addresses in one line of a program's output: [{ start, end }], in UTF-16 units. */
+  webLinks: (text) => invoke('web_links', { text }),
+  /**
+   * What opens for an address as a program wrote it: { address, host: [start, end], signsIn, letters }.
+   * address: all of it, in plain ASCII. host: where it leads, by its place in `address`. signsIn: a user name stands
+   * before the host. letters: the host as it reads, when it has others than a-z, or null.
+   */
+  webAddress: (text) => invoke('web_address', { text }),
+  /** Open an `address` from `webAddress` in the user's browser. Only when they picked that. */
+  openWebAddress: (address) => invoke('open_web_address', { address }),
   /** The file in the last commit: { text } (null: not text), or null when it isn't in there. */
   fileCommitted: (dir, path) => invoke('file_committed', { dir, path }),
   /** The same as an ArrayBuffer, for pictures (empty when it isn't in there). */
