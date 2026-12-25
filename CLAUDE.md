@@ -171,6 +171,7 @@ src/
   pty/           # mod.rs: Session = real program in a PTY (portable-pty) + vt100 screen; reader and
                  #   writer threads; answers terminal queries. shim.rs: npm .cmd shim -> node script.js
                  #   shell.rs: a saved command's line -> the user's shell, with cmd's quoting
+                 #   starting.rs: ends a program that is still starting when we're killed (Windows)
   tui/           # mod.rs: terminal setup/restore, input thread, event loop
                  # app.rs: all state + key/mouse/output handling   render.rs: drawing (pure)
                  # layout.rs: geometry shared by drawing and mouse hit-tests
@@ -198,6 +199,7 @@ CONTRIBUTING.md          # for contributors: the hard rules in short, build, che
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
 tests/cli_e2e.rs         # runs the real binary's commands
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
+tests/killed.rs          # kills a stand-in for the app: no shell is left behind (Windows)
 tests/skills.rs          # every skill has an eval, and specs and tickets are well formed
 scripts/dist.ps1         # release build + zip + release notes (build.cmd dist); -Installer on CI
 scripts/cliws-setup.iss  # the Inno Setup installer, compiled only by the release workflow

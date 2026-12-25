@@ -556,8 +556,8 @@ class Window {
   }
 
   /**
-   * End the process we started, if it's still there, and what runs in its tabs. Only ever ours. On Windows a shell
-   * can outlive a window that is killed, and its directory then can't be deleted.
+   * End the process we started, if it's still there, and what runs in its tabs. Only ever ours. On Windows a program
+   * may take 5 seconds to end when only the window is killed, and its directory can't be deleted until then.
    */
   async stop() {
     const { pid, exitCode, signalCode } = this.#child;

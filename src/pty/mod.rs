@@ -12,6 +12,7 @@
 
 pub mod shell;
 pub mod shim;
+mod starting;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -143,6 +144,7 @@ impl Pty {
                 program: program.display().to_string(),
                 reason: without_command_line(&err.to_string()),
             })?;
+        starting::guard(child.as_ref());
         // The child holds its own copy of the slave side. Dropping ours lets
         // the reader see end-of-file once the child exits.
         drop(pair.slave);
