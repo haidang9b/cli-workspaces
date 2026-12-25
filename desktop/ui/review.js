@@ -1,4 +1,5 @@
-// The review panel, right of the terminals: what changed in the active tab's
+// The panel right of the terminals. Its first view is Files (files.js): the
+// active tab's directory. The others are the review panel: what changed in the
 // repository (Changes), its commits and their graph (History), and its
 // worktrees. It follows the tab you're in and refreshes by itself.
 //
@@ -12,12 +13,13 @@
 import { CommentStore, placeText, reviewText } from './comments.js';
 import { DiffView } from './diffview.js';
 import { confirmDialog, showMenu, worktreeDialog } from './dialogs.js';
+import { createFiles } from './files.js';
 import { HistoryView } from './history.js';
 import { icon } from './icons.js';
 import { button, el, fileRow, listKeys, plural } from './reviewparts.js';
 import { copyText } from './terminals.js';
 
-const STORAGE = { width: 'cliws.reviewWidth', open: 'cliws.reviewOpen' };
+const STORAGE = { width: 'cliws.reviewWidth', open: 'cliws.reviewOpen', view: 'cliws.reviewView' };
 const MIN_WIDTH = 340; // px
 const LISTED = 8; // files named in the discard question
 
@@ -50,9 +52,9 @@ function errorText(err) {
  *   sessionsIn(dir)              how many tabs are open in a folder
  *   workspacesChanged()          the workspace list changed
  *   gitChanged()                 git's status changed
- *   opened(open)                 the panel opened or closed
+ *   opened(view)                 the view on show, or null when the panel closed
  */
-export function createReview({ root, api, host }) {
+export function createReview({ root, api, host, fontSize }) {
   const store = new CommentStore();
   /** Per folder: what's being compared, the file being read, the commit message being written. */
   const memory = new Map();
@@ -61,6 +63,7 @@ export function createReview({ root, api, host }) {
   const state = {
     open: false,
     view: 'changes',
+    reviewView: 'changes', // the last one that isn't Files
     dir: null,
     changes: null, // the last api.gitChanges answer
     since: null, // files changed since the base branch, when that's what is compared
@@ -91,6 +94,7 @@ export function createReview({ root, api, host }) {
   const divider = el('div', 'review-divider');
   divider.title = 'Drag to resize; double-click for the usual width';
   const tabs = {
+    files: button('review-tab', 'Files', 'Browse, read and edit the files of this tab (Ctrl+Shift+E)', () => setView('files')),
     changes: button('review-tab', 'Changes', null, () => setView('changes')),
     history: button('review-tab', 'History', null, () => setView('history')),
     worktrees: button('review-tab', 'Worktrees', null, () => setView('worktrees')),
@@ -103,7 +107,7 @@ export function createReview({ root, api, host }) {
     tabBox,
     iconButton('refresh', 'Refresh now (it also refreshes by itself)', () => refresh()),
     expand,
-    iconButton('close', 'Close (Ctrl+Shift+G)', () => toggle(false)),
+    iconButton('close', 'Close', () => toggle(false)),
   );
   const errorBox = el('div', 'review-error');
   errorBox.setAttribute('role', 'alert');
@@ -172,8 +176,9 @@ export function createReview({ root, api, host }) {
 
   const diffHead = el('div', 'diff-head');
   const diffPath = el('span', 'diff-path');
+  const openButton = button('link-button', 'Open file', 'Open the whole file in Files', () => openInFiles(recall().path));
   const fileComment = button('link-button', 'Comment on file', 'Comment on the file as a whole', () => diff.commentOnFile());
-  diffHead.append(diffPath, fileComment);
+  diffHead.append(diffPath, openButton, fileComment);
   diffHead.hidden = true;
   const diff = new DiffView({ store, onComments: commentsChanged });
   const diffSide = el('div', 'diff-side');
@@ -219,6 +224,29 @@ export function createReview({ root, api, host }) {
     worktreeList,
   );
 
+  // ---- Files
+
+  const filesView = createFiles({
+    api,
+    fontSize,
+    host: {
+      message: host.message,
+      copy,
+      gitChanged: () => host.gitChanged(),
+      showCommit(id) {
+        setView('history');
+        history.goTo({ scope: id, path: null, id: null }).catch(showError);
+      },
+      comment(path, lines, body) {
+        const quoted = lines.map(({ number, text }) => ({ kind: 'same', old: number, new: number, text }));
+        // `whole`: about the file, not about a change in it.
+        store.add(repoRoot(), { scope: 'work', path, lines: quoted, body, whole: true });
+        commentsChanged();
+        host.message('Added. Copy review puts it on the clipboard with the others.', 'good');
+      },
+    },
+  });
+
   // ---- comments, at the bottom of every view
 
   const notes = el('div', 'review-notes');
@@ -231,7 +259,7 @@ export function createReview({ root, api, host }) {
   );
   notes.hidden = true;
 
-  const views = { changes: changesView, history: history.element, worktrees: worktreesView };
+  const views = { files: filesView.element, changes: changesView, history: history.element, worktrees: worktreesView };
   root.append(divider, head, errorBox, nothing, ...Object.values(views), notes);
 
   // -------------------------------------------------------------------------
@@ -291,13 +319,14 @@ export function createReview({ root, api, host }) {
 
   function toggle(open = !state.open, { focus = false } = {}) {
     if (open === state.open) return;
+    if (!open) filesView.flush().catch(showError);
     const hadFocus = root.contains(document.activeElement);
     state.open = open;
     root.hidden = !open;
     document.body.classList.toggle('review-open', open);
     document.body.classList.toggle('review-wide', open && root.classList.contains('wide'));
     save(STORAGE.open, open);
-    host.opened(open);
+    host.opened(open ? state.view : null);
     host.resized();
     if (open) {
       refresh();
@@ -308,14 +337,45 @@ export function createReview({ root, api, host }) {
   }
 
   function focusView() {
-    ({ changes: files, history: history.list, worktrees: newWorktreeButton })[state.view].focus({ preventScroll: true });
+    ({ files: filesView, changes: files, history: history.list, worktrees: newWorktreeButton })[state.view].focus({ preventScroll: true });
   }
 
   function setView(view) {
+    if (state.view === 'files' && view !== 'files') filesView.flush().catch(showError);
     state.view = view;
+    if (view !== 'files') state.reviewView = view;
+    save(STORAGE.view, view);
     showError(null);
+    // "Not a repository" is about the others: Files works anywhere.
+    if (view === 'files' && state.dir) showNothing(null);
     paintViews();
+    if (state.open) host.opened(view);
     refresh();
+  }
+
+  /** The Files or the Review button (or key): show it, or close the panel if it's there. */
+  function toggleGroup(group, options) {
+    const there = (state.view === 'files') === (group === 'files');
+    if (state.open && there) {
+      toggle(false);
+      return;
+    }
+    if (!there) setView(group === 'files' ? 'files' : state.reviewView);
+    if (!state.open) toggle(true, options);
+    else if (options?.focus) focusView();
+  }
+
+  /** Open a file of the repository in Files. `path` is from its top folder. */
+  async function openInFiles(path, options) {
+    try {
+      setView('files');
+      if (!(await filesView.openInRepo(path, options))) {
+        setView(state.reviewView);
+        host.message(`${path} isn't in this tab's folder.`, 'warn');
+      }
+    } catch (err) {
+      showError(err);
+    }
   }
 
   function paintViews() {
@@ -346,6 +406,7 @@ export function createReview({ root, api, host }) {
     state.dir = dir;
     Object.assign(state, { changes: null, since: null, bases: null, worktrees: null, listKey: null, diffKey: null });
     history.setDir(dir);
+    filesView.setDir(dir);
     diff.clear('');
     diffHead.hidden = true;
     files.replaceChildren();
@@ -385,6 +446,21 @@ export function createReview({ root, api, host }) {
     const { dir, view } = state;
     const current = () => dir === state.dir;
     if (!dir) return;
+    if (view === 'files') {
+      try {
+        await filesView.refresh();
+        // Comments belong to a repository, if there is one.
+        if (current() && state.changes === null) {
+          const changes = await api.gitChanges(dir).catch(() => null);
+          if (!current() || !changes) return;
+          state.changes = changes;
+          paintNotes();
+        }
+      } catch (err) {
+        if (current()) showError(err);
+      }
+      return;
+    }
     try {
       const changes = await api.gitChanges(dir);
       if (!current()) return;
@@ -773,7 +849,7 @@ export function createReview({ root, api, host }) {
     if (state.view !== 'changes') setView('changes');
     const entry = listed().find(({ file }) => file.path === picked.path);
     if (!entry) {
-      host.message(`${picked.path} has no changes here anymore.`, 'warn');
+      await openInFiles(picked.path, { line: picked.lines[0]?.new ?? null });
       return;
     }
     if (diff.editing) return;
@@ -886,8 +962,12 @@ export function createReview({ root, api, host }) {
     get isOpen() {
       return state.open;
     },
-    toggle,
-    /** Open the panel on a view ('changes', 'history' or 'worktrees'). */
+    toggle: toggleGroup,
+    /** Save what's open in Files; resolves to how many documents still aren't saved. */
+    flush: () => filesView.flush(),
+    setFontSize: (px) => filesView.setFontSize(px),
+    documents: () => filesView.describe(),
+    /** Open the panel on a view ('files', 'changes', 'history' or 'worktrees'). */
     show(view) {
       setView(view);
       toggle(true);
@@ -896,6 +976,12 @@ export function createReview({ root, api, host }) {
     refresh,
     /** Open it if it was open when the window closed. */
     restore() {
+      const view = saved(STORAGE.view);
+      if (view in views) {
+        state.view = view;
+        if (view !== 'files') state.reviewView = view;
+        paintViews();
+      }
       if (saved(STORAGE.open) === 'true') toggle(true);
     },
   };

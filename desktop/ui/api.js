@@ -1,7 +1,7 @@
 // Calls into the Rust backend (desktop/src/api.rs). The only module that
 // touches window.__TAURI__.
 
-const { invoke, Channel } = window.__TAURI__.core;
+const { invoke, Channel, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 export const api = {
@@ -90,6 +90,82 @@ export const api = {
     invoke('add_worktree', { dir, path, branch, base, workspace, like }),
   /** Remove a worktree's folder. Resolves to the names of the workspaces forgotten with it. */
   removeWorktree: (dir, path) => invoke('remove_worktree', { dir, path }),
+
+  // The Files view. `dir` is the directory it shows, `path` a path in it with '/'. The backend
+  // refuses anything outside `dir`, and every CLI's login files.
+
+  /**
+   * What's in some directories ('' is `dir` itself), in the order asked:
+   * [{ path, entries: [{ name, path, dir, ignored }], more, error }]. `compact`: a chain of
+   * directories with nothing else in them is one entry ('a/b/c').
+   */
+  fileList: (dir, paths, compact = true) => invoke('file_list', { dir, paths, compact }),
+  /**
+   * What git knows: { prefix, files: [{ path, mark, kind, staged, unstaged }] } or null outside a
+   * repository. mark: 'new' | 'modified' | 'staged' | 'conflicted'. `prefix` + path is the
+   * path for gitStage and friends.
+   */
+  fileMarks: (dir) => invoke('file_marks', { dir }),
+  /**
+   * { file, stamp, size, kind: 'text' | 'binary' | 'large', text, eol: 'lf' | 'crlf' | 'mixed' | 'none',
+   *   bom, readOnly }. `file`: its full path; `stamp`: another one whenever it changes on disk;
+   * `readOnly`: why it can't be saved, or null.
+   */
+  fileRead: (dir, path) => invoke('file_read', { dir, path }),
+  /** The stamps of some files now; null for one that's gone. */
+  fileStamps: (dir, paths) => invoke('file_stamps', { dir, paths }),
+  /**
+   * Write `text` if the file still has `stamp` (null: write whatever is there now).
+   * Resolves to { saved, stamp }; saved is false, and nothing written, when it had changed
+   * (stamp is then what's there now, null if it's gone).
+   */
+  fileSave: (dir, path, { text, bom = false, stamp = null }) => invoke('file_save', { dir, path, text, bom, stamp }),
+  /** New file or directory. Never replaces one. */
+  fileCreate: (dir, path, isDir = false) => invoke('file_create', { dir, path, isDir }),
+  /** Rename or move. Never replaces anything. */
+  fileRename: (dir, from, to) => invoke('file_rename', { dir, from, to }),
+  /** To the Recycle Bin. Ask first. */
+  fileDelete: (dir, path) => invoke('file_delete', { dir, path }),
+  /** Throw away the unstaged changes of one file; a new one is deleted. Ask first. */
+  fileDiscard: (dir, path) => invoke('file_discard', { dir, path }),
+  /** Save a dropped file (a Uint8Array) as a new one. */
+  fileImport: (dir, path, bytes) =>
+    invoke('file_import', bytes, { headers: { 'x-dir': encodeURIComponent(dir), 'x-path': encodeURIComponent(path) } }),
+  /** Show it in File Explorer. */
+  fileReveal: (dir, path) => invoke('file_reveal', { dir, path }),
+  /** A URL for <img> or <video>, which the backend allows for this one file. `pdf`: for a frame, only a real PDF. */
+  fileUrl: async (dir, path, stamp = '', { pdf = false } = {}) => {
+    const file = await invoke('file_allow', { dir, path, pdf });
+    return `${convertFileSrc(file)}?v=${encodeURIComponent(stamp)}`;
+  },
+  /** Files whose path contains every word of `query`: { files: [path], more }. */
+  fileFind: (dir, query) => invoke('file_find', { dir, query }),
+  /**
+   * Search in the files: { files: [{ path, lines: [{ line, start, end, text }] }], more }.
+   * start / end: where the first match is in `text`, in UTF-16 units. `inside`: only in this directory ('' everywhere).
+   */
+  fileSearch: (dir, { text, regex = false, matchCase = false, inside = '' }) =>
+    invoke('file_search', { dir, query: { text, regex, matchCase, dir: inside } }),
+  /** The file in the last commit: { text } (null: not text), or null when it isn't in there. */
+  fileCommitted: (dir, path) => invoke('file_committed', { dir, path }),
+  /** The same as an ArrayBuffer, for pictures (empty when it isn't in there). */
+  fileCommittedBytes: (dir, path) => invoke('file_committed_bytes', { dir, path }),
+  /** Who last changed a line: { id, author, time, subject } (time in seconds), or null when nobody committed it yet. */
+  fileBlame: (dir, path, line) => invoke('file_blame', { dir, path, line }),
+  /**
+   * Rows of a CSV or TSV file: { stamp, delimiter: ',' | ';' | '\t', rows: [[cell]], from, total, columns, readOnly }.
+   * `delimiter`: null to recognize it.
+   */
+  tableRead: (dir, path, { delimiter = null, from = 0, count = 5000 } = {}) =>
+    invoke('table_read', { dir, path, delimiter, from, count }),
+  /**
+   * Change a table and nothing else in the file. `edits`, one after the other: { kind: 'cell', row, column, value },
+   * { kind: 'insertRow' | 'deleteRow', row } or { kind: 'insertColumn' | 'deleteColumn', column }.
+   * All of them are written, or none. Resolves like fileSave.
+   */
+  tableEdit: (dir, path, { delimiter, stamp, edits }) => invoke('table_edit', { dir, path, delimiter, stamp, edits }),
+  /** How many documents have edits that aren't saved: closing the window then asks the page first. */
+  filesUnsaved: (count) => invoke('files_unsaved', { count }),
 
   /**
    * Start a session. `launch` is {kind:'shell'} or {kind:'tool', tool, profile}.

@@ -30,4 +30,13 @@ impl Adapter for Copilot {
     fn config_dir_var(&self) -> Option<&'static str> {
         None
     }
+
+    fn config_dir_name(&self) -> &'static str {
+        ".copilot"
+    }
+
+    /// Without a keychain, Copilot CLI keeps its token in `config.json`.
+    fn login_files(&self) -> &'static [&'static str] {
+        &["config.json", "session-store.db"]
+    }
 }

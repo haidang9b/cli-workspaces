@@ -228,7 +228,7 @@ export class HistoryView {
   /** Show a comment made on a commit. */
   async goTo(comment) {
     await this.#select(comment.scope);
-    if (this.#detail?.id !== comment.scope) return;
+    if (this.#detail?.id !== comment.scope || comment.path === null) return;
     await this.#showFile(comment.path);
     this.#diff.reveal(comment.id);
   }

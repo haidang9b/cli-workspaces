@@ -1,0 +1,469 @@
+//! What in a directory may be read or changed.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use super::{Result, io, refuse};
+use crate::adapters;
+use crate::config::Config;
+use crate::paths::{self, Paths, comparable};
+
+/// Words that give away a file with a login, in a CLI's config directory.
+const SECRET_WORDS: [&str; 4] = ["credential", "oauth", "token", "secret"];
+
+/// Most files looked at before a directory is moved out of a CLI's.
+const MAX_LOOK: usize = 10_000;
+
+/// One CLI's config directory: the one in the home dir, a profile's, or the
+/// one its own env var names.
+#[derive(Debug, Clone)]
+struct ToolDir {
+    tool: &'static str,
+    /// As [`comparable`] returns it.
+    dir: PathBuf,
+}
+
+/// The directory the Files view shows. Paths are relative to it, with `/`.
+#[derive(Debug, Clone)]
+pub struct Root {
+    dir: PathBuf,
+    tools: Vec<ToolDir>,
+}
+
+impl Root {
+    pub fn open(dir: &Path, paths: &Paths, config: &Config) -> Result<Self> {
+        let real = dir
+            .canonicalize()
+            .map(paths::strip_verbatim)
+            .map_err(io(&dir.display().to_string()))?;
+        if !real.is_dir() {
+            return refuse(format!("{} isn't a folder", dir.display()));
+        }
+        let mut tools: Vec<ToolDir> = adapters::all()
+            .iter()
+            .map(|adapter| ToolDir {
+                tool: adapter.display_name(),
+                dir: comparable(&paths.home.join(adapter.config_dir_name())),
+            })
+            .collect();
+        for profile in config.profiles.values() {
+            if let Some(dir) = &profile.config_dir {
+                tools.push(ToolDir {
+                    tool: adapters::get(profile.tool).display_name(),
+                    dir: comparable(dir),
+                });
+            }
+        }
+        for (tool, dir) in &paths.tool_dirs {
+            tools.push(ToolDir {
+                tool: adapters::get(*tool).display_name(),
+                dir: comparable(dir),
+            });
+        }
+        Ok(Self { dir: real, tools })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where `path` is on disk, whether it exists or not. Refuses what isn't
+    /// inside the directory, also when a link on the way leads out of it.
+    pub(super) fn resolve(&self, path: &str) -> Result<PathBuf> {
+        let mut full = self.dir.clone();
+        if !path.is_empty() {
+            for part in path.split('/') {
+                let plain = matches!(
+                    Path::new(part).components().collect::<Vec<_>>()[..],
+                    [Component::Normal(name)] if name == part
+                );
+                // On Windows `a:b` is a drive or a hidden stream of the file `a`.
+                if !plain || (cfg!(windows) && part.contains([':', '\\'])) {
+                    return refuse(format!("{path:?} isn't a path in this folder"));
+                }
+                full.push(part);
+            }
+        }
+        let mut exists = full.as_path();
+        while exists.symlink_metadata().is_err() {
+            match exists.parent() {
+                Some(parent) => exists = parent,
+                None => break,
+            }
+        }
+        let real = exists.canonicalize().map_err(io(path))?;
+        if !comparable(&real).starts_with(comparable(&self.dir)) {
+            return refuse(format!("{path} leads out of this folder"));
+        }
+        Ok(full)
+    }
+
+    /// Where to read `path` from.
+    pub(super) fn readable(&self, path: &str) -> Result<PathBuf> {
+        let full = self.resolve(path)?;
+        if let Some(tool) = self.login_of(&full) {
+            return refuse(format!(
+                "{path} can hold {tool}'s login, and CLI Workspaces never reads those"
+            ));
+        }
+        Ok(full)
+    }
+
+    /// Where to write `path`, or make it.
+    pub(super) fn writable(&self, path: &str) -> Result<PathBuf> {
+        let full = self.readable(path)?;
+        if let Some(why) = self.read_only(&full) {
+            return refuse(why);
+        }
+        Ok(full)
+    }
+
+    /// Where `path` is, to rename or delete it with everything in it. Refuses
+    /// a directory that a CLI's own is in.
+    pub(super) fn movable(&self, path: &str) -> Result<PathBuf> {
+        let full = self.writable(path)?;
+        let real = resolved(&full);
+        let own = |tool: &&ToolDir| tool.dir.starts_with(&real) && tool.dir.exists();
+        if let Some(tool) = self.tools.iter().find(own) {
+            return refuse(format!(
+                "{path} has {}'s own folder in it, which can't be changed here",
+                tool.tool
+            ));
+        }
+        Ok(full)
+    }
+
+    /// Refuse to move something when a login in it is only recognized by the
+    /// directory it's in now, such as `auth.json` in a copy of `.codex`.
+    pub(super) fn keeps_logins_known(&self, from: &Path, to: &Path) -> Result<()> {
+        let has = |path: &Path, dir: &str| {
+            let mut parts = path.components();
+            parts.any(|part| part.as_os_str().eq_ignore_ascii_case(dir))
+        };
+        let left = |dir: &str| has(from, dir) && !has(to, dir);
+        if !from.is_dir() || !adapters::all().iter().any(|a| left(a.config_dir_name())) {
+            return Ok(());
+        }
+        let mut open = vec![from.to_owned()];
+        let mut seen = 0;
+        while let Some(dir) = open.pop() {
+            for item in fs::read_dir(&dir).map_err(io("the folder"))?.flatten() {
+                seen += 1;
+                let login = self.login_of(&item.path());
+                if login.is_some() || seen > MAX_LOOK {
+                    let tool = login.unwrap_or("a CLI");
+                    return refuse(format!("{tool}'s login may be in there: move it yourself"));
+                }
+                if item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    open.push(item.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Why nothing may be changed at `full`, or `None`.
+    pub(super) fn read_only(&self, full: &Path) -> Option<String> {
+        if let Some(tool) = self.tool_of(&resolved(full)) {
+            return Some(format!(
+                "this is {tool}'s own folder: files in it can be read here, not changed"
+            ));
+        }
+        let git = full
+            .strip_prefix(&self.dir)
+            .unwrap_or(full)
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"));
+        git.then(|| "git's own files can't be changed here".to_owned())
+    }
+
+    /// The CLI whose config directory `real` is in. `real` is [`resolved`].
+    fn tool_of(&self, real: &Path) -> Option<&'static str> {
+        self.in_tool(real).map(|(tool, _)| tool)
+    }
+
+    /// The same, and where in it `real` is.
+    fn in_tool<'a>(&self, real: &'a Path) -> Option<(&'static str, &'a Path)> {
+        self.tools.iter().find_map(|tool| {
+            let rest = real.strip_prefix(&tool.dir).ok()?;
+            Some((tool.tool, rest))
+        })
+    }
+
+    /// The CLI whose login `full` is, or may be.
+    pub(super) fn login_of(&self, full: &Path) -> Option<&'static str> {
+        // Asked under both names when it's a link: the one it has and the one it leads to.
+        [comparable_name(full), resolved(full)]
+            .iter()
+            .find_map(|path| self.login_at(path))
+    }
+
+    fn login_at(&self, path: &Path) -> Option<&'static str> {
+        let name = path.file_name()?.to_string_lossy().to_lowercase();
+        for adapter in adapters::all() {
+            if !adapter
+                .login_files()
+                .iter()
+                .any(|start| name.starts_with(start))
+            {
+                continue;
+            }
+            // `auth.json` is a login only in `.codex`; a name with a dot in
+            // front is unmistakable anywhere, copies and backups included.
+            let own_dir = path
+                .components()
+                .any(|part| part.as_os_str() == adapter.config_dir_name());
+            if name.starts_with('.') || own_dir || self.tool_of(path).is_some() {
+                return Some(adapter.display_name());
+            }
+        }
+        // A login we don't know of, by its name or that of a directory it's in.
+        let (tool, rest) = self.in_tool(path)?;
+        let plain_text = Path::new(&name).extension().is_some_and(|ext| ext == "md");
+        let gives_away = rest.components().any(|part| {
+            let part = part.as_os_str().to_string_lossy().to_lowercase();
+            part.starts_with(".env") || SECRET_WORDS.iter().any(|word| part.contains(word))
+        });
+        (gives_away && !plain_text).then_some(tool)
+    }
+
+    /// What a search leaves out, as git pathspecs: every CLI's config
+    /// directory, or if this is one, the logins in it.
+    pub(super) fn unsearched(&self) -> Vec<String> {
+        let here = comparable(&self.dir);
+        let inside = self.tool_of(&here).is_some();
+        let mut specs: Vec<String> = self
+            .tools
+            .iter()
+            .filter_map(|tool| tool.dir.strip_prefix(&here).ok())
+            .filter(|rest| !rest.as_os_str().is_empty())
+            .map(|rest| {
+                let rest = rest.to_string_lossy().replace('\\', "/");
+                format!(":(exclude,icase){}", escape_glob(&rest))
+            })
+            .collect();
+        for adapter in adapters::all() {
+            for start in adapter.login_files() {
+                if inside || start.starts_with('.') {
+                    specs.push(format!(":(exclude,icase,glob)**/{start}*"));
+                } else {
+                    let dir = adapter.config_dir_name();
+                    specs.push(format!(":(exclude,icase,glob)**/{dir}/**/{start}*"));
+                }
+            }
+        }
+        if inside {
+            for word in SECRET_WORDS {
+                specs.push(format!(":(exclude,icase,glob)**/*{word}*"));
+                specs.push(format!(":(exclude,icase,glob)**/*{word}*/**"));
+            }
+        }
+        specs
+    }
+}
+
+/// `*`, `?` and `[` in a pathspec, meant as themselves.
+fn escape_glob(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// Where `full` really is, to compare; for something that doesn't exist yet,
+/// by way of the directory it would be in.
+fn resolved(full: &Path) -> PathBuf {
+    if full.exists() {
+        return comparable(full);
+    }
+    match (full.parent(), full.file_name()) {
+        (Some(parent), Some(name)) => comparable_name(&resolved(parent).join(name)),
+        _ => comparable_name(full),
+    }
+}
+
+/// `path` as [`comparable`] writes it, without following links.
+fn comparable_name(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().replace('/', "\\").to_lowercase())
+    } else {
+        path.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{Dir, link_dir};
+    use super::*;
+    use crate::adapters::ToolId;
+    use crate::config::Profile;
+
+    #[test]
+    fn paths_that_leave_the_directory_are_refused() {
+        let dir = Dir::new();
+        std::fs::write(dir.temp.path().join("outside.txt"), "no").unwrap();
+        dir.write("in/side.txt", "yes");
+        let root = dir.root();
+        assert!(root.readable("in/side.txt").is_ok());
+        assert!(root.readable("").is_ok());
+        assert!(root.writable("in/new.txt").is_ok(), "it needn't exist");
+        for path in [
+            "../outside.txt",
+            "in/../../outside.txt",
+            "in/..",
+            ".",
+            "in/./side.txt",
+            "/etc/passwd",
+            "in//side.txt",
+            "in/",
+        ] {
+            assert!(root.readable(path).is_err(), "{path} can be read");
+            assert!(root.writable(path).is_err(), "{path} can be written");
+        }
+        if cfg!(windows) {
+            for path in ["C:", "C:/Windows", "in\\side.txt", "in/side.txt:hidden"] {
+                assert!(root.readable(path).is_err(), "{path} can be read");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_that_leads_out_is_refused() {
+        let dir = Dir::new();
+        let outside = dir.temp.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "no").unwrap();
+        if !link_dir(&outside, &dir.path("link")) {
+            eprintln!("can't make links here; skipping");
+            return;
+        }
+        let root = dir.root();
+        for path in ["link/secret.txt", "link/new.txt", "link"] {
+            assert!(root.readable(path).is_err(), "{path} can be read");
+            assert!(root.writable(path).is_err(), "{path} can be written");
+        }
+    }
+
+    #[test]
+    fn login_files_of_every_cli_are_refused_and_their_directories_are_read_only() {
+        let dir = Dir::new();
+        let home = &dir.paths.home;
+        for file in [
+            ".claude/.credentials.json",
+            ".claude/settings.json",
+            ".claude/backups/.claude.json.backup",
+            ".claude/skills/tokens.md",
+            ".claude.json",
+            ".codex/auth.json",
+            ".copilot/config.json",
+            ".gemini/oauth_creds.json",
+            ".gemini/some-token-store.json",
+            "code/auth.json",
+        ] {
+            let path = home.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let root = Root::open(home, &dir.paths, &dir.config).unwrap();
+        for login in [
+            ".claude/.credentials.json",
+            ".claude/backups/.claude.json.backup",
+            ".claude.json",
+            ".codex/auth.json",
+            ".copilot/config.json",
+            ".gemini/oauth_creds.json",
+            ".gemini/some-token-store.json",
+        ] {
+            assert!(root.readable(login).is_err(), "{login} can be read");
+        }
+        if cfg!(windows) {
+            assert!(root.readable(".CLAUDE/.Credentials.JSON").is_err());
+        }
+        for own in [".claude/settings.json", ".claude/skills/tokens.md"] {
+            assert!(root.readable(own).is_ok(), "{own} can't be read");
+            assert!(root.writable(own).is_err(), "{own} can be written");
+        }
+        assert!(root.writable(".claude/new.md").is_err());
+        assert!(root.writable("code/auth.json").is_ok(), "the user's own");
+
+        // The same when the config directory itself is what's shown.
+        let root = Root::open(&home.join(".codex"), &dir.paths, &dir.config).unwrap();
+        assert!(root.readable("auth.json").is_err());
+        assert!(root.writable("notes.md").is_err());
+    }
+
+    #[test]
+    fn a_profiles_config_directory_counts_too() {
+        let mut dir = Dir::new();
+        dir.write("codex-work/auth.json", "x");
+        dir.write("codex-work/config.toml", "x");
+        dir.config.profiles.insert(
+            "work".to_owned(),
+            Profile {
+                tool: ToolId::Codex,
+                cwd: None,
+                config_dir: Some(dir.path("codex-work")),
+                args: Vec::new(),
+                env: Default::default(),
+            },
+        );
+        let root = dir.root();
+        assert!(root.readable("codex-work/auth.json").is_err());
+        assert!(root.readable("codex-work/config.toml").is_ok());
+        assert!(root.writable("codex-work/config.toml").is_err());
+    }
+
+    #[test]
+    fn a_config_directory_from_the_tools_own_variable_counts_too() {
+        let mut dir = Dir::new();
+        dir.write("codex/auth.json", "x");
+        dir.write("codex/config.toml", "x");
+        let own = (ToolId::Codex, dir.path("codex"));
+        dir.paths.tool_dirs.push(own);
+        let root = dir.root();
+        assert!(root.readable("codex/auth.json").is_err());
+        assert!(root.readable("codex/config.toml").is_ok());
+        assert!(root.writable("codex/config.toml").is_err());
+    }
+
+    #[test]
+    fn a_login_is_recognized_by_its_directory_too() {
+        let dir = Dir::new();
+        dir.in_home(&[
+            ".gemini/mcp-oauth-tokens/server.json",
+            ".gemini/.env",
+            ".gemini/commands/plan.toml",
+            "code/.env",
+            "code/tokens/list.json",
+        ]);
+        let root = dir.home();
+        for login in [".gemini/mcp-oauth-tokens/server.json", ".gemini/.env"] {
+            assert!(root.readable(login).is_err(), "{login} can be read");
+        }
+        for own in [
+            ".gemini/commands/plan.toml",
+            "code/.env",
+            "code/tokens/list.json",
+        ] {
+            assert!(root.readable(own).is_ok(), "{own} can't be read");
+        }
+    }
+
+    #[test]
+    fn a_projects_own_claude_directory_can_be_changed_but_not_gits() {
+        let dir = Dir::new();
+        dir.write(".claude/settings.json", "{}");
+        dir.write(".git/config", "");
+        dir.write(".gitignore", "");
+        let root = dir.root();
+        assert!(root.writable(".claude/settings.json").is_ok());
+        assert!(root.writable(".gitignore").is_ok());
+        assert!(root.readable(".git/config").is_ok());
+        assert!(root.writable(".git/config").is_err());
+        assert!(root.writable(".git/hooks/pre-commit").is_err());
+    }
+}

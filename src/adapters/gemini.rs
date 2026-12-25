@@ -29,4 +29,17 @@ impl Adapter for Gemini {
     fn config_dir_var(&self) -> Option<&'static str> {
         None
     }
+
+    fn config_dir_name(&self) -> &'static str {
+        ".gemini"
+    }
+
+    fn login_files(&self) -> &'static [&'static str] {
+        &[
+            "oauth_creds.json",
+            "google_accounts.json",
+            "gemini-credentials.json",
+            "mcp-oauth-tokens",
+        ]
+    }
 }

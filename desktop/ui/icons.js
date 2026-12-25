@@ -37,6 +37,28 @@ const ICONS = {
   ],
   // A chevron pointing right; turned down (by CSS) when a folder is open.
   chevron: [['path', { d: 'M6 3.8 10.2 8 6 12.2' }]],
+  // The Files view: a tree of files.
+  files: [
+    ['path', { d: 'M3 2v10.5h4M3 6h4' }],
+    ['rect', { x: 7, y: 4, width: 7, height: 4, rx: 1 }],
+    ['rect', { x: 7, y: 10.5, width: 7, height: 4, rx: 1 }],
+  ],
+  // A file, and a new one.
+  file: [['path', { d: 'M4 1.5h5L12.5 5v9a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5zM9 1.5V5h3.5' }]],
+  filePlus: [['path', { d: 'M4 1.5h5L12.5 5v9a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5zM9 1.5V5h3.5M8 7.2v4.6M5.7 9.5h4.6' }]],
+  // A Markdown page: its headings, edit a block, its front matter.
+  outline: [['path', { d: 'M2 3.5h9.5M5 8h9M5 12.5h6.5' }]],
+  pencil: [['path', { d: 'M10.9 2.6 13.4 5.1 5.5 13 2.3 13.7 3 10.5zM9.3 4.2l2.5 2.5' }]],
+  frontMatter: [
+    ['rect', { x: 2.5, y: 1.5, width: 11, height: 13, rx: 1.5 }],
+    ['path', { d: 'M2.5 6h11M5 3.8h4' }],
+  ],
+  // More: three dots.
+  more: [
+    ['circle', { cx: 3.2, cy: 8, r: 0.7 }],
+    ['circle', { cx: 8, cy: 8, r: 0.7 }],
+    ['circle', { cx: 12.8, cy: 8, r: 0.7 }],
+  ],
   // Settings: three sliders.
   settings: [
     ['path', { d: 'M2 4h5.2M10.8 4H14M2 8h1.7M7.3 8H14M2 12h6.7M12.3 12H14' }],

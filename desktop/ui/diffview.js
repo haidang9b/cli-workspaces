@@ -214,7 +214,8 @@ export class DiffView {
     for (const comment of this.#store.forFile(root, scope, path)) {
       const place = locate(comment, this.#rows);
       if (!place) {
-        top.append(this.#card(comment, comment.lines.length > 0));
+        // One made in Files is about the file: its lines needn't be among the changes.
+        top.append(this.#card(comment, comment.lines.length > 0 && !comment.whole));
         continue;
       }
       const lines = this.#rows.slice(place.start, place.end + 1).map(plainLine);

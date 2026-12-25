@@ -26,6 +26,7 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 - 🪟 **Every session is a tab**: real terminals in one window. Split a tab into 2-4 panes, and save that layout to a workspace so it opens the same way next time.
 - 🔔 **See who's waiting**: a tab shows a dot when its program went quiet after printing something you haven't seen, and is named after what its program says it's doing.
 - 🚀 **Launcher and profiles**: `cliws run claude -p work -w api` starts a CLI with the right config folder, start folder, args and env vars.
+- 📝 **Files next to the terminal**: browse the folder, edit code that saves itself without writing over the AI's changes, and see Markdown, tables, images, PDFs and notebooks as what they are.
 - 🔎 **Review what the AI changed**: diffs next to the terminal that refresh as the CLI works, dots on files you haven't looked at, and comments on any line. **Copy review** turns them into one text to paste into your CLI.
 - 🌿 **Git built in**: a commit graph and history, stage, commit, push and pull, and **worktrees** so several CLIs can work on one repository without touching each other's files.
 - ⌨️ **In a terminal too**: `cliws tui` is the same layout inside a terminal, for SSH or VS Code's terminal.
@@ -94,6 +95,7 @@ cliws tui
 |---|---|
 | [Install](docs/install.md) | The installer, the portable zip, building from source, updating and uninstalling |
 | [The desktop window](docs/desktop-window.md) | Sidebar, tabs, split panes, git status, settings and every shortcut |
+| [Browsing and editing files](docs/files.md) | The file tree, search, the editor, and pages for Markdown, tables, pictures and more |
 | [Reviewing changes](docs/review.md) | Diffs, comments, commits, the history graph and worktrees |
 | [Inside a terminal: `cliws tui`](docs/tui.md) | The same layout in a terminal, its prefix key and mouse support |
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |

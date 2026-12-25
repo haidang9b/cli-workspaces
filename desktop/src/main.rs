@@ -11,11 +11,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod files;
 mod review;
 mod sessions;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -60,6 +61,7 @@ fn main() {
             sessions: sessions::Sessions::default(),
             start_dir,
             quitting: AtomicBool::new(false),
+            unsaved: AtomicUsize::new(0),
         })
         .invoke_handler(tauri::generate_handler![
             api::about,
@@ -90,6 +92,26 @@ fn main() {
             review::git_worktrees,
             review::add_worktree,
             review::remove_worktree,
+            files::file_list,
+            files::file_marks,
+            files::file_read,
+            files::file_stamps,
+            files::file_save,
+            files::file_create,
+            files::file_rename,
+            files::file_delete,
+            files::file_discard,
+            files::file_import,
+            files::file_reveal,
+            files::file_allow,
+            files::file_find,
+            files::file_search,
+            files::file_committed,
+            files::file_committed_bytes,
+            files::file_blame,
+            files::table_read,
+            files::table_edit,
+            files::files_unsaved,
             api::open_session,
             api::write_session,
             api::write_session_bytes,
@@ -123,8 +145,9 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let desk = window.state::<Desktop>();
                 let running = desk.sessions.running();
-                if running > 0 && !desk.quitting.load(Ordering::SeqCst) {
-                    // Let the window ask; it calls `quit` if the user agrees.
+                let unsaved = desk.unsaved.load(Ordering::SeqCst);
+                if (running > 0 || unsaved > 0) && !desk.quitting.load(Ordering::SeqCst) {
+                    // Let the window save and ask; it calls `quit` if the user agrees.
                     api.prevent_close();
                     let _ = window.emit("confirm-quit", running);
                 }

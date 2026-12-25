@@ -99,6 +99,10 @@ impl Output {
 }
 
 impl Git {
+    pub(super) fn new(bin: PathBuf, root: PathBuf) -> Self {
+        Self { bin, root }
+    }
+
     /// The repository containing `dir`.
     pub fn open(bin: &Path, dir: &Path) -> Result<Self> {
         let here = Self {
@@ -146,6 +150,21 @@ impl Git {
             .args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
             .args(args);
         run(command, None, READ_TIMEOUT)
+    }
+
+    /// Like [`read`](Self::read), for commands that end with 1 to say "none"
+    /// (`grep`, `check-ignore`), and with pathspecs that may use magic.
+    pub(super) fn ask(&self, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Output> {
+        let mut command = self.command();
+        command
+            .args(["--no-optional-locks"])
+            .args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
+            .args(args);
+        let ended = finish(command, stdin, READ_TIMEOUT)?;
+        if ended.code == Some(1) && ended.output.stdout.is_empty() && ended.errors.is_empty() {
+            return Ok(ended.output);
+        }
+        ended.into_result()
     }
 
     /// A command that changes something, exactly as if typed in a terminal:
@@ -244,7 +263,35 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn run(mut command: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Result<Output> {
+/// How a call ended.
+struct Ended {
+    output: Output,
+    /// `None` when we stopped it, because it printed more than we keep.
+    code: Option<i32>,
+    /// What it printed on stderr.
+    errors: String,
+}
+
+impl Ended {
+    fn into_result(self) -> Result<Output> {
+        if self.output.truncated || self.code == Some(0) {
+            return Ok(self.output);
+        }
+        // Some failures ("nothing to commit", many hooks) are printed on stdout.
+        let message = if self.errors.trim().is_empty() {
+            self.output.text()
+        } else {
+            self.errors
+        };
+        Err(GitError::Failed(tidy_message(&message)))
+    }
+}
+
+fn run(command: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Result<Output> {
+    finish(command, stdin, timeout)?.into_result()
+}
+
+fn finish(mut command: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Result<Ended> {
     detect::no_window(&mut command);
     let mut child = command
         .stdin(if stdin.is_some() {
@@ -270,38 +317,31 @@ fn run(mut command: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Resul
     let stderr = collect(child.stderr.take().map(|p| Box::new(p) as _), OUTPUT_LIMIT);
 
     let deadline = Instant::now() + timeout;
-    let success = loop {
+    let code = loop {
         if stdout.is_full() {
             stop(&mut child);
-            break true;
+            break None;
         }
         if Instant::now() >= deadline {
             stop(&mut child);
             return Err(GitError::TimedOut(timeout));
         }
         match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
+            Ok(Some(status)) => break status.code(),
             Ok(None) => thread::sleep(Duration::from_millis(5)),
             Err(err) => return Err(GitError::Start(err)),
         }
     };
     let drained = Instant::now() + DRAIN;
     let truncated = stdout.is_full();
-    let output = Output {
-        stdout: stdout.finish(drained),
-        truncated,
-    };
-    if success {
-        return Ok(output);
-    }
-    let errors = String::from_utf8_lossy(&stderr.finish(drained)).into_owned();
-    // Some failures ("nothing to commit", many hooks) are printed on stdout.
-    let message = if errors.trim().is_empty() {
-        output.text()
-    } else {
-        errors
-    };
-    Err(GitError::Failed(tidy_message(&message)))
+    Ok(Ended {
+        output: Output {
+            stdout: stdout.finish(drained),
+            truncated,
+        },
+        code,
+        errors: String::from_utf8_lossy(&stderr.finish(drained)).into_owned(),
+    })
 }
 
 /// git's message for people: no credentials, no color codes, not endless.

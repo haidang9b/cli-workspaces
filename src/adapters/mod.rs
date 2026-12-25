@@ -109,6 +109,13 @@ pub trait Adapter: Send + Sync {
     /// one. Profiles use it to keep separate accounts apart; each one logs in
     /// through the tool's own login flow.
     fn config_dir_var(&self) -> Option<&'static str>;
+
+    /// The name of its config dir in the home dir, e.g. `.claude`.
+    fn config_dir_name(&self) -> &'static str;
+
+    /// Files that hold, or may hold, its login: how their names start, in
+    /// lower case. Known only to be refused: nothing here ever reads one.
+    fn login_files(&self) -> &'static [&'static str];
 }
 
 /// Every supported tool, in display order.
@@ -138,6 +145,17 @@ mod tests {
     fn get_returns_the_matching_adapter() {
         for adapter in all() {
             assert_eq!(get(adapter.id()).id(), adapter.id());
+        }
+    }
+
+    #[test]
+    fn every_adapter_names_its_login_files_in_lower_case() {
+        for adapter in all() {
+            assert!(!adapter.login_files().is_empty(), "{}", adapter.id());
+            assert!(adapter.config_dir_name().starts_with('.'));
+            for name in adapter.login_files() {
+                assert_eq!(*name, name.to_lowercase(), "names are compared that way");
+            }
         }
     }
 

@@ -1,0 +1,853 @@
+/* Markdown pages (markdown.js), diagrams (diagram.js) and notebooks (notebook.js).
+   Theme variables are in style.css. */
+
+/* ------------------------------------------------------------------- frame */
+
+.md-view {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+/* Always room for the scrollbar: with `auto` every change lays a long page out twice, without the
+   bar and then with it (3 times slower at 600 KB). */
+.md-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.md-scroll:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* The page and the block buttons, which stand at the page's right edge. */
+.md-sheet {
+  position: relative;
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.md-page {
+  padding: 18px 40px 72px;
+}
+
+.md-empty {
+  padding: 32px 20px;
+  text-align: center;
+  color: var(--text-dim);
+}
+
+.md-empty p {
+  margin: 0 0 12px;
+}
+
+/* -------------------------------------------------------------------- text */
+
+.md-body {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.md-block {
+  border-radius: var(--radius-sm);
+}
+
+.md-block:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.md-body :is(p, ul, ol, dl, blockquote, pre, details, figure, .md-table, .md-diagram, .md-callout) {
+  margin: 0 0 12px;
+}
+
+.md-body :is(li, td, th, blockquote, .md-callout, dd, summary) > :last-child {
+  margin-bottom: 0;
+}
+
+.md-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 24px 0 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.md-page > .md-block:first-child > :is(h1, h2, h3, h4, h5, h6):first-child,
+.nb-cell:first-child .md-block:first-child > :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+
+.md-body h1 {
+  padding-bottom: 7px;
+  font-size: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-body h2 {
+  padding-bottom: 5px;
+  font-size: 19px;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-body h3 {
+  font-size: 16px;
+}
+
+.md-body h4 {
+  font-size: 14px;
+}
+
+.md-body :is(h5, h6) {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.md-body a[data-href] {
+  color: var(--accent);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.md-body a[data-href]:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-body :is(ul, ol) {
+  padding-left: 26px;
+}
+
+.md-body li + li,
+.md-body li > :is(ul, ol) {
+  margin-top: 3px;
+}
+
+.md-body li > :is(ul, ol) {
+  margin-bottom: 0;
+}
+
+.md-body li::marker {
+  color: var(--text-dim);
+}
+
+.md-task {
+  list-style: none;
+}
+
+.md-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 8px 0 -22px;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+}
+
+.md-check:not(:disabled) {
+  cursor: pointer;
+}
+
+.md-body dt {
+  font-weight: 600;
+}
+
+.md-body dd {
+  margin: 0 0 8px 20px;
+}
+
+.md-body blockquote {
+  padding: 1px 0 1px 14px;
+  color: var(--text-dim);
+  border-left: 3px solid var(--border-strong);
+}
+
+.md-body hr {
+  height: 1px;
+  margin: 22px 0;
+  background: var(--border-strong);
+  border: 0;
+}
+
+.md-body mark {
+  color: inherit;
+  background: rgba(234, 179, 8, 0.3);
+  border-radius: 3px;
+}
+
+.md-body kbd {
+  line-height: 16px;
+}
+
+.md-body :is(sub, sup) {
+  line-height: 0;
+}
+
+.md-body :is(code, tt, samp) {
+  padding: 1.5px 5px;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: rgba(255, 255, 255, 0.075);
+  border-radius: 4px;
+}
+
+.md-body pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 4;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.md-body pre code {
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+  background: none;
+}
+
+.md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.md-body table {
+  border-collapse: collapse;
+}
+
+/* Tables written as HTML have no box that scrolls for them. */
+.md-block > table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 12px;
+  overflow-x: auto;
+}
+
+.md-body :is(th, td) {
+  padding: 5px 11px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--border-strong);
+}
+
+.md-body th {
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.md-body caption {
+  padding: 4px 0;
+  color: var(--text-dim);
+}
+
+.md-body summary {
+  cursor: pointer;
+}
+
+.md-body summary::marker {
+  color: var(--text-dim);
+}
+
+.md-body summary > :is(h1, h2, h3, h4, h5, h6) {
+  display: inline;
+  padding: 0;
+  border: 0;
+}
+
+.md-body details[open] > summary {
+  margin-bottom: 8px;
+}
+
+.md-body details > :not(summary) {
+  margin-left: 16px;
+}
+
+.md-body center {
+  text-align: center;
+}
+
+.md-body img {
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+/* A picture that isn't shown: what it's called and where it is. */
+.md-missing {
+  display: inline-flex;
+  gap: 8px;
+  max-width: 100%;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 20px;
+  vertical-align: middle;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border-hover);
+  border-radius: var(--radius-sm);
+}
+
+.md-missing-alt {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.md-missing-url {
+  flex: 0 1 auto;
+  min-width: 60px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-missing[data-href],
+a[data-href] .md-missing {
+  cursor: pointer;
+}
+
+.md-missing[data-href]:hover {
+  border-color: var(--text-faint);
+}
+
+/* ---------------------------------------------------------------- callouts */
+
+.md-callout {
+  --tone: var(--info);
+  padding: 8px 14px 10px;
+  background: color-mix(in srgb, var(--tone) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius);
+}
+
+.md-callout.tip {
+  --tone: var(--good);
+}
+
+.md-callout.important {
+  --tone: #a78bfa;
+}
+
+.md-callout.warning {
+  --tone: var(--warn);
+}
+
+.md-callout.caution {
+  --tone: var(--bad);
+}
+
+.md-callout-title {
+  margin-bottom: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--tone) 82%, white);
+}
+
+.md-callout > p:empty {
+  display: none;
+}
+
+/* Front matter: there, but not in the way. */
+.md-body .md-front pre {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  background: none;
+  border-style: dashed;
+}
+
+/* ----------------------------------------------------------------- editing */
+
+.md-grip {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  display: flex;
+  padding: 1px;
+  background: var(--elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.md-grip .icon-button {
+  width: 22px;
+  height: 20px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+}
+
+.md-grip svg {
+  width: 13px;
+  height: 13px;
+}
+
+.md-editor {
+  margin: 0 -8px 12px;
+}
+
+/* More precise than review.css's rule for text fields in the panel. */
+.md-editor textarea.text-input.mono {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  max-height: 62vh;
+  padding: 7px 8px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 4;
+  resize: none;
+  field-sizing: content;
+}
+
+.md-editor-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.md-editor-foot button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.md-editor-note {
+  flex: 1 1 200px;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.md-editor.gone textarea {
+  border-color: var(--warn);
+}
+
+/* ---------------------------------------------------------------- contents */
+
+.md-contents {
+  flex: 0 0 230px;
+  min-width: 0;
+  padding: 10px 6px;
+  overflow: hidden auto;
+  border-right: 1px solid var(--border);
+}
+
+.md-contents-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: calc(var(--depth, 0) * 12px);
+  border-radius: var(--radius-sm);
+}
+
+.md-contents-row:hover {
+  background: var(--row-hover);
+}
+
+.md-contents-row.current {
+  background: var(--row-selected);
+}
+
+.md-contents-fold {
+  flex: none;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-faint);
+  background: none;
+  border: 0;
+}
+
+.md-contents-fold:hover:not(:disabled) {
+  color: var(--text);
+  background: none;
+}
+
+.md-contents-fold.none {
+  visibility: hidden;
+}
+
+.md-contents-fold svg {
+  width: 11px;
+  height: 11px;
+  transform: rotate(90deg);
+  transition: transform 0.12s;
+}
+
+.md-contents-row.closed .md-contents-fold svg {
+  transform: none;
+}
+
+.md-contents-link {
+  flex: 1 1 auto;
+  display: block;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px 0 2px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+}
+
+.md-contents-link:hover:not(:disabled),
+.md-contents-row.current .md-contents-link {
+  color: var(--text);
+  background: none;
+}
+
+.md-contents-none {
+  margin: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* No room beside the page: over it (NARROW in markdown.js). */
+@container (max-width: 699px) {
+  .md-contents {
+    position: absolute;
+    z-index: 3;
+    inset: 0 auto 0 0;
+    width: min(270px, 80%);
+    background: var(--elevated);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .md-page {
+    padding: 14px 18px 60px;
+  }
+}
+
+/* -------------------------------------------------------------------- find */
+
+.md-find {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 30px);
+  padding: 4px;
+  background: var(--elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.md-find .text-input {
+  flex: 0 1 180px;
+  height: 26px;
+  padding: 0 8px;
+}
+
+.md-find-count {
+  flex: none;
+  min-width: 72px;
+  padding: 0 6px;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.md-find.none .md-find-count {
+  color: #fca5a5;
+}
+
+.md-find svg {
+  width: 13px;
+  height: 13px;
+}
+
+.md-find-previous svg {
+  transform: rotate(-90deg);
+}
+
+.md-find-next svg {
+  transform: rotate(90deg);
+}
+
+::highlight(md-find) {
+  background-color: rgba(245, 158, 11, 0.32);
+}
+
+::highlight(md-find-current) {
+  color: #1b1206;
+  background-color: var(--accent-2);
+}
+
+/* ---------------------------------------------------------------- diagrams */
+
+.md-diagram {
+  text-align: center;
+}
+
+.md-diagram-wait {
+  padding: 40px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.diagram-picture {
+  max-width: 100%;
+  height: auto;
+}
+
+.diagram-error {
+  padding: 8px 12px 10px;
+  text-align: left;
+  font-size: 12.5px;
+  background: rgba(239, 68, 68, 0.07);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: var(--radius);
+}
+
+.diagram-error-title {
+  font-weight: 600;
+  color: #fca5a5;
+}
+
+.diagram-error pre {
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.diagram-error-text {
+  color: #fca5a5;
+}
+
+.diagram-error pre.diagram-error-source {
+  padding-top: 8px;
+  color: var(--text-dim);
+  border-top: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+/* A .mmd file. */
+.diagram-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.diagram-view:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.diagram-view.panning {
+  cursor: grabbing;
+}
+
+.diagram-view .diagram-picture {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  transform-origin: 0 0;
+}
+
+.diagram-view.failed {
+  padding: 16px;
+  overflow: auto;
+  cursor: auto;
+}
+
+.diagram-scale {
+  min-width: 46px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------- notebooks */
+
+.nb-cells {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px 20px 60px 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.nb-cell {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  margin-bottom: 14px;
+}
+
+.nb-main {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.nb-number {
+  grid-column: 1;
+  padding: 10px 8px 0 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 19px;
+  white-space: pre;
+  color: var(--text-faint);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.nb-cell pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.nb-source {
+  min-height: 40px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.nb-source code {
+  font: inherit;
+}
+
+.nb-cell.raw .nb-source {
+  color: var(--text-dim);
+  background: none;
+  border-style: dashed;
+}
+
+.nb-outputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 0 12px;
+}
+
+.nb-text {
+  overflow-x: auto;
+  color: #b9bec8;
+}
+
+.nb-text.stderr {
+  padding: 6px 10px;
+  color: #f0c9a4;
+  background: rgba(245, 158, 11, 0.08);
+  border-radius: var(--radius-sm);
+}
+
+.nb-error {
+  padding: 8px 12px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--radius);
+}
+
+.nb-error-title {
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: #fca5a5;
+}
+
+.nb-picture {
+  align-self: flex-start;
+  max-width: 100%;
+  height: auto;
+  /* Plots are often black on nothing. */
+  background: #fff;
+  border-radius: var(--radius-sm);
+}
+
+.nb-rich .md-body {
+  font-size: 13px;
+}
+
+.nb-rich :is(th, td) {
+  padding: 3px 9px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nb-rich table,
+.nb-rich .md-block > :last-child {
+  margin-bottom: 0;
+}
+
+.nb-rich.folded {
+  max-height: 420px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black 340px, transparent);
+}
+
+.nb-more {
+  margin: 4px 0 0 -6px;
+  color: var(--accent);
+}
+
+.nb-note {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+@container (max-width: 699px) {
+  .nb-cells {
+    padding: 12px 14px 40px 0;
+  }
+
+  .nb-cell {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .nb-number {
+    padding-right: 5px;
+    font-size: 10px;
+  }
+
+  .nb-cell.markdown {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+}

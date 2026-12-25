@@ -87,6 +87,7 @@ const dom = {
   openSettings: byId('open-settings'),
   review: byId('review'),
   toggleReview: byId('toggle-review'),
+  toggleFiles: byId('toggle-files'),
   reviewCount: byId('review-count'),
   workspaceList: byId('workspace-list'),
   recentSection: byId('recent-section'),
@@ -151,10 +152,11 @@ const state = {
   quitAsking: false,
 };
 
-/** The panel on the right: changes, history, worktrees (review.js). */
+/** The panel on the right: files, changes, history, worktrees (review.js, files.js). */
 const review = createReview({
   root: dom.review,
   api,
+  fontSize: state.fontSize,
   host: {
     message: (text, tone) => showMessage(text, tone),
     resized: () => fitActiveSoon(),
@@ -168,7 +170,10 @@ const review = createReview({
     sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
     workspacesChanged: () => refreshOverview(),
     gitChanged: () => refreshGit(),
-    opened: (open) => dom.toggleReview.setAttribute('aria-expanded', String(open)),
+    opened(view) {
+      dom.toggleFiles.setAttribute('aria-expanded', String(view === 'files'));
+      dom.toggleReview.setAttribute('aria-expanded', String(view !== null && view !== 'files'));
+    },
   },
 });
 
@@ -3072,6 +3077,7 @@ function setFontSize(px) {
         if (pane.session) safely('Text size', () => pane.session.setFontSize(size));
       }
     }
+    review.setFontSize(size);
     fitActive();
   }
   showMessage(`Text size ${size}px`, 'info', 2000);
@@ -3149,7 +3155,7 @@ function shortcutFor(event) {
     if (key === ',' || code === 'Comma') return { once: true, run: openSettings };
     // Ctrl+F searches the sidebar too, except where it belongs to someone else: a terminal's
     // program, or another text field.
-    if (letterOf(event) === 'F' && !inTerminal(event.target) && !isOtherTextField(event.target)) {
+    if (letterOf(event) === 'F' && !inTerminal(event.target) && !inFiles(event.target) && !isOtherTextField(event.target)) {
       return { once: true, run: () => focusSearch() };
     }
     const digit = /^Digit([1-9])$/.exec(code);
@@ -3176,7 +3182,9 @@ function shortcutFor(event) {
       case 'B':
         return { once: true, run: toggleSidebar };
       case 'G':
-        return { once: true, run: () => review.toggle(undefined, { focus: true }) };
+        return { once: true, run: () => review.toggle('review', { focus: true }) };
+      case 'E':
+        return { once: true, run: () => review.toggle('files', { focus: true }) };
       case 'L':
         return { once: true, run: () => layoutMenu(dom.tabLayout) };
       case 'R':
@@ -3192,7 +3200,7 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 /** Alt+Arrow moves between the panes of a split tab (as in Windows Terminal); otherwise it goes to the program. */
 function paneMoveFor(event) {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || inFiles(event.target)) return null;
   const direction = ARROWS[event.key];
   const tab = activeTab();
   if (!direction || !tab || tab.panes.length < 2) return null;
@@ -3211,6 +3219,11 @@ function isReloadKey(event) {
 
 function inTerminal(target) {
   return target instanceof Element && target.closest('.terminal-pane') !== null;
+}
+
+/** The Files view has its own find, and its editor uses Alt+Arrow. */
+function inFiles(target) {
+  return target instanceof Element && target.closest('.files-view') !== null;
 }
 
 function isOtherTextField(target) {
@@ -3258,12 +3271,29 @@ async function onConfirmQuit(running) {
   state.quitAsking = true;
   try {
     const count = Number(running) || 0;
-    const ok = await confirmDialog({
-      title: 'Quit CLI Workspaces',
-      message:
+    const unsaved = await review.flush();
+    if (!count && !unsaved) {
+      await api.quit();
+      return;
+    }
+    const why = [];
+    if (count) {
+      why.push(
         count === 1
           ? 'A session is still running. Quitting ends it.'
           : `${count} sessions are still running. Quitting ends them all.`,
+      );
+    }
+    if (unsaved) {
+      why.push(
+        unsaved === 1
+          ? "Your edits in one document couldn't be saved. Quitting throws them away."
+          : `Your edits in ${unsaved} documents couldn't be saved. Quitting throws them away.`,
+      );
+    }
+    const ok = await confirmDialog({
+      title: 'Quit CLI Workspaces',
+      message: why.join('\n\n'),
       confirmLabel: 'Quit',
       danger: true,
     });
@@ -3294,7 +3324,9 @@ function wireEvents() {
   dom.openFolder.addEventListener('click', () => run(() => openFolder(dom.openFolder)));
   dom.openSettings.addEventListener('click', () => run(openSettings));
   dom.toggleReview.addEventListener('mousedown', (event) => event.preventDefault());
-  dom.toggleReview.addEventListener('click', () => review.toggle());
+  dom.toggleReview.addEventListener('click', () => review.toggle('review'));
+  dom.toggleFiles.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.toggleFiles.addEventListener('click', () => review.toggle('files'));
   dom.statusRight.addEventListener('click', onGitClick);
   dom.recentToggle.addEventListener('click', toggleRecent);
   dom.recentList.addEventListener('click', onRecentClick);
@@ -3356,6 +3388,7 @@ async function start() {
     [dom.newFolder, 'folderPlus'],
     [dom.openFolder, 'folderOpen'],
     [dom.openSettings, 'settings'],
+    [dom.toggleFiles, 'files'],
     [dom.toggleReview, 'review'],
     [dom.recentToggle.querySelector('.recent-chevron'), 'chevron'],
   ]) {
@@ -3418,6 +3451,7 @@ function exposeDiagnostics() {
   const screenOf = (pane) => (pane?.session ? quietly(() => pane.session.screenText()) ?? '' : '');
   Object.defineProperty(window, 'cliws', {
     value: Object.freeze({
+      documents: () => review.documents(),
       tabs: () =>
         state.tabs.map((tab, index) => {
           const time = clock();

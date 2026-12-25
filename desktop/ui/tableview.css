@@ -1,0 +1,335 @@
+/* CSV and TSV files as a table (tableview.js). Theme variables are in style.css. */
+
+.table-view {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  /* Rows come and go while scrolling; the browser shouldn't hold on to one. */
+  overflow-anchor: none;
+  /* FONT in tableview.js measures the columns with this. */
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-scroll.resizing,
+.table-scroll.resizing * {
+  cursor: col-resize;
+}
+
+.table-canvas {
+  position: relative;
+}
+
+/* ROW and HEAD in tableview.js are the heights. */
+.table-row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 25px;
+}
+
+.table-cell {
+  position: absolute;
+  top: 0;
+  height: 25px;
+  padding: 0 9px;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  border-right: 1px solid rgba(255, 255, 255, 0.045);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.table-row:hover .table-cell {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.table-cell.numeric {
+  text-align: right;
+}
+
+.table-cell.address {
+  color: var(--info);
+}
+
+.table-row.loading .table-cell {
+  color: var(--text-faint);
+}
+
+.table-row .table-cell.selected,
+.table-head .table-cell.selected {
+  background: var(--accent-soft);
+}
+
+.table-cell.cursor {
+  box-shadow: inset 0 0 0 1px var(--text-faint);
+}
+
+.table-view:focus-within .table-cell.cursor {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Solid, because rows and cells scroll underneath. */
+.table-number {
+  position: sticky;
+  z-index: 3;
+  left: 0;
+  height: 25px;
+  padding-right: 9px;
+  font-size: 11px;
+  line-height: 24px;
+  text-align: right;
+  color: var(--text-faint);
+  background: #1b1e24;
+  border-right: 1px solid var(--border);
+}
+
+.table-number.active {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.table-head {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  height: 29px;
+  background: var(--elevated);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.table-corner {
+  height: 28px;
+  background: var(--elevated);
+}
+
+.table-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding-right: 6px;
+  font-weight: 600;
+  line-height: normal;
+  background: var(--elevated);
+  border-right-color: var(--border);
+  border-bottom: 0;
+}
+
+.table-name.active {
+  background: var(--panel-3);
+}
+
+.table-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table-label.unnamed {
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* Shows under the pointer, and always on the sorted column. */
+.table-sort {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  opacity: 0;
+}
+
+.table-name:hover .table-sort,
+.table-sort.up,
+.table-sort.down {
+  opacity: 1;
+}
+
+.table-sort.up,
+.table-sort.down {
+  color: var(--accent);
+}
+
+.table-sort-svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(-90deg);
+}
+
+.table-sort.down .table-sort-svg {
+  transform: rotate(90deg);
+}
+
+.table-resize {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  width: 8px;
+  height: 28px;
+  cursor: col-resize;
+}
+
+.table-resize:hover {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
+}
+
+/* Always over the selected cell, and seen only while editing. */
+.table-editor {
+  position: absolute;
+  z-index: 2;
+  height: 25px;
+  margin: 0;
+  padding: 3px 8px;
+  overflow: hidden;
+  font: inherit;
+  line-height: 18px;
+  color: var(--text);
+  resize: none;
+  background: var(--elevated);
+  border: 1px solid transparent;
+  border-radius: 0;
+  outline: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.table-editor.editing {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  border-color: var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--accent-ring), var(--shadow-pop);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.table-editor.locked {
+  border-color: var(--border-hover);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Which cell this belongs to isn't certain anymore. */
+.table-editor.lost {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.28), var(--shadow-pop);
+}
+
+/* The header stays on top, and so does its editor. */
+.table-editor.in-head {
+  position: sticky;
+  z-index: 5;
+  display: block;
+  margin-top: -29px;
+}
+
+.table-empty {
+  position: absolute;
+  top: 29px;
+  right: 0;
+  left: 0;
+  margin: 0;
+  padding: 24px 20px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.table-note {
+  flex: none;
+  margin: 0;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------- tools */
+
+.table-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.table-filter-box {
+  flex: 0 1 150px;
+  display: flex;
+  min-width: 70px;
+}
+
+.table-filter {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.table-filter:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.table-toggle[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+}
+
+.table-delimiter {
+  flex: 0 1 auto;
+  min-width: 60px;
+  height: 24px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.table-delimiter:hover {
+  color: var(--text);
+  background: var(--hover-tint);
+}
+
+.table-delimiter:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.table-delimiter option {
+  color: var(--text);
+  background: var(--elevated);
+}

@@ -28,4 +28,13 @@ impl Adapter for Claude {
     fn config_dir_var(&self) -> Option<&'static str> {
         Some("CLAUDE_CONFIG_DIR")
     }
+
+    fn config_dir_name(&self) -> &'static str {
+        ".claude"
+    }
+
+    /// `.claude.json` can hold an API key, and so can its backups.
+    fn login_files(&self) -> &'static [&'static str] {
+        &[".credentials.json", ".claude.json"]
+    }
 }

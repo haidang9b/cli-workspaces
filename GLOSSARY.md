@@ -72,6 +72,22 @@ _Avoid_: split, terminal
 A preset arrangement of **panes** (`single`, `columns`, `rows`, `main-side`, `grid`). A **workspace** may save one, with a **launch** for each pane.
 _Avoid_: split, template
 
+**Panel**:
+The area right of the terminals in the **window**, with the views Files, Changes, History and Worktrees. "Review panel" means its last three, which are about a repository; Files works in any **directory**.
+_Avoid_: sidebar (that's the workspace list), drawer
+
+**Document**:
+A file open in the **panel**'s Files view. It is shown by a viewer (text, Markdown page, table, image, ...) and may have edits that aren't saved yet.
+_Avoid_: tab (that holds **sessions**), buffer
+
+**Page**:
+A Markdown **document** shown the way it reads, instead of as text. One **block** of it can be edited at a time.
+_Avoid_: preview, WYSIWYG, rich editor
+
+**Block**:
+One top-level part of a **page**: a heading, paragraph, list, table, code block. It stands for whole lines of the file.
+_Avoid_: node, section
+
 ## Not settled yet
 
 **Session** has a second meaning in CLAUDE.md's plan for M3 ("session history", "past sessions"): a conversation that a **tool** saved to disk and can resume. That isn't a running program, and one can exist without the other. Until M3's `/grill` picks a name, say **saved session** for it, and never plain "session".

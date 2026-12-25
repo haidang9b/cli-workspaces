@@ -1,9 +1,10 @@
 // Review comments: where they're kept, how they follow their lines when the
 // file changes, and the text "Copy review" puts on the clipboard. No DOM here.
 //
-// A comment: { id, scope, path, lines, body }
+// A comment: { id, scope, path, lines, body, whole }
 //   scope: 'work' (uncommitted changes, or the branch) or a commit's full id
 //   lines: the diff lines it's about, [{ kind, old, new, text }]; empty: the whole file
+//   whole: made in Files, on lines of the file that needn't have changed
 //
 // Comments live in sessionStorage: they survive a page reload and are gone when
 // the window closes. They quote source code, so they're never written to our
@@ -62,8 +63,8 @@ export class CommentStore {
     return this.list(root).filter((comment) => comment.scope === scope && comment.path === path);
   }
 
-  add(root, { scope, path, lines, body }) {
-    const comment = { id: this.#nextId++, scope, path, lines, body };
+  add(root, { scope, path, lines, body, whole = false }) {
+    const comment = { id: this.#nextId++, scope, path, lines, body, whole };
     this.#all.set(root, [...(this.#all.get(root) ?? []), comment]);
     this.#save();
     return comment;

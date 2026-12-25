@@ -62,6 +62,9 @@ class Window {
   #socket;
   #nextId = 1;
   #pending = new Map();
+  #waiters = new Map(); // event name -> resolve
+  /** What went wrong in the page: exceptions, console errors, things the CSP refused. */
+  problems = [];
 
   constructor(child) {
     this.#child = child;
@@ -85,6 +88,10 @@ class Window {
     });
     this.#socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
+      if (message.method) {
+        this.#onEvent(message.method, message.params);
+        return;
+      }
       const waiting = this.#pending.get(message.id);
       if (!waiting) return;
       this.#pending.delete(message.id);
@@ -97,7 +104,31 @@ class Window {
     };
     // Focus works even when another window is in front.
     await this.#send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await this.waitFor('the app to be ready', () => Boolean(window.cliws));
+    await this.#send('Runtime.enable');
+    await this.#send('Log.enable');
+    await until('the app to be ready', async () => {
+      // An error while loading never goes away: say it instead of waiting.
+      if (this.problems.length) throw new Fatal(`the page failed to start:\n${this.problems.join('\n')}`);
+      return this.look(() => Boolean(window.cliws));
+    });
+  }
+
+  #onEvent(method, params) {
+    if (method === 'Runtime.exceptionThrown') {
+      const { exception, text } = params.exceptionDetails;
+      this.problems.push(exception?.description ?? text);
+    } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
+      this.problems.push(params.args.map((arg) => arg.description ?? arg.value).join(' '));
+    } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
+      this.problems.push(`${params.entry.text} ${params.entry.url ?? ''}`.trim());
+    }
+    this.#waiters.get(method)?.(params);
+    this.#waiters.delete(method);
+  }
+
+  /** The next event `method`, or null after two seconds. */
+  #next(method) {
+    return Promise.race([new Promise((resolve) => this.#waiters.set(method, resolve)), sleep(2000, null)]);
   }
 
   #send(method, params = {}) {
@@ -124,7 +155,8 @@ class Window {
     try {
       return await until(what, () => this.look(fn, ...args));
     } catch (err) {
-      await this.screenshot('failed').catch(() => {});
+      // Named after what didn't happen: tests that run side by side can fail together.
+      await this.screenshot(`failed-${what.replace(/\W+/g, '-').slice(0, 60)}`).catch(() => {});
       throw err;
     }
   }
@@ -134,9 +166,9 @@ class Window {
     return this.look(() => window.cliws.tabs());
   }
 
-  /** Click the first visible `selector`, or the first whose text contains `text`. */
-  async click(selector, text = '') {
-    const at = await this.waitFor(
+  /** The middle of the first visible `selector`, or of the first whose text contains `text`. */
+  #find(selector, text = '') {
+    return this.waitFor(
       `${selector} ${text}`.trim(),
       (selector, text) => {
         const node = [...document.querySelectorAll(selector)].find(
@@ -145,15 +177,76 @@ class Window {
         if (!node) return null;
         node.scrollIntoView({ block: 'nearest' });
         const box = node.getBoundingClientRect();
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        // Something in front of it would get the click instead.
+        const hit = document.elementFromPoint(at.x, at.y);
+        return hit && (node.contains(hit) || hit.contains(node)) ? at : null;
       },
       selector,
       text,
     );
-    await this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await this.#send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+  }
+
+  /**
+   * Point at [selector, text] with `move(at)`, and again until it's still there afterwards. The window
+   * goes on working meanwhile: a row can be somewhere else by the time the pointer is.
+   */
+  async #aim(target, move) {
+    let at = await this.#find(...target);
+    for (;;) {
+      await move(at);
+      const now = await this.#find(...target);
+      if (now.x === at.x && now.y === at.y) return at;
+      at = now;
     }
+  }
+
+  /** Click it. `button`: 'left', 'right' or 'middle'. `count`: 2 for a double click. */
+  async click(selector, text = '', { button = 'left', count = 1 } = {}) {
+    const at = await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    for (let clickCount = 1; clickCount <= count; clickCount++) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await this.#send('Input.dispatchMouseEvent', { type, ...at, button, clickCount });
+      }
+    }
+  }
+
+  /** Drag one thing onto another; each is [selector, text]. */
+  async drag(from, to) {
+    await this.#send('Input.setInterceptDrags', { enabled: true });
+    try {
+      const started = this.#next('Input.dragIntercepted');
+      const start = await this.#aim(from, (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+      await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', clickCount: 1 });
+      for (const step of [6, 12]) {
+        await this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x + step, y: start.y, button: 'left', buttons: 1 });
+      }
+      const drag = await started;
+      if (!drag) throw new Error(`${from.join(' ')} can't be dragged`);
+      const end = await this.#drop(to, drag.data);
+      await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
+    } finally {
+      await this.#send('Input.setInterceptDrags', { enabled: false });
+    }
+  }
+
+  /** Drop files from Explorer onto `selector`. `holding`: what happens just before the button is let go. */
+  async dropFiles(files, selector, text = '', { holding = null } = {}) {
+    await this.#drop([selector, text], { items: [], files, dragOperationsMask: 1 }, holding);
+  }
+
+  /** Move what's being dragged onto `target` and let go. Returns where that was. */
+  async #drop(target, data, holding = null) {
+    const send = (type, at) => this.#send('Input.dispatchDragEvent', { type, ...at, data });
+    let entered = false;
+    const at = await this.#aim(target, async (at) => {
+      if (!entered) await send('dragEnter', at);
+      entered = true;
+      await send('dragOver', at);
+    });
+    await holding?.();
+    await send('drop', at);
+    return at;
   }
 
   /** Type `text` where the focus is, one key at a time. */
@@ -166,7 +259,20 @@ class Window {
 
   /** Press one key: `press('Enter')`, `press('a', { ctrl: true })`. */
   async press(key, { ctrl = false, shift = false, alt = false } = {}) {
-    const known = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40 };
+    const known = {
+      Enter: 13,
+      Escape: 27,
+      Tab: 9,
+      Backspace: 8,
+      Delete: 46,
+      End: 35,
+      Home: 36,
+      ArrowLeft: 37,
+      ArrowUp: 38,
+      ArrowRight: 39,
+      ArrowDown: 40,
+      F2: 113,
+    };
     const letter = key.length === 1;
     const event = {
       key: letter && shift ? key.toUpperCase() : key,
@@ -187,9 +293,33 @@ class Window {
     await this.type(text);
   }
 
-  /** Save what the window shows to target/e2e/<name>.png. */
-  async screenshot(name) {
-    const { data } = await this.#send('Page.captureScreenshot', { format: 'png' });
+  /** From now on the page copies into `copied()` instead of the clipboard, which is the user's. */
+  async catchCopies() {
+    await this.look(() => {
+      window.copies = [];
+      navigator.clipboard.writeText = async (text) => void window.copies.push(text);
+    });
+  }
+
+  /** The text copied last, once there are `count` of them. */
+  async copied(count) {
+    return this.waitFor(`copy ${count}`, (count) => window.copies.length === count && window.copies.at(-1), count);
+  }
+
+  /** Load the page again: what it only had in memory is gone. */
+  async reload() {
+    await this.look(() => {
+      window.cliws = null;
+      setTimeout(() => location.reload());
+    });
+    await until('the page again', () => this.look(() => Boolean(window.cliws)));
+  }
+
+  /** Save what the window shows to target/e2e/<name>.png. `scale`: sharper, for the docs. */
+  async screenshot(name, { scale = 1 } = {}) {
+    const [width, height] = await this.look(() => [window.innerWidth, window.innerHeight]);
+    const clip = { x: 0, y: 0, width, height, scale };
+    const { data } = await this.#send('Page.captureScreenshot', { format: 'png', clip });
     const file = path.join(TARGET, 'e2e', `${name}.png`);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, Buffer.from(data, 'base64'));
