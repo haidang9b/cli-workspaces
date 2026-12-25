@@ -180,7 +180,10 @@ fn real_main() -> Result<i32> {
         )?,
         Command::Resume(args) => return history::resume_cmd(&paths, &args.id),
         Command::Sync(args) if args.init => sync::init_cmd(&paths)?,
-        Command::Sync(args) => sync::cmd(&paths, args.apply)?,
+        Command::Sync(args) => {
+            let options = sync::Options { tool: args.tool };
+            return Ok(sync::cmd(&paths, &options, args.apply)?);
+        }
         Command::Config(ConfigCommand::Path) => println!("{}", paths.config_file().display()),
     }
     Ok(0)

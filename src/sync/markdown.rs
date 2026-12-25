@@ -31,6 +31,32 @@ pub(super) fn put(file: &str, instructions: &str) -> Result<String, &'static str
     Ok([bom, &part, eol, gap, own].concat())
 }
 
+/// `file` without its shared part, and without the empty line [`put`] adds.
+pub(super) fn take_out(file: &str) -> Result<String, &'static str> {
+    let Some(at) = shared_part(file)? else {
+        return Ok(file.to_owned());
+    };
+    let line_end = |text: &str| match text.strip_prefix("\r\n") {
+        Some(_) => 2,
+        None => usize::from(text.starts_with('\n')),
+    };
+    let blank = [' ', '\t'];
+    let before = file[..at.start].trim_end_matches(blank);
+    let after = file[at.end..].trim_start_matches(blank);
+    let mut after = &after[line_end(after)..];
+    // Only at the top: elsewhere the empty line is the user's.
+    if ["", BOM].contains(&before) {
+        after = &after[line_end(after)..];
+    }
+    Ok([before, after].concat())
+}
+
+/// The first line of `text` that is one of the markers, counted from 1.
+pub(super) fn marker_line(text: &str) -> Option<usize> {
+    let is_marker = |line: &str| [BEGIN, END].contains(&bare(line));
+    text.lines().position(is_marker).map(|at| at + 1)
+}
+
 /// The lines of the shared part of `file`, with its markers.
 pub(super) fn shared_lines(file: &str) -> Result<Vec<&str>, &'static str> {
     let part = shared_part(file)?.map_or("", |at| &file[at]);
@@ -44,7 +70,7 @@ fn shared_part(file: &str) -> Result<Option<Range<usize>>, &'static str> {
     let mut ends = Vec::new();
     let mut at = 0;
     for line in file.split_inclusive('\n') {
-        let text = line.trim_start_matches(BOM).trim();
+        let text = bare(line);
         let start = at + line.find(text).unwrap_or(0);
         if text == BEGIN {
             begins.push(start);
@@ -61,6 +87,10 @@ fn shared_part(file: &str) -> Result<Option<Range<usize>>, &'static str> {
                   below it, and has something else",
         ),
     }
+}
+
+fn bare(line: &str) -> &str {
+    line.trim_start_matches(BOM).trim()
 }
 
 /// How the first line of `text` ends.
@@ -125,6 +155,44 @@ mod tests {
             put(open_end, "New.").as_deref(),
             Ok("Mine\r\n<!-- cliws:begin -->\r\nNew.\r\n<!-- cliws:end -->")
         );
+    }
+
+    #[test]
+    fn taking_the_shared_part_out_leaves_the_file_as_it_was() {
+        for file in [
+            "",
+            "# Mine",
+            "# Mine\n\nUse tabs.\n",
+            "\u{feff}# Mine\r\n",
+            "\n\n# Mine\n",
+        ] {
+            let with = put(file, "Be brief.\n").unwrap();
+            assert_ne!(with, file);
+            assert_eq!(take_out(&with).as_deref(), Ok(file));
+            assert_eq!(take_out(file).as_deref(), Ok(file));
+        }
+        // Moved by the user: what is around it stays.
+        for (file, expected) in [
+            (
+                "Before\n<!-- cliws:begin -->\nX\n<!-- cliws:end -->\nAfter\n",
+                "Before\nAfter\n",
+            ),
+            (
+                "Before\n\n<!-- cliws:begin -->\nX\n<!-- cliws:end -->",
+                "Before\n\n",
+            ),
+            (
+                "- One\n<!-- cliws:begin -->\nX\n<!-- cliws:end -->\n\nAfter\n",
+                "- One\n\nAfter\n",
+            ),
+            (
+                "\n<!-- cliws:begin -->\nX\n<!-- cliws:end -->\n\nAfter\n",
+                "\n\nAfter\n",
+            ),
+        ] {
+            assert_eq!(take_out(file).as_deref(), Ok(expected));
+        }
+        assert!(take_out("<!-- cliws:begin -->\nX\n").is_err());
     }
 
     #[test]

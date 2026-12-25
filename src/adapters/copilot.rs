@@ -48,6 +48,11 @@ impl Adapter for Copilot {
         ".copilot"
     }
 
+    /// By its docs; not tried.
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("copilot-instructions.md")
+    }
+
     /// Without a keychain, Copilot CLI keeps its token in `config.json`.
     fn login_files(&self) -> &'static [&'static str] {
         &["config.json", "session-store.db"]

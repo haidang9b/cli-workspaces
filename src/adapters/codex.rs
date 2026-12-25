@@ -32,6 +32,16 @@ impl Adapter for Codex {
         ".codex"
     }
 
+    /// By its docs; not tried.
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("AGENTS.md")
+    }
+
+    /// In its docs: "Codex uses only the first non-empty file at this level."
+    fn instructions_override(&self) -> Option<&'static str> {
+        Some("AGENTS.override.md")
+    }
+
     fn login_files(&self) -> &'static [&'static str] {
         &["auth.json"]
     }

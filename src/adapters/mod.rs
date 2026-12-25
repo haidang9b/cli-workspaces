@@ -157,6 +157,11 @@ pub trait Adapter: Send + Sync {
         None
     }
 
+    /// The file next to it that this tool reads instead, when it isn't empty.
+    fn instructions_override(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Files that hold, or may hold, its login: how their names start, in
     /// lower case. Known only to be refused: nothing here ever reads one.
     fn login_files(&self) -> &'static [&'static str];
@@ -256,7 +261,15 @@ mod tests {
                 Some((adapter.id(), file))
             })
             .collect();
-        assert_eq!(written, [(ToolId::Claude, "CLAUDE.md")]);
+        assert_eq!(
+            written,
+            [
+                (ToolId::Claude, "CLAUDE.md"),
+                (ToolId::Copilot, "copilot-instructions.md"),
+                (ToolId::Gemini, "GEMINI.md"),
+                (ToolId::Codex, "AGENTS.md"),
+            ]
+        );
     }
 
     #[test]

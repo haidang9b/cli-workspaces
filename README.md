@@ -103,7 +103,7 @@ cliws tui
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |
 | [Running CLIs and profiles](docs/running-clis.md) | `cliws run`, `cliws profile` and `cliws doctor` |
 | [Saved sessions](docs/history.md) | `cliws history`, `cliws resume` and **Resume…** in the window and in `cliws tui`: find a conversation a CLI saved, and go on with it |
-| [Config sync](docs/config-sync.md) | `cliws sync`: write your instructions once, and see what changes before it's written (Claude Code for now) |
+| [Config sync](docs/config-sync.md) | `cliws sync`: write your instructions once, and see what changes in each CLI's file before it's written |
 | [Files and settings](docs/configuration.md) | `config.toml`, where things are stored, environment variables |
 | [Safety and privacy](docs/safety.md) | What CLI Workspaces never does, and why |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their fixes |

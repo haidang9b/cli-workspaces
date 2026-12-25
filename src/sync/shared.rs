@@ -4,11 +4,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::{Result, SyncError, io_at, secrets};
+use super::{Result, SyncError, io_at, markdown, secrets};
 use crate::config;
 use crate::paths::Paths;
 
-fn instructions_file(paths: &Paths) -> PathBuf {
+pub(super) fn instructions_file(paths: &Paths) -> PathBuf {
     paths.shared_dir().join("instructions.md")
 }
 
@@ -16,11 +16,19 @@ fn instructions_file(paths: &Paths) -> PathBuf {
 /// key in it is refused.
 pub(super) fn instructions(paths: &Paths) -> Result<Option<String>> {
     let file = instructions_file(paths);
-    let Some(text) = super::read(&file)? else {
+    let text = super::read(&file).map_err(|reason| SyncError::Unusable {
+        path: file.clone(),
+        reason,
+    })?;
+    let Some(text) = text else {
         return Ok(None);
     };
     refuse_secrets(&file, &text)?;
-    Ok(Some(text.trim_start_matches('\u{feff}').to_owned()))
+    let text = text.trim_start_matches('\u{feff}');
+    match markdown::marker_line(text) {
+        Some(line) => Err(SyncError::Marker { path: file, line }),
+        None => Ok(Some(text.to_owned())),
+    }
 }
 
 fn refuse_secrets(file: &Path, text: &str) -> Result<()> {

@@ -1177,16 +1177,72 @@ fn instructions_from_the_shared_file_to_claude_codes_own() {
 }
 
 #[test]
+fn instructions_reach_every_installed_cli_and_a_broken_file_stays_as_it_is() {
+    let home = Home::new();
+    home.stub("gemini");
+    home.stub("codex");
+    // Only the stubs: which CLIs this computer has doesn't matter.
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let text = |file: &str| std::fs::read_to_string(home.path(file)).unwrap();
+    cliws(&["sync", "--init"]).ok();
+    let shared = home.path("cliws-home/config/shared/instructions.md");
+    std::fs::write(&shared, "Answer in haiku.\n").unwrap();
+    let broken = "<!-- cliws:begin -->\nMy key is ghp_hunter2hunter2.\n";
+    std::fs::create_dir_all(home.path("codex")).unwrap();
+    std::fs::write(home.path("codex/AGENTS.md"), broken).unwrap();
+
+    let ran = cliws(&["sync", "--apply"]).started_nothing();
+    assert_eq!(ran.code, Some(1), "{}\n{}", ran.out, ran.err);
+    for part in [
+        "Claude Code: skipped",
+        "GitHub Copilot CLI: skipped",
+        "Gemini CLI: ",
+        "Left as it is: ",
+        "Written.",
+    ] {
+        assert!(ran.out.contains(part), "no {part:?} in:\n{}", ran.out);
+    }
+    assert!(!ran.out.contains("ghp_"), "{}", ran.out);
+    assert!(text("gemini/.gemini/GEMINI.md").contains("Answer in haiku."));
+    assert_eq!(text("codex/AGENTS.md"), broken);
+    assert!(!home.path("claude").exists() && !home.path("copilot").exists());
+
+    // By name, also without the CLI.
+    cliws(&["sync", "--tool", "copilot", "--apply"]).ok();
+    assert!(text("copilot/copilot-instructions.md").contains("Answer in haiku."));
+
+    // Emptied: everything of ours goes.
+    std::fs::write(&shared, "").unwrap();
+    std::fs::write(home.path("codex/AGENTS.md"), "# Mine\n").unwrap();
+    cliws(&["sync", "--apply"]).ok();
+    assert_eq!(text("gemini/.gemini/GEMINI.md"), "");
+    assert_eq!(text("codex/AGENTS.md"), "# Mine\n");
+
+    // The log has numbers, not what was written or where.
+    let logs = everything_in(&home.path("cliws-home/data/logs"));
+    let log: String = logs
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap())
+        .collect();
+    assert!(log.contains("config sync"), "{log}");
+    for part in ["haiku", "ghp_", "GEMINI.md", "AGENTS.md"] {
+        assert!(!log.contains(part), "{part:?} in the log:\n{log}");
+    }
+}
+
+#[test]
 fn config_sync_writes_also_when_nobody_reads_its_output() {
     // `cliws sync --apply | head -1`
     use std::process::Stdio;
     let home = Home::new();
+    home.stub("claude");
     let shared = home.path("cliws-home/config/shared/instructions.md");
     std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
     std::fs::write(&shared, "Be brief.\n").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_cliws"))
         .args(["sync", "--apply"])
         .envs(home.env())
+        .env("PATH", home.path("bin"))
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

@@ -51,8 +51,8 @@ pub enum Command {
     /// Go on with a saved session: its own CLI resumes it, in the folder on disk it belongs to
     /// and with its profile (not GitHub Copilot CLI's yet)
     Resume(ResumeArgs),
-    /// Config sync: write your instructions once, for every project and CLI (Claude Code for now).
-    /// Shows what would change in the CLI's own file, and writes only with --apply
+    /// Config sync: write your instructions once, for every project and CLI.
+    /// Shows what would change in the CLIs' own files, and writes only with --apply
     Sync(SyncArgs),
     /// Your CLI Workspaces config file
     #[command(subcommand)]
@@ -89,7 +89,10 @@ pub struct SyncArgs {
     /// Make the shared file you write them in, if it isn't there yet
     #[arg(long, conflicts_with = "apply")]
     pub init: bool,
-    /// Write the changes, after a backup of the file
+    /// Only this CLI, also when it isn't installed
+    #[arg(long, value_enum, conflicts_with = "init")]
+    pub tool: Option<ToolId>,
+    /// Write the changes, after a backup of each file
     #[arg(long)]
     pub apply: bool,
 }

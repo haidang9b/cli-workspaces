@@ -50,6 +50,10 @@ impl Adapter for Gemini {
         ".gemini"
     }
 
+    fn instructions_file(&self) -> Option<&'static str> {
+        Some("GEMINI.md")
+    }
+
     fn login_files(&self) -> &'static [&'static str] {
         &[
             "oauth_creds.json",
