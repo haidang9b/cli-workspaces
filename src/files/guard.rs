@@ -504,6 +504,28 @@ mod tests {
     }
 
     #[test]
+    fn a_profiles_other_home_directory_counts_by_the_config_directory_in_it() {
+        let mut dir = Dir::new();
+        dir.write("work/.gemini/.env", "x");
+        dir.write("work/.gemini/settings.json", "x");
+        dir.write("work/.env", "x");
+        let full = dir.path("work").to_string_lossy().into_owned();
+        for home in [full.as_str(), "work"] {
+            let mut profile = Profile::new(ToolId::Gemini);
+            profile
+                .env
+                .insert("GEMINI_CLI_HOME".to_owned(), home.to_owned());
+            dir.config.profiles.insert("work".to_owned(), profile);
+            let root = dir.root();
+            assert!(root.readable("work/.gemini/.env").is_err(), "{home}");
+            let settings = "work/.gemini/settings.json";
+            assert!(root.readable(settings).is_ok(), "{home}");
+            assert!(root.writable(settings).is_err(), "{home}");
+            assert!(root.writable("work/.env").is_ok(), "the user's own");
+        }
+    }
+
+    #[test]
     fn a_config_directory_from_the_tools_own_variable_counts_too() {
         let mut dir = Dir::new();
         dir.write("codex/auth.json", "x");

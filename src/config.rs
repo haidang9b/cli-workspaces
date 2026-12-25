@@ -563,28 +563,27 @@ impl Profile {
     /// The config dirs this profile gives the tools, each with the tool that
     /// uses it: `config_dir`, and any set in `env` through a tool's own
     /// variable. As written, so one may be relative to where the tool starts.
-    pub fn tool_dirs(&self) -> Vec<(ToolId, &Path)> {
-        let own = self.config_dir.iter().map(|dir| (self.tool, dir.as_path()));
-        let set = self.env.iter().filter_map(|(key, dir)| {
-            // Windows doesn't care about the case of a variable's name.
-            let names_it = |var: &str| key.eq_ignore_ascii_case(var);
-            let adapter = adapters::all()
-                .into_iter()
-                .find(|adapter| adapter.config_dir_var().is_some_and(names_it))?;
-            (!dir.is_empty()).then(|| (adapter.id(), Path::new(dir)))
+    pub fn tool_dirs(&self) -> Vec<(ToolId, PathBuf)> {
+        let own = self.config_dir.iter().map(|dir| (self.tool, dir.clone()));
+        let set = self.env.iter().filter(|(_, dir)| !dir.is_empty());
+        let set = set.filter_map(|(key, dir)| {
+            adapters::all().into_iter().find_map(|adapter| {
+                let dir = adapter.config_dir_from(key, Path::new(dir))?;
+                Some((adapter.id(), dir))
+            })
         });
         own.chain(set).collect()
     }
 
     /// The one of [`Profile::tool_dirs`] that its own tool uses: `config_dir`
     /// is set last, so it wins over `env`. `None`: the same as without a profile.
-    pub fn own_tool_dir(&self) -> Option<&Path> {
+    pub fn own_tool_dir(&self) -> Option<PathBuf> {
         let from_env = || {
             let mut dirs = self.tool_dirs().into_iter().rev();
             dirs.find(|(tool, _)| *tool == self.tool)
                 .map(|(_, dir)| dir)
         };
-        self.config_dir.as_deref().or_else(from_env)
+        self.config_dir.clone().or_else(from_env)
     }
 
     /// Enforce the account-safety rules from CLAUDE.md on one profile.

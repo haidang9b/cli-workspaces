@@ -88,6 +88,8 @@ export async function openWindow(home, { browser = 'webview' } = {}) {
       WEBVIEW2_USER_DATA_FOLDER: webview,
       // Port 0: the browser picks a free one and writes it to DevToolsActivePort.
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0',
+      // The conversations Gemini CLI saved for the person running the tests are none of ours.
+      GEMINI_CLI_HOME: path.join(home.root, 'gemini'),
     },
   });
   const window = new Window(child);

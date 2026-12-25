@@ -15,7 +15,7 @@ Guidance for Claude Code when working in this repository.
    **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
-4. **Session history** (in progress: `cliws history` lists Claude Code's, `cliws resume` goes on with one): list the **saved sessions** of every CLI, search them, and resume one from a single place.
+4. **Session history** (in progress: `cliws history` lists Claude Code's and Gemini CLI's, `cliws resume` goes on with one): list the **saved sessions** of every CLI, search them, and resume one from a single place.
 5. **Config sync** (planned): one shared source for instructions and MCP servers, written out to each CLI's own format (CLAUDE.md / GEMINI.md / AGENTS.md, settings.json / config.toml).
 
 ### Wrap, never rewrite (hard rule)
@@ -115,7 +115,7 @@ cliws folder default-color [C|--none]       # color of folders without one of th
 cliws config path
 cliws tui                             # the terminal manager inside this terminal
 cliws                                 # (no command) opens the desktop window, cliws-app
-cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; Claude Code's so far
+cliws history [words]... [--tool T] [--project DIR] [-n N] [--json]   # saved sessions; Claude Code's and Gemini CLI's so far
 cliws resume <id>                     # the CLI's own resume, in the saved session's directory, with its profile; the start of an id is enough
 # planned
 cliws sync [--tool T] [--apply]       # M4, dry-run diff by default
@@ -261,7 +261,7 @@ CLI/TUI: no async runtime in v1. Each PTY session gets a reader thread that send
 
 ## Tool facts
 
-These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1 (since updated itself to 0.73.0; rows not re-checked), Copilot CLI data dir present). ❓ means not verified yet.
+These are undocumented internals that change between releases. Keep them inside the adapters, and update this table when you verify something. ✅ means checked on this machine (Claude Code 2.1.345, Gemini CLI 0.32.1 (since updated itself to 0.73.0; what a row says about that version was read in its source, not tried, and the rest not re-checked), Copilot CLI data dir present). ❓ means not verified yet.
 
 | | Claude Code | GitHub Copilot CLI | Gemini CLI | Codex CLI (not installed) |
 |---|---|---|---|---|
@@ -269,14 +269,14 @@ These are undocumented internals that change between releases. Keep them inside 
 | Instructions file | ✅ `CLAUDE.md` | ❓ `AGENTS.md`, `.github/copilot-instructions.md` | ✅ `GEMINI.md` | ❓ `AGENTS.md` |
 | User settings | ✅ `~/.claude/settings.json` | ✅ `~/.copilot/settings.json`, `~/.copilot/config.json` (not plain JSON: may have comments) | ❓ `~/.gemini/settings.json` | ❓ `~/.codex/config.toml` |
 | User MCP servers | ❓ `~/.claude.json` `mcpServers`; project `.mcp.json` | ❓ `~/.copilot/mcp-config.json` | ❓ `mcpServers` in settings.json | ❓ `[mcp_servers.<name>]` in config.toml |
-| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ unknown | ❓ unknown | ❓ `CODEX_HOME` |
+| Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ unknown | ❓ `GEMINI_CLI_HOME`, another home dir with `.gemini` in it (0.73.0: its docs and source; a profile sets it with `--env`) | ❓ `CODEX_HOME` |
 | API-key env (refused in profiles, never stored) | ❓ `ANTHROPIC_API_KEY` | ❓ `GH_TOKEN` / `GITHUB_TOKEN` | ❓ `GEMINI_API_KEY` | ❓ `OPENAI_API_KEY` |
-| Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` + `workspace.yaml`; also `~/.copilot/session-store.db` | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time><id>.jsonl` there (what is in them ❓) | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
-| Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (per project, by index, not id) | ❓ `codex resume <id>` |
+| Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` + `workspace.yaml`; also `~/.copilot/session-store.db` | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time>-<first 8 of the id>.jsonl` there, one JSON record a line (seen). ❓ From the source of 0.73.0: `.project_root` next to `chats/` has the directory too (on Windows in lower case), changes are `$set`, `$patch` and `$rewindTo` records, `$set.summary` is the title, `kind: "subagent"` is a subagent's, and an older `.json` is all in one record | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
+| Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (0.32.1). ❓ `--resume <whole id>` (0.73.0: its docs and source; not tried) | ❓ `codex resume <id>` |
 
 Never open `session-store.db` (or any tool's database) for writing, and open it read-only only if the tool isn't holding a lock. Prefer the plain files.
 
-Gemini resumes by *index within the current project*, not by a stable id. The Gemini adapter has to map our session id to (project dir, index) and launch in that cwd.
+Gemini looks for a session only in *the project of the directory it's started in*, so launch it in that cwd. In the source of 0.73.0 (read, not tried) `--resume` compares its argument with whole ids first and only then takes a number for an index in its list, so the adapter passes the id. An older version may know only `latest` and an index, and then can't find it. Its `--help` still speaks of an index only.
 
 ## Rules
 

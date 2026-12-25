@@ -49,7 +49,7 @@ impl Paths {
             config_dir,
             data_dir,
             search_path: std::env::var_os("PATH"),
-            tool_dirs: tool_dirs(&cwd),
+            tool_dirs: tool_dirs(&cwd, |var| std::env::var_os(var)),
             cwd,
         })
     }
@@ -91,12 +91,16 @@ impl Paths {
 }
 
 /// The config dirs named by the tools' own env vars. They hold a path, never a secret.
-fn tool_dirs(cwd: &Path) -> Vec<(ToolId, PathBuf)> {
+fn tool_dirs(cwd: &Path, env: impl Fn(&str) -> Option<OsString>) -> Vec<(ToolId, PathBuf)> {
     adapters::all()
         .iter()
         .filter_map(|adapter| {
-            let dir = std::env::var_os(adapter.config_dir_var()?)?;
-            (!dir.is_empty()).then(|| (adapter.id(), cwd.join(dir)))
+            let set = |var| env(var).filter(|dir| !dir.is_empty());
+            let dir = adapter.config_dir_var().and_then(set).or_else(|| {
+                let home = adapter.home_dir_var().and_then(set)?;
+                Some(Path::new(&home).join(adapter.config_dir_name()).into())
+            })?;
+            Some((adapter.id(), cwd.join(dir)))
         })
         .collect()
 }
@@ -156,5 +160,24 @@ mod tests {
                 dir.display()
             );
         }
+    }
+
+    #[test]
+    fn a_tools_own_variable_says_where_its_config_dir_is() {
+        let cwd = Path::new("cwd");
+        let set = |name: &str, dir: &str| {
+            tool_dirs(cwd, |var| (var == name).then(|| OsString::from(dir)))
+        };
+        let work = cwd.join("work");
+        assert_eq!(
+            set("CLAUDE_CONFIG_DIR", "work"),
+            [(ToolId::Claude, work.clone())]
+        );
+        // Gemini CLI's names a home dir, and it makes its own in there.
+        assert_eq!(
+            set("GEMINI_CLI_HOME", "work"),
+            [(ToolId::Gemini, work.join(".gemini"))]
+        );
+        assert_eq!(set("GEMINI_CLI_HOME", ""), []);
     }
 }

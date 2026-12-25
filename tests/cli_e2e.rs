@@ -37,9 +37,10 @@ impl Home {
         vec![
             env("CLIWS_HOME", self.path("cliws-home").into()),
             env("CLIWS_LOG", "debug".into()),
-            // On Windows the home dir can't be moved, but Claude Code's can:
+            // On Windows the home dir can't be moved, but the CLIs' own ones can:
             // no test sees the user's own sessions.
             env("CLAUDE_CONFIG_DIR", self.path("claude").into()),
+            env("GEMINI_CLI_HOME", self.path("gemini").into()),
         ]
     }
 
@@ -130,12 +131,12 @@ impl Home {
         let (file, script) = if cfg!(windows) {
             (
                 format!("{name}.cmd"),
-                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho args=%*\r\nexit /b 7\r\n",
+                "@echo off\r\necho cwd=%CD%\r\necho greeting=%GREETING%\r\necho config=%CLAUDE_CONFIG_DIR%\r\necho home=%GEMINI_CLI_HOME%\r\necho args=%*\r\nexit /b 7\r\n",
             )
         } else {
             (
                 name.to_owned(),
-                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"args=$*\"\nexit 7\n",
+                "#!/bin/sh\necho \"cwd=$PWD\"\necho \"greeting=$GREETING\"\necho \"config=$CLAUDE_CONFIG_DIR\"\necho \"home=$GEMINI_CLI_HOME\"\necho \"args=$*\"\nexit 7\n",
             )
         };
         let path = self.path("bin").join(file);
@@ -174,6 +175,34 @@ impl Home {
             serde_json::json!({ "type": "ai-title", "aiTitle": title, "sessionId": id }),
         ];
         let file = project.join(format!("{id}.jsonl"));
+        std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
+        file
+    }
+
+    /// The same as Gemini CLI saves it, in its own directory for `projects/<dir>`.
+    fn saved_by_gemini(&self, id: &str, dir: &str, prompt: &str, day: u32) -> PathBuf {
+        let project = self.path("gemini/.gemini/tmp").join(dir);
+        std::fs::create_dir_all(project.join("chats")).unwrap();
+        let root = self.path("projects").join(dir).display().to_string();
+        let root = if cfg!(windows) {
+            root.to_lowercase()
+        } else {
+            root
+        };
+        std::fs::write(project.join(".project_root"), root).unwrap();
+        let at = format!("2026-03-{day:02}T10:00:00.000Z");
+        let lines = [
+            serde_json::json!({
+                "sessionId": id, "projectHash": "00", "startTime": at, "lastUpdated": at, "kind": "main",
+            }),
+            serde_json::json!({
+                "id": "m1", "timestamp": at, "type": "user", "content": [{ "text": prompt }],
+            }),
+            serde_json::json!({ "$set": { "lastUpdated": at } }),
+        ];
+        let short: String = id.chars().take(8).collect();
+        let name = format!("session-2026-03-{day:02}T10-00-{short}.jsonl");
+        let file = project.join("chats").join(name);
         std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).unwrap();
         file
     }
@@ -448,8 +477,8 @@ fn saved_sessions_are_listed_and_narrowed_down() {
     assert_eq!(titles(&["nothing like it"]), (0, vec![]));
     let one = home.cliws(&["history", "--limit", "1"]).ok().out;
     assert!(one.contains("1 of 3 saved sessions"), "{one}");
-    home.cliws(&["history", "--tool", "gemini"])
-        .refused("can't list the saved sessions of Gemini CLI yet");
+    home.cliws(&["history", "--tool", "codex"])
+        .refused("can't list the saved sessions of Codex CLI yet");
 
     // Claude Code's files are as they were, and what they say is in none of ours.
     for (file, (bytes, modified)) in files.iter().zip(&before) {
@@ -680,6 +709,104 @@ fn a_saved_session_of_a_profile_is_listed_and_resumed_with_it() {
     std::fs::write(&config, "[profiles.work\n").unwrap();
     for args in [&["history"][..], &["resume", "1111"]] {
         home.cliws(args).refused("config.toml").started_nothing();
+    }
+}
+
+#[test]
+fn a_session_gemini_saved_with_a_profile_is_listed_and_resumed_with_it() {
+    let home = Home::new();
+    home.stub("gemini");
+    written_ago(
+        &home.saved_by_gemini("5a10c3d2-aaaa", "api", "hello", 1),
+        61,
+    );
+    let work = home.path("gemini-work");
+    std::fs::rename(home.path("gemini"), &work).unwrap();
+    written_ago(
+        &home.saved_by_gemini("9b04e7f6-cccc", "docs", "hello", 2),
+        61,
+    );
+    let env = format!("GEMINI_CLI_HOME={}", work.display());
+    home.cliws(&["profile", "add", "work", "--tool", "gemini", "--env", &env])
+        .ok();
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines[0].starts_with("gemini       9b04e7f6  "), "{list}");
+    assert!(lines[1].starts_with("gemini:work  5a10c3d2  "), "{list}");
+
+    let ran = home.cliws(&["resume", "5a10"]);
+    assert_same_dir(&ran.line("home="), &work);
+    assert_eq!(ran.line("args="), "--resume 5a10c3d2-aaaa");
+    // Given as a relative path, it would be another one in the session's directory.
+    let ran = home.cliws_with("GEMINI_CLI_HOME", "../gemini".into(), &["resume", "9b04"]);
+    assert_same_dir(&ran.line("home="), &home.path("gemini"));
+}
+
+#[test]
+fn a_session_gemini_saved_is_listed_with_the_others_and_resumed_by_its_id() {
+    let home = Home::new();
+    home.stub("gemini");
+    let api = home.saved_by_gemini("5a10c3d2-aaaa", "api", "the login fails\nhelp", 1);
+    home.saved_session("7d1f0c52-bbbb", "api", "hello", "Fix the start page", 2);
+    home.saved_by_gemini("9b04e7f6-cccc", "docs", "translate the guide", 3);
+    // Of a directory Gemini has forgotten.
+    let lost = home.saved_by_gemini("c0de0000-dddd", "old", "tidy up", 4);
+    std::fs::remove_file(home.path("gemini/.gemini/tmp/old/.project_root")).unwrap();
+    let half = std::fs::read_to_string(&lost).unwrap() + "{\"id\":\"m2\",\"content\":\"half a sec";
+    std::fs::write(&lost, half).unwrap();
+    written_ago(&api, 61);
+    written_ago(&lost, 61);
+    let before = std::fs::read(&api).unwrap();
+
+    let list = home.cliws(&["history"]).ok().out;
+    let lines: Vec<&str> = list.lines().collect();
+    for (line, wanted) in lines.iter().zip([
+        ["gemini", "c0de0000", "tidy up"],
+        ["gemini", "9b04e7f6", "translate the guide"],
+        ["claude", "7d1f0c52", "Fix the start page"],
+        ["gemini", "5a10c3d2", "the login fails"],
+    ]) {
+        for text in wanted {
+            assert!(
+                line.contains(text),
+                "{text} is missing from {line:?} in:\n{list}"
+            );
+        }
+    }
+    let api_dir = home.path("projects").join("api").display().to_string();
+    let in_api = lines[3].to_lowercase();
+    assert!(in_api.ends_with(&api_dir.to_lowercase()), "{list}");
+    let list = home
+        .cliws(&["history", "--tool", "gemini", "--project", "api"])
+        .ok()
+        .out;
+    assert!(
+        list.contains("5a10c3d2") && list.contains("1 saved session."),
+        "{list}"
+    );
+
+    // Its place in Gemini's own list has changed since it was picked; its id hasn't.
+    home.saved_by_gemini("ffff0000-eeee", "api", "a newer one", 5);
+    let there = everything_in(&home.path("gemini"));
+    let ran = home.cliws(&["resume", "5a10"]);
+    assert_eq!(ran.code, Some(7), "{}", ran.err);
+    assert_eq!(ran.line("args="), "--resume 5a10c3d2-aaaa");
+    assert_same_dir(&ran.line("cwd="), &home.path("projects/api"));
+
+    home.cliws(&["resume", "c0de"])
+        .refused("Gemini CLI's file doesn't say which folder on disk")
+        .started_nothing();
+
+    assert_eq!(std::fs::read(&api).unwrap(), before);
+    assert_eq!(everything_in(&home.path("gemini")), there);
+    let written = home.everything_written();
+    assert!(written.contains("-c0de0000.jsonl"), "{written}");
+    for text in ["login", "translate", "tidy up", "a newer one", "half a sec"] {
+        assert!(
+            !written.contains(text),
+            "{text:?} is in our files:\n{written}"
+        );
     }
 }
 

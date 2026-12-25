@@ -1,13 +1,10 @@
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
-use super::{Adapter, KnownPath, ToolId};
+use super::{Adapter, KnownPath, ToolId, entries, seconds};
 use crate::history::{Ends, SavedSession, read_all};
 use crate::paths::Paths;
 
@@ -66,19 +63,6 @@ impl Adapter for Claude {
     /// It looks for the id among those of the directory it's started in first.
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>> {
         Some(vec!["--resume".into(), session.id.clone().into()])
-    }
-}
-
-/// What's in a directory; nothing if it isn't there or can't be read.
-fn entries(dir: &Path) -> Vec<PathBuf> {
-    match fs::read_dir(dir) {
-        Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-        Err(err) => {
-            if err.kind() != io::ErrorKind::NotFound {
-                tracing::debug!(dir = %dir.display(), %err, "skipping saved sessions");
-            }
-            Vec::new()
-        }
     }
 }
 
@@ -229,12 +213,6 @@ fn directory<'a>(file: &Path, records: impl Iterator<Item = &'a Record>) -> Opti
 fn project_name(dir: &Path) -> String {
     let keep = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
     dir.to_string_lossy().chars().map(keep).collect()
-}
-
-/// Seconds since the Unix epoch.
-fn seconds(timestamp: &str) -> Option<u64> {
-    let time = OffsetDateTime::parse(timestamp, &Rfc3339).ok()?;
-    time.unix_timestamp().try_into().ok()
 }
 
 /// What the user typed in a `user` record, if anything.

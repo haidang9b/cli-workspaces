@@ -10,10 +10,12 @@ mod copilot;
 mod gemini;
 
 use std::ffi::OsString;
-use std::fmt;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::history::SavedSession;
 use crate::paths::Paths;
@@ -112,6 +114,33 @@ pub trait Adapter: Send + Sync {
     /// through the tool's own login flow.
     fn config_dir_var(&self) -> Option<&'static str>;
 
+    /// The tool's official env var for using another home dir, if it has one:
+    /// its config dir is then in there, under its usual name.
+    fn home_dir_var(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The config dir it uses when the env var `var` says `value`, or `None` if
+    /// that variable has nothing to do with it.
+    fn config_dir_from(&self, var: &str, value: &Path) -> Option<PathBuf> {
+        // Windows doesn't care about the case of a variable's name.
+        let is = |own: Option<&str>| own.is_some_and(|own| own.eq_ignore_ascii_case(var));
+        if is(self.config_dir_var()) {
+            Some(value.to_owned())
+        } else {
+            is(self.home_dir_var()).then(|| value.join(self.config_dir_name()))
+        }
+    }
+
+    /// The other way around: the env var that makes it use `config_dir`, and
+    /// its value.
+    fn env_for_config_dir(&self, config_dir: &Path) -> Option<(&'static str, PathBuf)> {
+        if let Some(var) = self.config_dir_var() {
+            return Some((var, config_dir.to_owned()));
+        }
+        Some((self.home_dir_var()?, config_dir.parent()?.to_owned()))
+    }
+
     /// The name of its config dir in the home dir, e.g. `.claude`.
     fn config_dir_name(&self) -> &'static str;
 
@@ -154,6 +183,25 @@ pub fn get(id: ToolId) -> Box<dyn Adapter> {
         ToolId::Gemini => Box::new(gemini::Gemini),
         ToolId::Codex => Box::new(codex::Codex),
     }
+}
+
+/// What's in a directory; nothing if it isn't there or can't be read.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+        Err(err) => {
+            if err.kind() != io::ErrorKind::NotFound {
+                tracing::debug!(dir = %dir.display(), %err, "skipping saved sessions");
+            }
+            Vec::new()
+        }
+    }
+}
+
+/// Seconds since the Unix epoch.
+fn seconds(timestamp: &str) -> Option<u64> {
+    let time = OffsetDateTime::parse(timestamp, &Rfc3339).ok()?;
+    time.unix_timestamp().try_into().ok()
 }
 
 #[cfg(test)]

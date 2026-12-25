@@ -284,9 +284,9 @@ pub fn resume_plan(
     let mut spec = plan(Some(session.tool), profile, &args, find)?;
     spec.cwd = Some(dir.clone());
     let config_dir = start.and_then(|start| start.config_dir.as_ref());
-    if let (Some(var), Some(config_dir)) = (adapter.config_dir_var(), config_dir) {
+    if let Some((var, dir)) = config_dir.and_then(|dir| adapter.env_for_config_dir(dir)) {
         spec.env.retain(|(key, _)| !key.eq_ignore_ascii_case(var));
-        spec.env.push((var.to_owned(), config_dir.into()));
+        spec.env.push((var.to_owned(), dir.into()));
     }
     Ok(spec)
 }

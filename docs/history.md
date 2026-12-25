@@ -2,7 +2,7 @@
 
 # Saved sessions
 
-The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. For now they know **Claude Code's**; the other CLIs come next.
+The AI CLIs save your conversations. `cliws history` lists them in one place, the most recently used first, so you can find one again without remembering where you had it, and `cliws resume` goes on with one. For now they know **Claude Code's** and **Gemini CLI's**; the other CLIs come next.
 
 ```cmd
 cliws history                        :: the newest 20
@@ -25,14 +25,14 @@ Each line has the CLI (with a [profile](#profiles) if it belongs to one), the st
 
 - **The title** is the one the CLI gave it. Without one, it's the first line of your first prompt, and without that, the id.
 - **Words** are looked for in the title, your first prompt and the path of the folder on disk. Case and accents don't matter: `da nang` finds "Đà Nẵng".
-- **Not listed**: saved sessions without a prompt from you, those of the CLI's own subagents, and runs without a person (`claude -p`, or a program that uses Claude Code). Claude Code's own list leaves those runs out too.
-- **Where it looks**: `~/.claude`, or the folder in `CLAUDE_CONFIG_DIR` if you set that, and the config folder of each of your [profiles](#profiles).
+- **Not listed**: saved sessions without a prompt from you, those of the CLI's own subagents, and runs without a person (`claude -p`, or a program that uses Claude Code). Claude Code's own list leaves those runs out too. Gemini CLI's files don't tell them apart, so its runs without a person (`gemini -p`) are listed.
+- **Where it looks**: `~/.claude`, or the folder in `CLAUDE_CONFIG_DIR` if you set that; `~/.gemini`, or `.gemini` in the folder in `GEMINI_CLI_HOME`; and the config folder of each of your [profiles](#profiles).
 - **Long ones**: only the start and the end of a file are read. When your first prompt is very long, such as one with a big picture in it, the saved session may show its id and not be found by that prompt.
-- **How long they're kept** is up to the CLI. Claude Code deletes old ones after 30 days, unless you change `cleanupPeriodDays` in its settings.
+- **How long they're kept** is up to the CLI. Claude Code deletes old ones after 30 days, unless you change `cleanupPeriodDays` in its settings, and so does Gemini CLI (`general.sessionRetention`).
 
 ## Going on with one
 
-`cliws resume 7d1f` starts Claude Code's own resume (`claude --resume <id>`) in the folder on disk the saved session belongs to, wherever you are now. The CLI gets this terminal to itself, and when it exits, `cliws` exits with the same code.
+`cliws resume 7d1f` starts the CLI's own resume (`claude --resume <id>`, `gemini --resume <id>`) in the folder on disk the saved session belongs to, wherever you are now. The CLI gets this terminal to itself, and when it exits, `cliws` exits with the same code.
 
 - **The start of the id** is enough, as `cliws history` shows it. When several start like that, it lists them with their whole ids and starts nothing.
 - **It says what's missing**, and starts nothing, when that folder on disk is gone, the CLI isn't on your PATH, or the CLI can't resume that saved session.
@@ -43,8 +43,16 @@ Each line has the CLI (with a [profile](#profiles) if it belongs to one), the st
 A [profile](running-clis.md#profiles) with its own config folder keeps its conversations there. They're in the list too, marked with the profile, such as `claude:work`, and `cliws resume` starts the CLI with that profile: its config folder, args and env vars. Only the start folder is the saved session's own. With `--json`, `profiles` has the names.
 
 - **CLI Workspaces never chooses an account for you.** When several profiles share a config folder, each saved session in it is listed once, with all of them: `claude:home, claude:work`. `cliws resume` then starts nothing. It shows the command for each, and you run the one you mean. It does the same when a profile's config folder is also the one the CLI uses without a profile.
+- **For Gemini CLI**, a profile with its own config folder is one with `--env GEMINI_CLI_HOME=<folder>`. Gemini CLI makes its `.gemini` in there.
 - **A profile without a config folder** keeps its conversations where the CLI has them anyway. Nothing tells them apart there, so they show no profile and resume without one. To use the profile, run `cliws run -p <profile> -- --resume <id>` with the whole id, which `cliws history --json` shows.
 - **The same id twice**, such as after you copied `~/.claude` to start a profile with it: `cliws resume` shows both and starts nothing.
+
+## Gemini CLI's
+
+- **The version**: resuming needs one that takes a saved session's whole id after `--resume`. Version 0.73.0 does, according to its source code; it wasn't tried with others. An older one may only know `latest` and numbers, and then can't find the saved session.
+- **Its folders on disk** are shown in lower case on Windows, as Gemini CLI saves them.
+- **Without a folder on disk**: Gemini CLI finds a saved session only in the folder it belongs to. When it has no record of that folder anymore, the saved session is listed without one, and `cliws resume` says so and starts nothing.
+- **Not listed**: what its own list (`gemini --list-sessions`) leaves out, such as a conversation you took back completely, and long ones (over 128 KB) that an older version saved in one piece, as `.json`.
 
 ## What it does with the CLIs' files
 
