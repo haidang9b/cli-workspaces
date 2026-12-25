@@ -15,6 +15,17 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.2 (unreleased)
 
+- **Files** (Ctrl+Shift+E, or the new title bar button): browse the folder of
+  the tab you're in next to the terminal. The tree keeps up with what the AI
+  CLI does, in git's colors. Find files by name or by what's in them; make,
+  rename, move and delete them (to the Recycle Bin). Guide: `docs/files.md`.
+- **An editor that saves by itself** and never writes over a change a CLI made
+  meanwhile: you compare, reload, keep or overwrite. With the changes since
+  the last commit, who last changed a line, and review comments on any line.
+- **Pages for other files**: Markdown (edited block by block, with Mermaid
+  diagrams), CSV tables with editable cells, images, PDFs, sound, video,
+  notebooks and HTML. Nothing you open is run or loads from the internet, and
+  the CLIs' login files can't be opened.
 - **Review panel** (Ctrl+Shift+G, or the new title bar button): see what the
   AI changed right next to the terminal. It follows the tab you're in,
   refreshes by itself, and puts a dot on files you haven't looked at or that

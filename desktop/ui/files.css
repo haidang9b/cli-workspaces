@@ -1,0 +1,468 @@
+/* The Files view (files.js, documents.js, codeview.js): the tree, the open
+   documents and the editor. Viewers have their own stylesheets. */
+
+.files-bar {
+  gap: 6px;
+}
+
+.files-bar .files-find {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 28px;
+  padding: 0 10px;
+}
+
+.files-bar .segments,
+.files-tools {
+  flex: none;
+}
+
+.files-tools {
+  display: flex;
+  gap: 1px;
+}
+
+.find-option {
+  flex: none;
+  min-width: 28px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  border-radius: var(--radius-sm);
+}
+
+/* Without a document the tree has all the room; with one it's above or beside it. */
+.files-split:not(.with-document) {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.files-split.with-document {
+  grid-template: minmax(110px, 30%) minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.files-split:not(.with-document) > :first-child {
+  border: 0;
+}
+
+@container (min-width: 900px) {
+  .files-split.with-document {
+    grid-template: minmax(0, 1fr) / minmax(200px, 26%) minmax(0, 1fr);
+  }
+}
+
+.files-scope {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.files-scope-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------- tree */
+
+.file-tree,
+.file-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 0 12px;
+  overflow-y: auto;
+}
+
+.file-tree:focus-visible,
+.file-results:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.tree-row,
+.tree-note {
+  --indent: calc(8px + var(--depth, 0) * 14px);
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin: 0 6px;
+  padding: 0 8px 0 var(--indent);
+  white-space: nowrap;
+}
+
+.tree-row {
+  gap: 6px;
+  color: #b4b9c2;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.tree-row:hover {
+  background: var(--row-hover);
+}
+
+.tree-row[aria-selected="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+}
+
+.tree-row.drop,
+.file-tree.drop {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tree-note {
+  padding-left: calc(var(--indent) + 20px);
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.tree-chevron,
+.tree-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.75;
+}
+
+.tree-chevron {
+  transition: transform 100ms var(--ease);
+}
+
+.tree-row[aria-expanded="true"] > .tree-chevron {
+  transform: rotate(90deg);
+}
+
+.tree-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-mark {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tree-row.mark-inside > .tree-mark {
+  font-size: 7px;
+}
+
+.tree-row.mark-new,
+.tree-row.mark-staged {
+  color: #6ee7a0;
+}
+
+.tree-row.mark-modified,
+.tree-row.mark-inside {
+  color: #f0c674;
+}
+
+.tree-row.mark-conflicted {
+  color: #fca5a5;
+}
+
+.tree-row.ignored {
+  color: var(--text-faint);
+}
+
+.tree-row .tree-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+}
+
+/* ----------------------------------------------------------------- results */
+
+.file-results .tree-icon {
+  color: var(--text-dim);
+}
+
+.found-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 12px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.found-file .file-dir {
+  font-weight: 400;
+}
+
+.found-line {
+  gap: 8px;
+  height: 22px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.found-number {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  color: var(--text-faint);
+}
+
+.found-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.found-text mark {
+  color: inherit;
+  background: rgba(245, 158, 11, 0.35);
+  border-radius: 2px;
+}
+
+/* --------------------------------------------------------------- documents */
+
+.documents {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.doc-strip {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.doc-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.doc-tab {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  white-space: nowrap;
+  color: var(--text-dim);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.doc-tab:hover {
+  background: var(--row-hover);
+}
+
+.doc-tab[aria-selected="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+}
+
+.doc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-tab.gone .doc-name {
+  text-decoration: line-through;
+}
+
+.doc-tab.conflict .doc-name {
+  color: #fca5a5;
+}
+
+.doc-parent {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.doc-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--accent-2);
+  border-radius: 50%;
+}
+
+.doc-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+}
+
+.doc-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 34px;
+  padding: 3px 8px 3px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-path {
+  flex: 1 1 60px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.doc-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.doc-tools:empty {
+  display: none;
+}
+
+.doc-changes[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--row-selected);
+}
+
+.doc-state {
+  color: #fca5a5;
+}
+
+.doc-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 7px 10px 7px 14px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-banner.warn {
+  color: #f0c674;
+  background: rgba(234, 179, 8, 0.08);
+}
+
+.doc-banner.bad {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.doc-banner-text {
+  flex: 1 1 200px;
+}
+
+.doc-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.doc-banner-actions button {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.doc-comment {
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.doc-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.doc-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+}
+
+.doc-blame {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.doc-blame:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.doc-where {
+  flex: none;
+  margin-left: auto;
+}
+
+/* ------------------------------------------------------------------ editor */
+
+.code-view {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.code-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Monaco draws its own cursor and focus. */
+.monaco-editor :focus-visible {
+  outline: none;
+}
+
+.monaco-editor {
+  outline: none !important;
+}

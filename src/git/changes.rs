@@ -95,16 +95,7 @@ type Counts = HashMap<String, (Option<u32>, Option<u32>)>;
 impl Git {
     /// Everything not committed yet.
     pub fn changes(&self) -> Result<Changes> {
-        let output = self.read(&[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "--untracked-files=all",
-            "-z",
-        ])?;
-        let mut changes = parse_status(&output.fields());
-        changes.root = self.root().display().to_string();
-        changes.truncated |= output.truncated;
+        let mut changes = self.changed()?;
         for (args, files) in [
             (["diff", "--cached"].as_slice(), &mut changes.staged),
             (["diff"].as_slice(), &mut changes.unstaged),
@@ -116,6 +107,21 @@ impl Git {
         for file in changes.unstaged.iter_mut().chain(&mut changes.conflicted) {
             file.stamp = disk_stamp(&self.root().join(&file.path));
         }
+        Ok(changes)
+    }
+
+    /// The same without line counts and stamps, which take longer.
+    pub(crate) fn changed(&self) -> Result<Changes> {
+        let output = self.read(&[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=all",
+            "-z",
+        ])?;
+        let mut changes = parse_status(&output.fields());
+        changes.root = self.root().display().to_string();
+        changes.truncated |= output.truncated;
         Ok(changes)
     }
 

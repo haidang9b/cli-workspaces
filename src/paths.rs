@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::adapters::{self, ToolId};
+
 const APP: &str = "cli-workspaces";
 
 #[derive(Debug, Clone)]
@@ -23,6 +25,9 @@ pub struct Paths {
     pub search_path: Option<OsString>,
     /// Working directory for relative lookups.
     pub cwd: PathBuf,
+    /// Config dirs the user gave the tools through their own env vars, such as
+    /// `CODEX_HOME`.
+    pub tool_dirs: Vec<(ToolId, PathBuf)>,
 }
 
 impl Paths {
@@ -38,12 +43,14 @@ impl Paths {
             }
             _ => (base.config_dir().join(APP), base.data_local_dir().join(APP)),
         };
+        let cwd = std::env::current_dir().context("could not read the current directory")?;
         Ok(Self {
             home: base.home_dir().to_path_buf(),
             config_dir,
             data_dir,
             search_path: std::env::var_os("PATH"),
-            cwd: std::env::current_dir().context("could not read the current directory")?,
+            tool_dirs: tool_dirs(&cwd),
+            cwd,
         })
     }
 
@@ -56,6 +63,7 @@ impl Paths {
             data_dir: root.join("data"),
             search_path: Some(root.join("bin").into_os_string()),
             cwd: root.to_path_buf(),
+            tool_dirs: Vec::new(),
         }
     }
 
@@ -80,6 +88,17 @@ impl Paths {
             .filter(|part| !part.is_empty())
             .fold(self.home.clone(), |path, part| path.join(part))
     }
+}
+
+/// The config dirs named by the tools' own env vars. They hold a path, never a secret.
+fn tool_dirs(cwd: &Path) -> Vec<(ToolId, PathBuf)> {
+    adapters::all()
+        .iter()
+        .filter_map(|adapter| {
+            let dir = std::env::var_os(adapter.config_dir_var()?)?;
+            (!dir.is_empty()).then(|| (adapter.id(), cwd.join(dir)))
+        })
+        .collect()
 }
 
 /// `canonicalize` on Windows returns `\\?\D:\...`; people and tools expect `D:\...`.

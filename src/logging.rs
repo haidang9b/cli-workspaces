@@ -10,6 +10,15 @@ use tracing_subscriber::EnvFilter;
 
 const KEEP_LOG_FILES: usize = 7;
 
+/// Tauri logs the full path of a file it can't serve. Which files somebody
+/// looks at isn't for the log.
+fn without_paths(filter: EnvFilter) -> EnvFilter {
+    match "tauri::protocol=off".parse() {
+        Ok(quiet) => filter.add_directive(quiet),
+        Err(_) => filter,
+    }
+}
+
 /// Start logging to daily files in `dir`. Returns a guard that must live until
 /// exit. If the log dir can't be created, CLI Workspaces keeps running without logs.
 pub fn init(dir: &Path) -> Option<WorkerGuard> {
@@ -38,11 +47,26 @@ pub fn init(dir: &Path) -> Option<WorkerGuard> {
         }
     };
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_env("CLIWS_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = without_paths(
+        EnvFilter::try_from_env("CLIWS_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
+    );
     let installed = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)
         .with_ansi(false)
         .try_init();
     installed.ok().map(|()| guard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn served_files_are_never_logged() {
+        for level in ["info", "trace"] {
+            let filter = without_paths(EnvFilter::new(level)).to_string();
+            assert!(filter.contains("tauri::protocol=off"), "{filter}");
+        }
+    }
 }

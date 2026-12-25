@@ -47,8 +47,8 @@ Look at the count: a misspelled `<name>` runs 0 tests and still says `ok`.
 
 ## The real window
 
-`build.cmd e2e` builds the app and runs `desktop/e2e/*.test.mjs` with Node's own test runner (Node 22 or newer, nothing to install). Each test opens its own window with its own config and WebView2 folder, and closes only that one. Screenshots go to `target/e2e/`, with `failed.png` when a wait times out.
+`build.cmd e2e` builds the app and runs `desktop/e2e/*.test.mjs` with Node's own test runner (Node 22 or newer, nothing to install). Each test opens its own window with its own config and WebView2 folder, and closes only that one, so tests can run at the same time (`describe` with `concurrency`). `project.mjs` opens one on a directory with files. `window.problems` lists what went wrong in the page, and what the CSP refused. The clipboard is the user's: a test that copies calls `catchCopies()` first, which keeps the text in the page. Screenshots go to `target/e2e/`, with a `failed-<what>.png` when a wait times out.
 
-To look around by hand, use `build.cmd run-app`, or the exe with the variables that `openWindow` in `desktop/e2e/window.mjs` sets. Without its own `WEBVIEW2_USER_DATA_FOLDER`, a test window fails to start while the user's is running. `window.cliws.tabs()` shows the state of every tab.
+To look around by hand, use `build.cmd run-app`, or the exe with the variables that `openWindow` in `desktop/e2e/window.mjs` sets. Without its own `WEBVIEW2_USER_DATA_FOLDER`, a test window fails to start while the user's is running. `window.cliws.tabs()` shows the state of every tab, `window.cliws.documents()` the open documents.
 
 A UI ticket is finished with **screenshots of the real window**. One meant to be published has demo workspaces, and no personal names or paths.

@@ -10,6 +10,7 @@ pub mod color;
 pub mod config;
 pub mod detect;
 pub mod doctor;
+pub mod files;
 pub mod folders;
 pub mod git;
 pub mod icon;

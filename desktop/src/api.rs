@@ -31,6 +31,8 @@ pub struct Desktop {
     /// Where new workspaces and sessions start by default.
     pub start_dir: PathBuf,
     pub quitting: std::sync::atomic::AtomicBool,
+    /// Documents with edits that aren't saved yet, as the page last said.
+    pub unsaved: std::sync::atomic::AtomicUsize,
 }
 
 pub(crate) type Reply<T> = Result<T, String>;

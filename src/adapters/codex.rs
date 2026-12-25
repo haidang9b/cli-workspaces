@@ -27,4 +27,12 @@ impl Adapter for Codex {
     fn config_dir_var(&self) -> Option<&'static str> {
         Some("CODEX_HOME")
     }
+
+    fn config_dir_name(&self) -> &'static str {
+        ".codex"
+    }
+
+    fn login_files(&self) -> &'static [&'static str] {
+        &["auth.json"]
+    }
 }

@@ -8,20 +8,23 @@
 //! The submodules are the window's review panel, all through [`Git`]:
 //! `changes` (what changed, uncommitted or since a base branch), `diff` (one
 //! file's lines), `history` (commits and their graph), `actions` (stage,
-//! discard, commit, push, pull: only when the user clicks) and `worktree`.
+//! discard, commit, push, pull: only when the user clicks) and `worktree`; and
+//! for its Files view, `file` (a file as committed, blame, what's ignored).
 
 mod actions;
 mod changes;
 mod diff;
+mod file;
 mod history;
 mod run;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 mod worktree;
 
 pub use actions::Committed;
 pub use changes::{Bases, ChangeKind, Changes, FileChange};
 pub use diff::{FileDiff, Hunk, Line, LineKind, Source};
+pub use file::Blame;
 pub use history::{CommitDetail, CommitRow, Edge, GraphRow, History, Ref, RefKind};
 pub use run::{Git, GitError, scrub};
 pub use worktree::{NewWorktree, Worktree, Worktrees};

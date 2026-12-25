@@ -1,0 +1,550 @@
+// The Files view, end to end: browse, edit, organize, search. Run with `build.cmd e2e`.
+// Viewers other than the editor are in viewers.test.mjs.
+
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { git, openText, treeNames, waitForDocument, waitForRow, withProject } from './project.mjs';
+
+const BANNER = '.doc-banner:not([hidden])';
+const FILES = {
+  '.gitignore': 'out/\n',
+  'src/main/app.js': "import { add } from './math.js';\n\nconsole.log(add(1, 2));\n",
+  'src/main/math.js': 'export function add(a, b) {\n  return a + b;\n}\n',
+  'docs/file10.txt': 'ten\n',
+  'docs/file2.txt': 'two\n',
+  'notes.txt': 'one\r\ntwo\r\nthree\r\n',
+  'out/built.txt': 'built\n',
+};
+
+// Each has its own window and directory, so they can run at the same time.
+describe('Files', { concurrency: 5 }, () => {
+  test('the tree shows the directory, keeps up with it, and organizes it', async () => {
+    await withProject({ files: FILES, uncommitted: { 'fresh.txt': 'new\n', 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window, project) => {
+      await window.press('e', { ctrl: true, shift: true });
+      await waitForRow(window, 'notes.txt');
+      assert.deepEqual(await treeNames(window), ['docs/', 'out/', 'src/main/', '.gitignore', 'fresh.txt', 'notes.txt']);
+      const marks = await window.look(() =>
+        Object.fromEntries(
+          [...document.querySelectorAll('.tree-row')].map((row) => [
+            row.querySelector('.tree-name').textContent,
+            [...row.classList].filter((name) => name.startsWith('mark-') || name === 'ignored').join(),
+          ]),
+        ),
+      );
+      assert.deepEqual(marks, {
+        docs: '',
+        out: 'ignored',
+        'src/main': '',
+        '.gitignore': '',
+        'fresh.txt': 'mark-new',
+        'notes.txt': 'mark-modified',
+      });
+
+      await window.click('.tree-row.dir', 'docs');
+      await waitForRow(window, 'file2.txt');
+      assert.deepEqual((await treeNames(window)).slice(0, 3), ['docs/', 'file2.txt', 'file10.txt']);
+
+      // Something else makes and deletes files: a CLI, here the shell.
+      await window.click('.terminal-host, .xterm');
+      await window.type('echo hi> docs/from-the-shell.txt');
+      await window.press('Enter');
+      await waitForRow(window, 'from-the-shell.txt');
+      await rm(path.join(project.dir, 'docs', 'file2.txt'));
+      await waitForRow(window, 'file2.txt', false);
+
+      // A new file, named in the tree.
+      await window.click('.tree-row.dir', 'src/main', { button: 'right' });
+      await window.click('.menu-item', 'New file');
+      await window.waitFor('the name box', () => document.activeElement?.matches('.tree-input'));
+      await window.type('util.js');
+      await window.press('Enter');
+      await waitForRow(window, 'util.js');
+      await waitForDocument(window, 'src/main/util.js');
+      assert.equal(await project.read('src/main/util.js'), '');
+
+      // Renaming to a taken name is refused, and the box stays to correct it.
+      await window.click('.tree-row.file', 'util.js');
+      await window.press('F2');
+      await window.waitFor('the name box', () => document.activeElement?.matches('.tree-input'));
+      await window.press('a', { ctrl: true });
+      await window.type('math.js');
+      await window.press('Enter');
+      await window.waitFor('the reason', () => /exist|already/i.test(document.querySelector('#message')?.textContent ?? document.body.textContent));
+      assert.equal(await project.read('src/main/math.js'), FILES['src/main/math.js']);
+      await window.press('a', { ctrl: true });
+      await window.type('helpers.js');
+      await window.press('Enter');
+      await waitForRow(window, 'helpers.js');
+      await waitForRow(window, 'util.js', false);
+      assert.ok(existsSync(path.join(project.dir, 'src/main/helpers.js')));
+      await waitForDocument(window, 'src/main/helpers.js');
+
+      // Drag it into docs, and drop a file from Explorer there.
+      await window.drag(['.tree-row.file', 'helpers.js'], ['.tree-row.dir', 'docs']);
+      await window.waitFor('the move', () =>
+        window.cliws.documents().some((doc) => doc.path === 'docs/helpers.js'),
+      );
+      assert.ok(existsSync(path.join(project.dir, 'docs/helpers.js')));
+      assert.ok(!existsSync(path.join(project.dir, 'src/main/helpers.js')));
+      await waitForDocument(window, 'docs/helpers.js');
+      const outside = path.join(project.home.root, 'dropped.txt');
+      await writeFile(outside, 'from Explorer');
+      // A CLI makes a file just before the button is let go: the row under the pointer has to stay.
+      const holding = async () => {
+        await project.write('docs/meanwhile.txt', 'm\n');
+        await window.look(async () => {
+          document.querySelector('.review button[aria-label^="Refresh"], .review button[aria-label^="Look"]').click();
+          await new Promise((done) => setTimeout(done, 400));
+        });
+      };
+      await window.dropFiles([outside], '.tree-row.dir', 'docs', { holding });
+      await waitForRow(window, 'dropped.txt');
+      await waitForRow(window, 'meanwhile.txt');
+      assert.equal(await project.read('docs/dropped.txt'), 'from Explorer');
+
+      // Delete asks; Cancel keeps it.
+      await window.click('.tree-row.file', 'dropped.txt');
+      await waitForDocument(window, 'docs/dropped.txt');
+      await window.press('Delete');
+      await window.click('.dialog-confirm .dialog-cancel');
+      assert.ok(existsSync(path.join(project.dir, 'docs/dropped.txt')));
+
+      await window.click('.tree-row.file', 'fresh.txt', { button: 'right' });
+      await window.click('.menu-item', 'Stage');
+      await window.waitFor('the staged mark', () =>
+        [...document.querySelectorAll('.tree-row.mark-staged')].some((row) => row.textContent.includes('fresh.txt')),
+      );
+      assert.match(git(project.dir, 'status', '--porcelain', 'fresh.txt'), /^A /);
+      await window.screenshot('files-tree');
+
+      // Too big to go through the window: it says so, and nothing is copied.
+      const big = path.join(project.home.root, 'big.bin');
+      await writeFile(big, Buffer.alloc(25 * 1024 * 1024 + 1));
+      await window.dropFiles([big], '.tree-row.dir', 'docs');
+      await window.waitFor('the limit', () => /big\.bin is over 25 MB/.test(document.body.textContent));
+      assert.ok(!existsSync(path.join(project.dir, 'docs/big.bin')));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('edits save themselves, and never over a change made meanwhile', async () => {
+    const more = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`z${i + 1}.txt`, 'z\n']));
+    await withProject({ files: { ...FILES, ...more } }, async (window, project) => {
+      await window.click('#toggle-files');
+      await openText(window, 'z12.txt');
+      const inView = await window.look(() => {
+        const row = document.querySelector('.tree-row[aria-selected="true"]').getBoundingClientRect();
+        const tree = document.querySelector('.file-tree').getBoundingClientRect();
+        return row.top >= tree.top && row.bottom <= tree.bottom + 1;
+      });
+      assert.ok(inView, 'the document makes the tree shorter; its row is still in sight');
+      await window.click('.doc-close');
+      await openText(window, 'notes.txt');
+
+      // By itself, a moment after the last key; only the edit changes.
+      await window.click('.view-line', 'two');
+      await window.press('End');
+      await window.type(' and a half');
+      await window.waitFor('the dot', () => document.querySelector('.doc-dot:not([hidden])'));
+      await waitForDocument(window, 'notes.txt', { dirty: false });
+      assert.equal(await project.read('notes.txt'), 'one\r\ntwo and a half\r\nthree\r\n');
+
+      // Without edits it follows the disk, and the cursor stays.
+      const before = (await waitForDocument(window, 'notes.txt')).cursor;
+      await project.write('notes.txt', 'one\r\ntwo and a half\r\nthree\r\nfour\r\n');
+      await window.waitFor('line four', () => window.cliws.documents()[0].text.includes('four'));
+      assert.deepEqual((await waitForDocument(window, 'notes.txt', { dirty: false })).cursor, before);
+
+      // Someone else writes while there are edits: nothing is lost on either side.
+      await window.type('!');
+      await project.write('notes.txt', 'theirs\r\n');
+      await window.waitFor('the banner', (banner) => document.querySelector(banner)?.textContent.includes('changed on disk'), BANNER);
+      assert.equal(await project.read('notes.txt'), 'theirs\r\n');
+      await window.click(`${BANNER} button`, 'Compare');
+      await window.waitFor('the comparison', () => document.querySelector('.monaco-diff-editor')?.textContent.includes('theirs'));
+      await window.screenshot('files-conflict');
+      await window.click(`${BANNER} button`, 'Keep my edits');
+      await window.waitFor('the reminder', () => document.querySelector('.doc-state:not([hidden])'));
+      assert.equal(await project.read('notes.txt'), 'theirs\r\n');
+      await window.click('.doc-state');
+      await window.click(`${BANNER} button`, 'Overwrite');
+      await waitForDocument(window, 'notes.txt', { dirty: false, conflict: false });
+      assert.equal(await project.read('notes.txt'), 'one\r\ntwo and a half!\r\nthree\r\nfour\r\n');
+
+      // And the other way: take theirs.
+      await window.click('.view-line', 'three');
+      await window.type('x');
+      await project.write('notes.txt', 'theirs again\r\n');
+      await window.click(`${BANNER} button`, 'Reload');
+      assert.equal((await waitForDocument(window, 'notes.txt', { dirty: false, conflict: false })).text, 'theirs again\r\n');
+
+      // Settings are remembered; Ctrl+S saves at once.
+      await window.click('.doc-bar button[aria-label="More"]');
+      await window.click('.menu-item', 'Add a final newline');
+      await window.click('.tree-row.dir', 'docs');
+      await openText(window, 'docs/file2.txt');
+      await window.click('.view-line', 'two');
+      await window.press('a', { ctrl: true });
+      await window.type('no newline');
+      await window.press('s', { ctrl: true });
+      await waitForDocument(window, 'docs/file2.txt', { dirty: false });
+      assert.equal(await project.read('docs/file2.txt'), 'no newline\n');
+
+      // Closing the window right after typing saves too; the shell makes it ask.
+      await window.press('Home', { ctrl: true });
+      await window.type('last words, ');
+      await window.click('#win-close');
+      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
+      assert.equal(await window.exited, 0);
+      assert.equal(await project.read('docs/file2.txt'), 'last words, no newline\n');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('line endings stay as they are, and mixed ones until the user agrees', async () => {
+    const mixed = 'one\r\ntwo\nthree\r\n';
+    await withProject({ files: { 'mixed.txt': mixed, 'other.txt': 'other\n' } }, async (window, project) => {
+      await window.click('#toggle-files');
+      await openText(window, 'mixed.txt');
+      await window.waitFor('the question', (banner) => document.querySelector(banner)?.textContent.includes('mixes line endings'), BANNER);
+      await window.click('.view-line', 'two');
+      await window.type('x');
+      await window.press('s', { ctrl: true });
+      await openText(window, 'other.txt');
+      await openText(window, 'mixed.txt');
+      assert.equal((await waitForDocument(window, 'mixed.txt')).dirty, false);
+      await project.stays('mixed.txt', mixed);
+
+      await window.click(`${BANNER} button`, 'Edit anyway');
+      await window.click('.view-line', 'two');
+      await window.press('End');
+      await window.type('!');
+      await window.waitFor('the edit', () => window.cliws.documents().some((doc) => doc.text.includes('two!')));
+      await waitForDocument(window, 'mixed.txt', { dirty: false });
+      assert.equal(await project.read('mixed.txt'), 'one\r\ntwo!\r\nthree\r\n');
+
+      // New files get the system's line endings, except shell scripts.
+      const usual = process.platform === 'win32' ? '\r\n' : '\n';
+      for (const [name, eol] of [['new.txt', usual], ['new.sh', '\n']]) {
+        await window.click('.files-bar button[aria-label="New file"]');
+        await window.waitFor('the name box', () => document.activeElement?.matches('.tree-input'));
+        await window.type(name);
+        await window.press('Enter');
+        await waitForDocument(window, name);
+        await window.waitFor('the empty file in the editor', () => document.activeElement?.closest('.monaco-editor') !== null);
+        await window.type('a');
+        await window.press('Enter');
+        await window.type('b');
+        await project.becomes(name, `a${eol}b`);
+      }
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('files are found by name and by text, and git tells about lines', async () => {
+    await withProject({ files: FILES }, async (window, project) => {
+      await window.click('#toggle-files');
+      await waitForRow(window, 'notes.txt');
+      const found = () => window.look(() => [...document.querySelectorAll('.file-results [role="option"]')].map((row) => row.textContent));
+
+      await window.click('.files-find');
+      await window.type('math');
+      await window.waitFor('math.js', () => document.querySelector('.file-results .found-name')?.textContent.includes('math.js'));
+      assert.equal((await found()).length, 1);
+      await window.press('Enter');
+      await waitForDocument(window, 'src/main/math.js');
+
+      await window.fill('.files-find', 'RETURN A');
+      await window.press('Enter', { ctrl: true });
+      await window.waitFor('the line', () => document.querySelector('.found-line'));
+      assert.deepEqual(await found(), ['2return a + b;']);
+      await window.click('.find-option', 'Aa');
+      await window.waitFor('no match with case', () => document.querySelector('.file-results')?.textContent.includes('Nothing found'));
+      await window.fill('.files-find', 'add\\(\\d');
+      await window.click('.find-option', '.*');
+      await window.waitFor('the regular expression', () => document.querySelector('.found-line')?.textContent.includes('add(1, 2)'));
+      await window.click('.found-line');
+      assert.equal((await waitForDocument(window, 'src/main/app.js', { mode: 'text' })).cursor.line, 3);
+
+      // Who wrote the line, and what changed since.
+      await window.waitFor('the author', () => document.querySelector('.doc-blame')?.textContent.includes('Ada Example'));
+      await window.click('.view-line', 'console');
+      await window.press('End');
+      await window.type(' // sum');
+      await waitForDocument(window, 'src/main/app.js', { dirty: false });
+      await window.click('.doc-changes');
+      await window.waitFor('the comparison', () => document.querySelector('.monaco-diff-editor .line-insert'));
+      await window.screenshot('files-changes');
+
+      // A comment on that line goes into the review.
+      await window.click('.doc-bar button[aria-label="More"]');
+      await window.click('.menu-item', 'Comment on the selected lines');
+      await window.type('Say why.');
+      await window.press('Enter', { ctrl: true });
+      await window.waitFor('the comment', () => /1 comment/.test(document.querySelector('.review-notes:not([hidden])')?.textContent ?? ''));
+      await window.catchCopies();
+      await window.click('.review-notes button', 'Copy review');
+      const review = await window.copied(1);
+      assert.match(review, /src\/main\/app\.js, line 3\b/);
+      assert.match(review, /console\.log\(add\(1, 2\)\); \/\/ sum/);
+      assert.match(review, /Say why\./);
+
+      await window.click('.doc-changes');
+      await window.click('.view-line', 'import');
+      await window.waitFor('the author', () => !document.querySelector('.doc-blame')?.disabled);
+      await window.click('.doc-blame');
+      await window.waitFor('the commit', () => document.querySelector('.detail-subject')?.textContent === 'First version');
+
+      // From the review to the whole file.
+      await window.click('.review-tab', 'Changes');
+      await window.click('.diff-head button', 'Open file');
+      await waitForDocument(window, 'src/main/app.js');
+      assert.equal(git(project.dir, 'status', '--porcelain'), ' M src/main/app.js\n');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('Files works outside a repository, and stays out of the terminal', async () => {
+    await withProject({ files: { 'a.json': '{\n  "a": 1\n}\n', 'latin.txt': Buffer.from([0x63, 0x61, 0x66, 0xe9]) }, repo: false }, async (window, project) => {
+      // The panel makes the terminal narrower, which wraps its lines.
+      const typed = async () => (await window.tabs())[0].screen.replace(/\s+/g, '');
+      const screen = await typed();
+      await window.press('e', { ctrl: true, shift: true });
+      await openText(window, 'a.json');
+      await window.click('.view-line', '"a"');
+      await window.press('End');
+      await window.type(',');
+      await window.waitFor('the mistake', () => document.querySelector('.squiggly-error'));
+      await waitForDocument(window, 'a.json', { dirty: false });
+      assert.equal(await project.read('a.json'), '{\n  "a": 1,\n}\n');
+
+      await openText(window, 'latin.txt');
+      await window.waitFor('why it is read-only', (banner) => /read-only/i.test(document.querySelector(banner)?.textContent ?? ''), BANNER);
+      await window.click('.view-line');
+      await window.type('x');
+      assert.equal((await project.bytes('latin.txt')).length, 4);
+
+      await window.press('e', { ctrl: true, shift: true });
+      await window.waitFor('the panel to close', () => document.querySelector('.review[hidden], #review[hidden]'));
+      assert.equal(await typed(), screen, 'nothing was typed into the session');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('git from the tree: stage, unstage, discard, and only in one directory', async () => {
+    const files = { ...FILES, 'src/other.js': 'let sum;\n', '.codex/config.toml': 'model = "a"\n' };
+    const uncommitted = { 'src/main/math.js': 'changed\n', '.codex/config.toml': 'model = "b"\n' };
+    await withProject({ files, uncommitted }, async (window, project) => {
+      const menu = async (row, item) => {
+        await window.click('.tree-row', row, { button: 'right' });
+        await window.click('.menu-item', item);
+      };
+      const status = async (expected) => {
+        for (let i = 0; i < 50 && git(project.dir, 'status', '--porcelain', 'src') !== expected; i++) await sleep(100);
+        assert.equal(git(project.dir, 'status', '--porcelain', 'src'), expected);
+      };
+      await window.click('#toggle-files');
+      await waitForRow(window, 'notes.txt');
+      assert.ok(await window.look(() => document.querySelector('.tree-row.mark-inside[data-path="src"]')), 'a closed directory says something changed in it');
+      await window.click('.tree-row.dir', 'src');
+      await window.click('.tree-row.dir', 'main');
+      await waitForRow(window, 'math.js');
+
+      await window.catchCopies();
+      await menu('math.js', 'Copy relative path');
+      assert.equal(await window.copied(1), 'src/main/math.js');
+      await menu('math.js', 'Copy path');
+      assert.equal(await window.copied(2), path.join(project.dir, 'src', 'main', 'math.js'));
+      await menu('math.js', 'Stage');
+      await status('M  src/main/math.js\n');
+      await window.waitFor('the staged mark', () => document.querySelector('.tree-row.mark-staged'));
+      await menu('math.js', 'Unstage');
+      await status(' M src/main/math.js\n');
+      await window.waitFor('the changed mark', () => document.querySelector('.tree-row.file.mark-modified'));
+      await menu('math.js', 'Discard changes');
+      await window.click('.dialog-confirm .dialog-cancel');
+      assert.equal(await project.read('src/main/math.js'), 'changed\n');
+      await menu('math.js', 'Discard changes');
+      await window.click('.dialog-confirm .dialog-actions button:not(.dialog-cancel)');
+      await project.becomes('src/main/math.js', FILES['src/main/math.js']);
+
+      // What is selected and where the tree is scrolled to stay when something appears.
+      await window.click('.tree-row.dir', 'docs');
+      await waitForRow(window, 'file10.txt');
+      await openText(window, 'notes.txt');
+      const place = () =>
+        window.look(() => {
+          const tree = document.querySelector('.file-tree');
+          return [tree.scrollTop, tree.querySelector('[aria-selected="true"]')?.dataset.path];
+        });
+      const before = await place();
+      assert.ok(before[0] > 0, 'the tree is scrolled');
+      await project.write('zz-last.txt', 'z\n');
+      await waitForRow(window, 'zz-last.txt');
+      assert.deepEqual(await place(), before);
+
+      const found = () => window.look(() => [...document.querySelectorAll('.file-results .found-line')].map((row) => row.dataset.path));
+      await menu('main', 'Find in this folder');
+      await window.type('add');
+      await window.waitFor('what is found', () => document.querySelectorAll('.found-line').length === 3);
+      await window.fill('.files-find', 'sum');
+      await window.waitFor('nothing there', () => /Nothing found/.test(document.querySelector('.file-results').textContent));
+      await window.click('.files-scope button');
+      await window.waitFor('it everywhere', () => document.querySelector('.found-line'));
+      assert.deepEqual(await found(), ['src/other.js']);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('the same file in two workspaces never brings an old text back', async () => {
+    await withProject({ files: { 'src/a.txt': 'old\n', 'src/b.txt': 'b\n' }, also: { inner: 'src' } }, async (window, project) => {
+      await window.click('#toggle-files');
+      await window.click('.tree-row.dir', 'src');
+      await openText(window, 'src/a.txt');
+
+      // Another tab, on the directory inside; meanwhile a CLI writes the file.
+      await window.click('#workspace-list li', 'inner');
+      await window.click('.menu-item', 'Shell');
+      await waitForRow(window, 'a.txt');
+      await waitForRow(window, 'src', false);
+      await project.write('src/a.txt', 'from the CLI\n');
+      await openText(window, 'a.txt');
+      assert.equal((await waitForDocument(window, 'a.txt', { dirty: false })).text, 'from the CLI\n');
+      await window.waitFor('it in the editor', () => document.querySelector('.view-line')?.textContent.includes('from'));
+      await window.click('.view-line', 'CLI');
+      await openText(window, 'b.txt');
+      await project.stays('src/a.txt', 'from the CLI\n');
+
+      // An edit here shows up there.
+      await openText(window, 'a.txt');
+      await window.click('.view-line', 'CLI');
+      await window.press('End');
+      await window.type('!');
+      await project.becomes('src/a.txt', 'from the CLI!\n');
+      await window.press('Tab', { ctrl: true });
+      await waitForDocument(window, 'src/a.txt', { dirty: false, text: 'from the CLI!\n' });
+      await project.stays('src/a.txt', 'from the CLI!\n');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('what it won\'t open, and files deleted meanwhile', async () => {
+    const files = {
+      '.codex/auth.json': '{"token":"sesame"}',
+      'huge.md': Buffer.alloc(10 * 1024 * 1024 + 1, 'x\n'),
+      'gone.txt': 'still here\n',
+    };
+    await withProject({ files, repo: false, shell: false }, async (window, project) => {
+      await window.press('e', { ctrl: true, shift: true });
+      await window.click('.tree-row.dir', '.codex');
+      await window.click('.tree-row.file', 'auth.json');
+      await window.waitFor('why it stays closed', () => /login/i.test(document.body.textContent));
+      assert.deepEqual(await window.look(() => window.cliws.documents()), []);
+      await window.click('.files-find');
+      await window.type('auth');
+      await window.waitFor('that nothing has that name', () => /No file has that/.test(document.querySelector('.file-results').textContent));
+      await window.press('Escape');
+
+      // Too big for a page as well: it doesn't pretend to be empty.
+      await window.click('.tree-row.file', 'huge.md');
+      await window.waitFor('the reason', () => /too big/.test(document.querySelector('.doc-note:not([hidden])')?.textContent ?? ''));
+
+      await openText(window, 'gone.txt');
+      await rm(path.join(project.dir, 'gone.txt'));
+      await window.waitFor('that it is gone', (banner) => /gone\.txt was deleted/.test(document.querySelector(banner)?.textContent ?? ''), BANNER);
+      await window.click(`${BANNER} button`, 'Save it again');
+      await project.becomes('gone.txt', 'still here\n');
+
+      // Edits kept aside: Ctrl+S asks again, and the window doesn't close over them.
+      await window.click('.view-line', 'still');
+      await window.type('x');
+      await project.write('gone.txt', 'theirs\n');
+      await window.click(`${BANNER} button`, 'Keep my edits');
+      await window.waitFor('the banner to go', () => document.querySelector('.doc-banner[hidden]'));
+      await window.click('.view-line', 'still');
+      const asked = await window.look(async () => {
+        const at = document.activeElement;
+        at.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+        await new Promise((done) => setTimeout(done, 300));
+        return !document.querySelector('.doc-banner').hidden;
+      });
+      assert.ok(asked, 'Ctrl+S shows the question at once');
+      await window.click('#win-close');
+      await window.click('.dialog-confirm .dialog-cancel');
+      assert.equal(await project.read('gone.txt'), 'theirs\n');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('the editor finds, edits twice at once, wraps, and remembers that', async () => {
+    const long = `${'word '.repeat(80)}\n`;
+    await withProject({ files: { 'a.txt': `one two one\n${long}`, 'b.txt': 'b\n', 'c.txt': 'c1\nc2\n' } }, async (window, project) => {
+      await window.click('#toggle-files');
+      await openText(window, 'a.txt');
+
+      await window.click('.view-line', 'two');
+      await window.press('f', { ctrl: true });
+      await window.waitFor('the search box', () => document.querySelector('.find-widget.visible'));
+      await window.press('Escape');
+      await window.press('Home', { ctrl: true });
+      await window.press('d', { ctrl: true });
+      await window.press('d', { ctrl: true });
+      await window.type('1');
+
+      // Leaving the editor saves at once, not only a second after the last key.
+      await window.look(() => {
+        const dot = () => document.querySelector('.doc-tab .doc-dot:not([hidden])');
+        window.typed = performance.now();
+        const timer = setInterval(() => {
+          if (dot()) return;
+          clearInterval(timer);
+          window.took = performance.now() - window.typed;
+        }, 5);
+      });
+      await window.click('.terminal-host, .xterm');
+      const took = await window.waitFor('the save', () => window.took);
+      assert.ok(took < 950, `saved ${took} ms after the last key`);
+      assert.equal(await project.read('a.txt'), `1 two 1\n${long}`);
+
+      // Word wrap and the minimap stay the way they were left.
+      const wrapped = () => document.querySelectorAll('.code-host:not([hidden]) .view-line').length > 4;
+      await window.waitFor('wrapped lines', wrapped);
+      await window.click('.view-line', 'two');
+      await window.press('z', { alt: true });
+      await window.waitFor('long lines', () => document.querySelectorAll('.code-host:not([hidden]) .view-line').length <= 3);
+      await window.click('.doc-bar button[aria-label="More"]');
+      await window.click('.menu-item', 'Minimap');
+      await window.waitFor('the minimap', () => document.querySelector('.minimap')?.clientWidth > 0);
+      await window.reload();
+      await window.click('#workspace-list li', 'demo');
+      await window.press('Escape');
+      await openText(window, 'a.txt'); // the panel is open again by itself
+      await window.waitFor('the minimap again', () => document.querySelector('.minimap')?.clientWidth > 0);
+      assert.ok(await window.look(() => document.querySelectorAll('.code-host:not([hidden]) .view-line').length <= 3), 'still not wrapped');
+
+      // A middle click closes a document.
+      await openText(window, 'b.txt');
+      await window.click('.doc-tab', 'a.txt', { button: 'middle' });
+      await window.waitFor('only b.txt', () => window.cliws.documents().map((doc) => doc.path).join() === 'b.txt');
+
+      // Line endings that get mixed while the file is on show: it asks, and only then edits.
+      await openText(window, 'c.txt');
+      await project.write('c.txt', 'c1\nc2\nc3\r\n');
+      await window.waitFor('the question', (banner) => /mixes line endings/.test(document.querySelector(banner)?.textContent ?? ''), BANNER);
+      await window.click('.view-line', 'c3');
+      await window.type('x');
+      assert.equal((await waitForDocument(window, 'c.txt')).text.includes('x'), false, "it doesn't take what it can't save");
+      await window.click(`${BANNER} button`, 'Edit anyway');
+      await window.click('.view-line', 'c3');
+      await window.press('End');
+      await window.type('!');
+      await project.becomes('c.txt', 'c1\nc2\nc3!\n');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+});

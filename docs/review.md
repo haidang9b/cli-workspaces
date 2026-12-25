@@ -13,6 +13,7 @@ It follows you from tab to tab and refreshes every 3 seconds, so you see changes
 **Changes** lists the files, and shows the one you pick line by line.
 
 - **A dot** marks files you haven't looked at yet, and files that changed since you did. *Mark all as looked at* clears them.
+- **Open file** shows the whole file in [Files](files.md), where you can edit it.
 - **Uncommitted changes** is the usual view. CLIs often commit as they go, so you can also pick **Whole branch, since …** to see everything since the branch left another one.
 - Letters say what happened: **M**odified, **A**dded, **D**eleted, **R**enamed, **U**ntracked (new), **!** conflicts, **G** a folder with a git repository of its own.
 
@@ -64,6 +65,7 @@ A new worktree has only what's in git: run `npm install` (or the like) and copy 
 | Key | Does |
 |---|---|
 | Ctrl+Shift+G | Show / hide the panel |
+| Ctrl+Shift+E | Show the [files](files.md) instead |
 | ↑ / ↓ in a list | Previous / next file or commit |
 | ↑ / ↓ in the changes | Previous / next line |
 | C in the changes | Comment on that line |

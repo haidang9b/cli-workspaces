@@ -14,8 +14,9 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 - **Middle: the session**, a real terminal. Every key goes straight to the program, except the shortcuts below. Pastes arrive as one paste.
 - **Split tabs.** The layout button at the right of the tab bar (or Ctrl+Shift+L) splits the active tab into 2, 3 or 4 terminals: 2 side by side, 2 stacked, 1 big + 2, or a 2 × 2 grid. A new pane starts empty and lists what can run there (a shell, a CLI or a profile; press its number). Drag the lines between panes to resize them (double-click one for even sizes), click a pane or press Alt+Arrow to move between them, and use a pane's **×** to end what runs in it. Each pane's header shows what it runs and, dimmer, what its program says it's doing; double-click it (or right-click it) to name the pane. A split tab is named after its focused pane. In a split tab only the pane you're in counts as seen: another pane that goes quiet after new output shows **●** in its header and on the tab. **Save as the layout of …** in the same menu saves the tab's layout and programs to its workspace.
 - **Bottom right: git**, like VS Code's status bar: the repository, the branch (with a branch icon), commits to pull and push (`1↓ 2↑`), and changed files (`+` staged, `~` modified, `?` untracked, `!` conflicts, ✓ clean). Hover any of them for details; click the branch for its history, or the changes to review them. It follows the active tab's folder and refreshes every 3 seconds.
-- **Right: the [review panel](review.md)** (the button with the number of changed files in the title bar, or Ctrl+Shift+G): what changed in the active tab's repository, its history as a graph, and its worktrees.
-- **Title bar:** the version, the active tab and its folder in the middle, the review and settings buttons, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
+- **Right: [Files](files.md)** (the button with the tree in the title bar, or Ctrl+Shift+E): the active tab's folder, to browse, read and edit next to the terminal.
+- **In the same place: the [review panel](review.md)** (the button with the number of changed files in the title bar, or Ctrl+Shift+G): what changed in the active tab's repository, its history as a graph, and its worktrees.
+- **Title bar:** the version, the active tab and its folder in the middle, the files, review and settings buttons, a button to show or hide the workspaces, and minimize / maximize / close. Drag it to move the window and double-click it to maximize. Hover the version to see which git commit the build came from.
 - **Settings** (the sliders button, or Ctrl+,): the window **backdrop** (None, **Mica**: your wallpaper blurred, Windows 11; **Acrylic**: what's behind the window, blurred), how opaque the window's background is over it (text always stays solid), and the **default folder color** for folders without one. Changes show as you make them; Cancel puts the old look back. They're saved in `config.toml` under [`[appearance]`](configuration.md).
 
 ## Keys
@@ -28,6 +29,7 @@ Run `cliws` with no command (or start `cliws-app.exe` from the Start menu) to op
 | Ctrl+, | Settings: backdrop, opacity, default folder color |
 | Ctrl+Shift+W | Close the tab, with all its panes (asks first if anything is still running) |
 | Ctrl+Shift+B | Show / hide the workspaces |
+| Ctrl+Shift+E | Show / hide [Files](files.md) |
 | Ctrl+Shift+G | Show / hide the [review panel](review.md) |
 | Ctrl+Shift+L | Layout of the active tab: split it, even sizes, or save it to the workspace |
 | Ctrl+Shift+R | Rename the active tab (empty: the automatic name again) |

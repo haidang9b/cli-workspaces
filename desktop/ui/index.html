@@ -7,11 +7,17 @@
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="files.css">
+  <link rel="stylesheet" href="markdown.css">
+  <link rel="stylesheet" href="media.css">
+  <link rel="stylesheet" href="tableview.css">
   <!-- xterm.js and addons: UMD builds that define globals (Terminal, FitAddon, WebglAddon, Unicode11Addon). -->
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/xterm/addon-fit.js"></script>
   <script src="vendor/xterm/addon-webgl.js"></script>
   <script src="vendor/xterm/addon-unicode11.js"></script>
+  <!-- The Markdown parser: the global markdownit. Monaco and Mermaid are bigger and load when they're needed. -->
+  <script src="vendor/markdown-it/markdown-it.min.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -24,6 +30,7 @@
       </div>
       <div id="titlebar-title" class="titlebar-title" data-tauri-drag-region></div>
       <div class="titlebar-actions">
+        <button id="toggle-files" class="titlebar-button review-toggle" title="Files: browse, read and edit next to the terminal (Ctrl+Shift+E)" aria-label="Files" aria-expanded="false"></button>
         <button id="toggle-review" class="titlebar-button review-toggle" title="Review: changes, history and worktrees (Ctrl+Shift+G)" aria-label="Review" aria-expanded="false"><span id="review-count" class="review-count" hidden></span></button>
         <button id="open-settings" class="titlebar-button" title="Settings: backdrop, opacity, folder color (Ctrl+,)" aria-label="Settings"></button>
         <button id="toggle-sidebar" class="titlebar-button" title="Show or hide workspaces (Ctrl+Shift+B)" aria-label="Show or hide workspaces">
@@ -85,6 +92,7 @@
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> new workspace ·
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> open folder ·
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> search ·
+            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> files ·
             <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> review ·
             <kbd>Ctrl</kbd>+<kbd>Tab</kbd> switch tabs
           </p>
@@ -92,7 +100,7 @@
         </div>
       </div>
     </main>
-    <aside id="review" class="review" aria-label="Review" hidden></aside>
+    <aside id="review" class="review" aria-label="Files and review" hidden></aside>
     <footer id="statusbar" class="statusbar">
       <span id="status-left" class="status-left"></span>
       <span id="status-right" class="status-right"></span>

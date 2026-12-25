@@ -40,6 +40,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
 | `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`: what those share |
+| `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
@@ -443,3 +444,74 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
 - Session exits: `api.onSessionExit` → the pane's `session.handleExit(code)`.
 - Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
 - Disable the browser's context menu everywhere except text inputs.
+
+## The Files view
+
+The panel's first view (spec: `specs/files/spec.md`): the active tab's
+directory as a tree, and the documents open from it. It never writes to a
+session.
+
+| File | What |
+|---|---|
+| `files.js` | the view: the tree, its menu, finding, drag and drop |
+| `documents.js` | open documents: which viewer, saving, what changed on disk |
+| `codeview.js` | Monaco: text, and the comparison with another version |
+| `markdown.js`, `markdown.css` | a Markdown file as a page, edited block by block |
+| `diagram.js` | Mermaid, for pages and `.mmd` files |
+| `notebook.js` | `.ipynb`: cells and saved outputs, never run |
+| `media.js`, `media.css` | images, PDF, sound, video, an HTML file as a page |
+| `tableview.js`, `tableview.css` | CSV and TSV as a table |
+| `files.css` | the view, the tree, the document bar and banners |
+
+### A viewer
+
+Every viewer is a function `create…({ doc, api, host })` that returns
+
+```js
+{
+  element,    // fills the document area: `flex: 1 1 auto; min-height: 0`, scrolls inside itself
+  tools,      // buttons and selects for the document's bar, may be []
+  update(),   // doc.text or doc.stamp changed: redraw, keep the scroll position
+  focus(),
+  destroy(),  // let go of listeners, observers, media
+  // Only for one that can be typed in:
+  editing,    // true while something typed isn't in the file's text yet; closing then waits
+  commit(),   // take it in, or write it; false (or a promise of it) when that isn't possible
+  // Only where it means something:
+  writing,    // true while it writes the file itself (tables): nobody else reads it then
+  goTo(anchor), // scroll to the heading a link means (Markdown)
+}
+```
+
+`doc`:
+
+```js
+{
+  dir, path, name,   // path is relative to dir, with '/'; name is its last part
+  file,              // full path
+  stamp,             // another string whenever the file changes on disk
+  text,              // the text now, edits that aren't saved included; null for a viewer that reads the file itself
+  readOnly,          // null, or why it can't be changed
+}
+```
+
+`host`:
+
+```js
+{
+  message(text, tone),        // the status bar; tone: 'good' | 'warn' | 'bad' | 'info'
+  open(path, { line, anchor } = {}), // open another file of the same directory as a document
+  edit(doc, text),            // the document's new text; it's saved like typed text. Calls update() afterwards
+  typing(),                   // `editing` may be another now, without an input event: closing the window asks it
+  saved(doc, before, stamp),  // the viewer changed the file itself (tables), from this stamp to that. A promise
+  copy(text, what),           // to the clipboard, and says "Copied <what>."
+  colorize(node, language),   // colors the code in `node` in place; a promise, never rejects
+  recall(key, fallback),      // a remembered setting (localStorage, JSON)
+  remember(key, value),
+}
+```
+
+File contents are untrusted: DOM calls and `textContent` only, no `innerHTML`,
+no `insertAdjacentHTML`, no `document.write`. Colors and sizes come from the
+variables at the top of `style.css`; shared parts (`el`, `button`) from
+`reviewparts.js`, icons from `icons.js`, menus from `dialogs.js`.
