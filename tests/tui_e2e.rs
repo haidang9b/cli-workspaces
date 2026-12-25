@@ -181,8 +181,8 @@ impl Driver {
         }
     }
 
-    /// Go to `workspace` in the list on the left, and choose Resume… in its menu.
-    fn resume_in(&mut self, workspace: &str) {
+    /// Go to `workspace` in the list on the left, and open its menu.
+    fn open_menu(&mut self, workspace: &str) {
         self.send(b"\x1b[A\x1b[A\x1b[A");
         let selected = |screen: &str| {
             let mut rows = screen.lines();
@@ -196,6 +196,11 @@ impl Driver {
         self.wait_for(workspace, selected);
         self.send(b"\r");
         self.wait_text("Resume…");
+    }
+
+    /// Choose Resume… in the menu of `workspace`.
+    fn resume_in(&mut self, workspace: &str) {
+        self.open_menu(workspace);
         self.send(b"\x1b[A"); // it's the last one
         self.send(b"\r");
         self.wait_text("every folder on disk, not only");
@@ -395,4 +400,97 @@ fn a_saved_session_comes_back_in_a_tab_and_goes_on_again_after_it_ended() {
             "{text:?} was saved or logged: {written}"
         );
     }
+}
+
+#[test]
+fn a_saved_command_starts_from_the_menu_and_again_after_it_ended() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cliws-home");
+    let shop = tmp.path().join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    stub_clis(&home);
+    cliws(&home, &["ws", "add", "shop", shop.to_str().unwrap()]);
+    // It prints a line, and says where it ran the way the stubs do.
+    let line = if cfg!(windows) {
+        r#"echo "Ready on port 5173"&& echo %CLIWS_WORKSPACE%;dev;%CD%;>>"%RAN%""#
+    } else {
+        r#"echo "Ready on port 5173" && echo "$CLIWS_WORKSPACE;dev;$PWD;" >>"$RAN""#
+    };
+    let command = format!("dev={line}");
+    cliws(&home, &["ws", "set", "shop", "--command", &command]);
+
+    let mut td = Driver::start(&home, tmp.path());
+    td.wait_text("+ New workspace");
+    td.open_menu("shop");
+    td.show("a workspace's menu");
+    let menu = td.screen();
+    let row = |text: &str| menu.lines().position(|row| row.contains(text));
+    let (cli, dev, resume) = (row("Codex CLI"), row("dev  echo"), row("Resume…"));
+    assert!(dev.is_some() && cli < dev && dev < resume, "{menu}");
+    assert!(ran(&home).is_empty(), "nothing starts before one is picked");
+
+    td.send(b"\x1b[A\x1b[A"); // the one before Resume…
+    td.send(b"\r");
+    td.wait_text("ended (exit code 0)");
+    td.show("the command ended");
+    let named = |screen: &str| {
+        let bar = screen.lines().next().unwrap_or_default();
+        bar.contains("shop: dev") && screen.contains("Ready on port 5173")
+    };
+    assert!(named(&td.screen()), "{}", td.screen());
+    td.send(b"r");
+    td.wait_for("the second run", |_| ran(&home).len() == 2);
+    td.wait_text("ended (exit code 0)");
+    assert!(named(&td.screen()), "{}", td.screen());
+    for [workspace, command, cwd, _] in ran(&home) {
+        assert_eq!([&*workspace, &*command], ["shop", "dev"]);
+        assert_eq!(
+            Path::new(&cwd).canonicalize().unwrap(),
+            shop.canonicalize().unwrap()
+        );
+    }
+
+    td.send(&[PREFIX]);
+    td.send(b"q");
+    assert_eq!(td.wait_exit(), 0);
+    let log = everything_in(&home.join("data").join("logs"));
+    assert!(log.contains("run:dev"), "the log says what ran: {log}");
+    assert!(!log.contains("Ready on port"), "its line was logged: {log}");
+}
+
+#[test]
+fn a_command_that_cant_start_says_why_and_its_line_stays_out_of_the_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cliws-home");
+    let shop = tmp.path().join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    stub_clis(&home);
+    cliws(&home, &["ws", "add", "shop", shop.to_str().unwrap()]);
+    let line = "dev=echo Ready on port 5173";
+    cliws(&home, &["ws", "set", "shop", "--command", line]);
+    // PowerShell gets the line as an argument. This one isn't a program.
+    let shell = home.join("pwsh.exe");
+    std::fs::write(&shell, "not a program").unwrap();
+    let file = home.join("config").join("config.toml");
+    let mut config = std::fs::read_to_string(&file).unwrap();
+    config += &format!("\n[tui]\nshell = '{}'\n", shell.display());
+    std::fs::write(&file, &config).unwrap();
+
+    let mut td = Driver::start(&home, tmp.path());
+    td.wait_text("+ New workspace");
+    td.open_menu("shop");
+    td.send(b"\x1b[A\x1b[A"); // the one before Resume…
+    td.send(b"\r");
+    td.wait_text("couldn't start");
+    td.show("it can't start");
+
+    // A quote that got lost while the file was changed by hand.
+    std::fs::write(&file, config.replace("5173\"", "5173")).unwrap();
+    td.wait_text("config.toml:");
+    td.show("the config can't be read");
+    td.send(b"q");
+    assert_eq!(td.wait_exit(), 0);
+    let log = everything_in(&home.join("data").join("logs"));
+    assert!(log.contains("couldn't start"), "the log is there: {log}");
+    assert!(!log.contains("Ready on port"), "its line was logged: {log}");
 }

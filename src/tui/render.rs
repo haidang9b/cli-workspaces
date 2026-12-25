@@ -591,8 +591,9 @@ fn menu_width<T>(menu: &Menu<T>, header: &str) -> u16 {
         .max()
         .unwrap_or(0)
         .max(header.width() + 2);
+    let width = u16::try_from(longest + 2).unwrap_or(u16::MAX);
     // Wide enough for the hint line at the bottom.
-    (longest as u16 + 2).clamp(52, 90)
+    width.clamp(52, 90)
 }
 
 fn open_header(app_cwd_target: &std::path::Path) -> String {
@@ -661,12 +662,21 @@ fn draw_menu<T>(buf: &mut Buffer, geometry: &MenuBox, title: Line, header: &str,
         let used = spans_width(&spans) + 2;
         if !item.detail.is_empty() && width > used + 4 {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(
-                truncate_left(&item.detail, width - used - 1),
-                DIM,
-            ));
+            let cut = if item.detail_from_start {
+                truncate
+            } else {
+                truncate_left
+            };
+            spans.push(Span::styled(cut(&item.detail, width - used - 1), DIM));
         }
         buf.set_line(row.x, row.y, &Line::from(spans), row.width);
+    }
+    // On the empty line above the keys.
+    let shown = geometry.first + usize::from(geometry.items.height);
+    let below = menu.items.len().saturating_sub(shown);
+    if below > 0 && geometry.items.bottom() < geometry.hint.y {
+        let text = truncate(&format!(" ↓ {below} more"), width);
+        buf.set_string(geometry.items.x, geometry.items.bottom(), text, DIM);
     }
     buf.set_string(
         geometry.hint.x + 1,
@@ -896,7 +906,7 @@ fn draw_rename(
     let cursor = draw_field(input, "automatic name", field, buf);
     if let Some(tab) = tab {
         let mut about = tab.started();
-        let program = super::app::tidy_title(tab.session.title());
+        let program = tab.program();
         if !program.is_empty() {
             about.push_str(" · ");
             about.push_str(&program);
@@ -1428,6 +1438,81 @@ mod tests {
             menu.items[0].detail = "a-shell".into();
         }
         insta::assert_snapshot!(render(&app));
+    }
+
+    /// The menu of a workspace with `commands`, on a computer with three CLIs.
+    fn menu_with(
+        size: (u16, u16),
+        commands: impl IntoIterator<Item = (String, String)>,
+    ) -> (tempfile::TempDir, App) {
+        let (tmp, mut app) = app(&[]);
+        app.size = size;
+        for (i, (_, installed)) in app.tools.iter_mut().enumerate() {
+            *installed = i < 3;
+        }
+        let mut shop_in_config = crate::config::Workspace::new("/code/shop".into());
+        shop_in_config.commands.extend(commands);
+        app.config.workspaces.insert("shop".into(), shop_in_config);
+        app.popup = Some(app.open_menu(shop()));
+        // The shell of the computer that runs the test.
+        if let Some(Popup::Open { menu, .. }) = &mut app.popup {
+            menu.items[0].detail = "a-shell".into();
+        }
+        (tmp, app)
+    }
+
+    fn ten_commands() -> impl Iterator<Item = (String, String)> {
+        (0..10).map(|i| (format!("task-{i}"), format!("npm run task-{i}")))
+    }
+
+    #[test]
+    fn a_menu_with_ten_commands_fits_24_rows() {
+        let long = "docker compose --file docker-compose.dev.yml up --build --remove-orphans";
+        let commands = ten_commands().chain([("task-3".to_owned(), long.to_owned())]);
+        let (_tmp, app) = menu_with((80, 24), commands);
+        insta::assert_snapshot!(render(&app));
+    }
+
+    #[test]
+    fn a_menu_that_is_too_long_says_so_and_shows_what_is_chosen() {
+        let (_tmp, mut app) = menu_with((80, 16), ten_commands());
+        assert!(render(&app).contains("↓ 5 more"), "{}", render(&app));
+        let mut seen = Vec::new();
+        loop {
+            let Some(Popup::Open { menu, .. }) = &mut app.popup else {
+                unreachable!("nothing closes it");
+            };
+            let chosen = menu.items[menu.selected].text.clone();
+            menu.step(1);
+            if seen.contains(&chosen) {
+                break;
+            }
+            seen.push(chosen);
+        }
+        // Around once: the last one is Resume…, and nothing is below it.
+        assert_eq!(seen.len(), 15, "all but the CLI that isn't installed");
+        for text in seen {
+            if let Some(Popup::Open { menu, .. }) = &mut app.popup {
+                menu.selected = menu.items.iter().position(|i| i.text == text).unwrap();
+            }
+            let shown = render(&app);
+            assert!(shown.contains(&format!(" {text}  ")), "{text}: {shown}");
+            assert_eq!(shown.contains("more"), text != "Resume…", "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_command_of_any_length_shows_its_start_in_a_menu_as_wide_as_can_be() {
+        for length in [200, 65_530] {
+            let line = format!("npm run dev {}", "x".repeat(length));
+            let (_tmp, app) = menu_with((120, 24), [("dev".to_owned(), line)]);
+            let shown = render(&app);
+            let row = shown.lines().find(|row| row.contains(" dev  ")).unwrap();
+            let (_, row) = row.split_once("6 dev  ").expect("it's the sixth");
+            assert!(row.starts_with("npm run dev xxx"), "{shown}");
+            assert!(row.contains("x… │"), "{shown}");
+            assert!(row.width() > 70, "{shown}");
+        }
     }
 
     fn saved(label: &str, used: &str, title: &str, dir: &str) -> history::Item {

@@ -117,6 +117,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   anew: press 1, and pick from what that CLI saved in this folder on disk, the
   latest on top. It never picks one for you, and with several profiles it says
   which one each conversation belongs to.
+- **Your saved commands in `cliws tui` too**, in a workspace's menu after the
+  CLIs. Enter starts one in a new tab with its name, such as `api: dev`, and
+  `r` runs it again after it ended. A menu that is longer than your terminal
+  now says how many more there are. The log no longer quotes a line of a
+  `config.toml` that can't be read, or the options of a program that couldn't
+  be started.
 
 ## 0.2.4 (2026-12-25)
 

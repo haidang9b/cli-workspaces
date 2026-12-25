@@ -14,8 +14,8 @@ Run `cliws tui` for the same thing inside a terminal, for example over SSH or in
  Ctrl+] then: n new · w workspaces · 1-9 tab · x close · ? help    shop (api) main ^1 ~2 ?1
 ```
 
-- **Left: your workspaces**, in their [folders](workspaces.md#folders) (▾ open, ▸ closed), most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, one of your profiles, or [**Resume…**](#going-on-with-a-saved-session). Enter or a click on a folder opens or closes it; → / ← do too. **+ New workspace** asks for a name, a dir (the current one by default), an icon, a color and a folder; ←/→ browse the built-in icons, colors and existing folders, and a preview shows the result. It saves exactly like `cliws ws add`.
-- **Top: one tab per session**, in its workspace's icon and color, named like in the window: the workspace and what the program's own title says (`api: ✳ Fix the login test`, `api: cmd - npm test`), or a name you give it with Ctrl+] then `,`. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended (press `r` to restart it, `x` to close it; one you [resumed](#going-on-with-a-saved-session) goes on with the same conversation).
+- **Left: your workspaces**, in their [folders](workspaces.md#folders) (▾ open, ▸ closed), most recently used first, with **+ New workspace** at the top. Press Enter (or click) on a workspace and pick what to open there: a shell, any installed CLI, one of your profiles, a [command](workspaces.md#commands) you saved in it, or [**Resume…**](#going-on-with-a-saved-session). When the menu is longer than your terminal, it says how many more there are and scrolls. Enter or a click on a folder opens or closes it; → / ← do too. **+ New workspace** asks for a name, a dir (the current one by default), an icon, a color and a folder; ←/→ browse the built-in icons, colors and existing folders, and a preview shows the result. It saves exactly like `cliws ws add`.
+- **Top: one tab per session**, in its workspace's icon and color, named like in the window: the workspace and what was started (`api: dev` for the command `dev`), or what the program's own title says once it has one (`api: ✳ Fix the login test`, `api: cmd - npm test`), or a name you give it with Ctrl+] then `,`. A tab in the background shows **●** when its program went quiet after printing something you haven't seen, or rang the bell. It's probably waiting for you. **…** means it's still printing, and **✕** means its program ended (press `r` to restart it, `x` to close it; one you [resumed](#going-on-with-a-saved-session) goes on with the same conversation, and a saved command runs again).
 - **Middle: the session.** Every key you press goes straight to the program, except the prefix key. A multi-line paste arrives as one paste, so a long prompt isn't sent line by line. Shift+Enter sends a line feed, which claude, gemini and codex take as "new line".
 - **Bottom right: git.** The repository and status of the active tab's folder (or of the selected workspace while you're in the list), refreshed every 3 seconds. The marks are the same as in [Repository and branch](workspaces.md#repository-and-branch).
 
@@ -25,7 +25,7 @@ Press **Ctrl+]**, let go, then:
 
 | Key | Does |
 |---|---|
-| `n` | New session: pick a folder (the current one or a workspace), then a shell or a CLI |
+| `n` | New session: pick a folder (the current one or a workspace), then a shell, a CLI or a saved command |
 | `w` | Go to the workspace list |
 | `a` | New workspace |
 | `1`-`9` | Go to tab 1-9 |

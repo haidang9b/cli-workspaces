@@ -103,7 +103,7 @@ cliws ws set api --no-command test             :: remove one
 cliws ws show api                              :: lists them
 ```
 
-In the desktop window they are in the workspace's menu below the CLIs, in the **+** menu once you've picked the workspace, and in an empty pane's list. A command starts only when you pick it, or open a [layout](#layouts) with a pane that runs it (`--pane run:dev`). It runs in the workspace's folder, through the same shell as a shell tab (`cmd`, unless you set another one in [`config.toml`](configuration.md)), so `&&`, quotes and `%VARIABLES%` work as they do there. When it ends, the tab says so, and **Enter** runs it again.
+They are in the workspace's menu below the CLIs, in the desktop window and in [`cliws tui`](tui.md). The window also has them in the **+** menu once you've picked the workspace, and in an empty pane's list. A command starts only when you pick it, or open a [layout](#layouts) with a pane that runs it (`--pane run:dev`). It runs in the workspace's folder, through the same shell as a shell tab (`cmd`, unless you set another one in [`config.toml`](configuration.md)), so `&&`, quotes and `%VARIABLES%` work as they do there. When it ends, the tab says so, and **Enter** runs it again (`r` in `cliws tui`).
 
 Two kinds are refused:
 
@@ -117,8 +117,6 @@ In `config.toml`:
 dev = "npm run dev"
 test = "npm test -- --watch"
 ```
-
-`cliws tui` doesn't list them yet.
 
 ## Repository and branch
 

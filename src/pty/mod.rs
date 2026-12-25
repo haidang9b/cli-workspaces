@@ -88,6 +88,14 @@ pub enum PtyError {
     UnsafeArgument { program: String, arg: String },
 }
 
+/// Why a program didn't start. On Windows portable-pty quotes the whole command
+/// line first, ``CreateProcessW `...` in cwd `...` failed: why``, and errors get
+/// logged: what a saved command runs isn't for the log.
+fn without_command_line(reason: &str) -> String {
+    let why = reason.rsplit_once("` failed: ").map(|(_, why)| why);
+    why.unwrap_or(reason).to_owned()
+}
+
 /// A program running in a pseudo-terminal: raw bytes in and out. The desktop
 /// app uses this directly (xterm.js does the terminal emulation there); the
 /// TUI wraps it in a [`Session`] that keeps a screen.
@@ -133,7 +141,7 @@ impl Pty {
             .spawn_command(command)
             .map_err(|err| PtyError::Spawn {
                 program: program.display().to_string(),
-                reason: err.to_string(),
+                reason: without_command_line(&err.to_string()),
             })?;
         // The child holds its own copy of the slave side. Dropping ours lets
         // the reader see end-of-file once the child exits.

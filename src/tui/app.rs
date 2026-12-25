@@ -103,20 +103,33 @@ pub struct Tab {
 impl Tab {
     /// The user's name for the tab, else the workspace and what the program
     /// says it's doing ("api: ✳ Fix the login test", "api: cmd - npm test"),
-    /// or what was started until it sets a title ("api: claude").
+    /// or what was started until it sets a title ("api: claude", "api: dev").
     pub fn title(&self) -> String {
         if let Some(name) = &self.name {
             return name.clone();
         }
-        let program = tidy_title(self.session.title());
-        if program.is_empty() {
-            format!("{}: {}", self.target.name, self.launch.label())
-        } else {
-            format!("{}: {program}", self.target.name)
+        let program = self.program();
+        if !program.is_empty() {
+            return format!("{}: {program}", self.target.name);
+        }
+        match &self.launch {
+            Launch::Command { name } => format!("{}: {name}", self.target.name),
+            _ => self.started(),
         }
     }
 
-    /// What was started here, e.g. "api: claude:work".
+    /// What the program says it's doing: its title, tidied, or "". Same rules
+    /// as `paneProgramTitle` in desktop/ui/app.js.
+    pub fn program(&self) -> String {
+        let title = self.session.title();
+        // The name of a command says more than the path of the shell it runs in.
+        if matches!(self.launch, Launch::Command { .. }) && is_exe_path(title) {
+            return String::new();
+        }
+        tidy_title(title)
+    }
+
+    /// What was started here, e.g. "api: claude:work", "api: run:dev".
     pub fn started(&self) -> String {
         format!("{}: {}", self.target.name, self.launch.label())
     }
@@ -347,6 +360,11 @@ impl App {
         if tone == Tone::Bad {
             tracing::warn!(%text, "tui error");
         }
+        self.show_note(text, tone);
+    }
+
+    /// The same for a text that isn't for the log.
+    fn show_note(&mut self, text: String, tone: Tone) {
         self.note = Some(Note {
             text,
             tone,
@@ -467,7 +485,11 @@ impl App {
         );
         match Config::load(&self.paths.config_file()) {
             Ok(config) => self.config = config,
-            Err(err) => self.note(format!("config.toml: {err:#}"), Tone::Bad),
+            Err(err) => {
+                // Not why: the message quotes the config, and so a command's line.
+                tracing::warn!("config.toml can't be read");
+                self.show_note(format!("config.toml: {err:#}"), Tone::Bad);
+            }
         }
         self.state = State::load(&self.paths.state_file());
         let keep = self.selected_item();
@@ -1464,7 +1486,8 @@ impl App {
         }
     }
 
-    /// The Open menu: a shell, each CLI, each profile, then Resume….
+    /// The Open menu: a shell, each CLI, each profile, each command saved in
+    /// the workspace, then Resume….
     pub fn open_menu(&self, target: Target) -> Popup {
         let shell = workspaces::shell_program(&self.config, &self.paths)
             .ok()
@@ -1503,6 +1526,12 @@ impl App {
                 .detail(if found { "" } else { "not installed" })
                 .enabled(found),
             );
+        }
+        let workspace = target.workspace.as_deref();
+        let workspace = workspace.and_then(|name| self.config.workspaces.get(name));
+        for (name, line) in workspace.iter().flat_map(|ws| &ws.commands) {
+            let launch = Launch::Command { name: name.clone() };
+            items.push(start(launch, name.clone()).detail_from_start(line.clone()));
         }
         items.push(MenuItem::new(OpenItem::Resume, "Resume…").detail("a saved session"));
         Popup::Open {
@@ -1559,6 +1588,12 @@ pub fn tidy_title(title: &str) -> String {
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `title` is only the path of a program, which is what Windows calls
+/// one that sets no title.
+fn is_exe_path(title: &str) -> bool {
+    matches!(find_exe_path(title), Some((0, _, end)) if end == title.len())
 }
 
 /// The first `X:\...\name.exe` in `text`: where it starts, `name`, and where it ends.
@@ -1785,6 +1820,107 @@ mod tests {
         assert!(resume.enabled);
         press(&mut app, KeyCode::Esc);
         assert!(app.popup.is_none());
+    }
+
+    /// Save commands in `workspace`, as `cliws ws set` does from outside, and
+    /// notice it.
+    fn change_commands(app: &mut App, workspace: &str, remove: &[&str], save: &[(&str, &str)]) {
+        let options = workspaces::SetOptions {
+            remove_commands: remove.iter().map(|name| (*name).to_owned()).collect(),
+            commands: save
+                .iter()
+                .map(|(name, line)| ((*name).to_owned(), (*line).to_owned()))
+                .collect(),
+            ..workspaces::SetOptions::default()
+        };
+        workspaces::update(&app.paths, workspace, options).unwrap();
+        app.reload();
+    }
+
+    /// Open the menu of `workspace` with the keys. Returns what it shows:
+    /// each item, its text and the dim text after it.
+    fn menu_of(app: &mut App, workspace: &str) -> Vec<(OpenItem, String, String)> {
+        select(app, SidebarItem::Workspace(workspace.into()));
+        app.focus = Focus::Sidebar;
+        press(app, KeyCode::Enter);
+        shown_menu(app)
+    }
+
+    fn shown_menu(app: &App) -> Vec<(OpenItem, String, String)> {
+        let Some(Popup::Open { menu, .. }) = &app.popup else {
+            panic!("expected the open menu");
+        };
+        menu.items
+            .iter()
+            .map(|item| (item.value.clone(), item.text.clone(), item.detail.clone()))
+            .collect()
+    }
+
+    fn command_item(name: &str, line: &str) -> (OpenItem, String, String) {
+        let launch = Launch::Command { name: name.into() };
+        (OpenItem::Start(launch), name.into(), line.into())
+    }
+
+    fn has_a_command(menu: &[(OpenItem, String, String)]) -> bool {
+        menu.iter()
+            .any(|(item, ..)| matches!(item, OpenItem::Start(Launch::Command { .. })))
+    }
+
+    #[test]
+    fn the_commands_of_a_workspace_are_in_its_menu_after_the_clis() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["docs", "shop"]);
+        let mut config = Config::load(&app.paths.config_file()).unwrap();
+        let profile = crate::config::Profile::new(ToolId::Claude);
+        config.profiles.insert("work".into(), profile);
+        fs::write(app.paths.config_file(), toml::to_string(&config).unwrap()).unwrap();
+        let saved = [("test", "npm test -- --watch"), ("dev", "npm run dev")];
+        change_commands(&mut app, "shop", &[], &saved);
+
+        let menu = menu_of(&mut app, "shop");
+        let [.., profile, first, second, resume] = &menu[..] else {
+            panic!("{menu:?}");
+        };
+        assert_eq!(profile.1, "Claude Code · profile work");
+        assert_eq!(*first, command_item("dev", "npm run dev"));
+        assert_eq!(*second, command_item("test", "npm test -- --watch"));
+        assert_eq!(resume.0, OpenItem::Resume);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.tabs.is_empty(), "looking at them starts nothing");
+
+        // They are of one workspace: not of another, nor of just a directory.
+        assert!(!has_a_command(&menu_of(&mut app, "docs")));
+        let target = app.current_folder_target();
+        app.popup = Some(app.open_menu(target));
+        assert!(!has_a_command(&shown_menu(&app)));
+    }
+
+    #[test]
+    fn a_command_that_was_removed_meanwhile_says_so_and_starts_nothing() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["shop"]);
+        change_commands(&mut app, "shop", &[], &[("dev", "npm run dev")]);
+        assert!(has_a_command(&menu_of(&mut app, "shop")));
+        change_commands(&mut app, "shop", &["dev"], &[]);
+        press(&mut app, KeyCode::Up); // Resume…
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.popup.is_none() && app.tabs.is_empty());
+        let note = &app.note.as_ref().expect("a message").text;
+        assert!(note.contains("has no command \"dev\""), "{note}");
+    }
+
+    #[test]
+    fn a_command_with_an_escape_code_in_it_never_gets_into_the_menu() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["shop"]);
+        change_commands(&mut app, "shop", &[], &[("dev", "npm run dev")]);
+        let config = fs::read_to_string(app.paths.config_file()).unwrap();
+        let by_hand = config.replace("npm run dev", r"npm\u001b[2J run dev");
+        assert_ne!(by_hand, config);
+        fs::write(app.paths.config_file(), by_hand).unwrap();
+        app.reload();
+        let note = &app.note.as_ref().expect("a message").text;
+        assert!(note.contains("without control characters"), "{note}");
+        let menu = menu_of(&mut app, "shop");
+        assert!(menu.contains(&command_item("dev", "npm run dev")));
     }
 
     #[test]
@@ -2272,6 +2408,28 @@ mod tests {
         );
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.tabs[0].title(), "api: other");
+    }
+
+    #[test]
+    fn a_tab_with_a_command_is_named_after_it() {
+        let (_tmp, mut app, _rx) = app_with_workspaces(&["shop"]);
+        let target = app.workspace_target("shop").unwrap();
+        let session = Session::detached(app.term_size());
+        let launch = Launch::Command { name: "dev".into() };
+        app.add_tab(1, target, launch, session, Instant::now());
+        let title = |app: &mut App, title: &str| {
+            let title = format!("\x1b]0;{title}\x07").into_bytes();
+            app.handle(Msg::Output(1, title), Instant::now());
+            app.tabs[0].title()
+        };
+        assert_eq!(app.tabs[0].title(), "shop: dev");
+        // What Windows calls a program that sets no title: the shell's path.
+        let shell = r"C:\WINDOWS\system32\cmd.exe";
+        assert_eq!(title(&mut app, shell), "shop: dev");
+        // A title that says something wins, as in every other tab.
+        let busy = format!("{shell} - npm  run dev");
+        assert_eq!(title(&mut app, &busy), "shop: cmd - npm run dev");
+        assert_eq!(title(&mut app, "vite"), "shop: vite");
     }
 
     #[test]
