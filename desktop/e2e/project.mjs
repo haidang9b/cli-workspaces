@@ -84,7 +84,9 @@ export async function withProject({ files, repo = true, uncommitted = {}, shell 
       // Not only the banner above it, which comes first.
       await window.waitFor('the shell prompt', () => /[>$#%]$/.test(window.cliws.tabs()[0]?.screen.trim() ?? ''));
     } else {
+      await window.waitFor('the menu', () => document.querySelector('.menu-item'));
       await window.press('Escape');
+      await window.waitFor('the menu to close', () => !document.querySelector('.menu'));
     }
     await check(window, project);
   } finally {

@@ -174,7 +174,7 @@ class Window {
         const node = [...document.querySelectorAll(selector)].find(
           (n) => n.textContent.includes(text) && n.getClientRects().length > 0,
         );
-        if (!node) return null;
+        if (!node || node.disabled) return null; // nobody clicks a dimmed button
         node.scrollIntoView({ block: 'nearest' });
         const box = node.getBoundingClientRect();
         const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -199,6 +199,11 @@ class Window {
       if (now.x === at.x && now.y === at.y) return at;
       at = now;
     }
+  }
+
+  /** Point at it, for what only shows under the pointer. */
+  async hover(selector, text = '') {
+    await this.#aim([selector, text], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
   }
 
   /**

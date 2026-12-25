@@ -7,26 +7,41 @@
 //!
 //! The submodules are the window's review panel, all through [`Git`]:
 //! `changes` (what changed, uncommitted or since a base branch), `diff` (one
-//! file's lines), `history` (commits and their graph), `actions` (stage,
-//! discard, commit, push, pull: only when the user clicks) and `worktree`; and
-//! for its Files view, `file` (a file as committed, blame, what's ignored).
+//! file's lines), `history` (commits and their graph) and `worktree`; `file`
+//! (a file as committed, blame, what's ignored) is for its Files view. These
+//! change something, and only when the user clicks: `actions` (stage, discard,
+//! commit, push, pull, undo), `partial` (the same for some lines), `branches`,
+//! `stash`, `operation` (merge, rebase, cherry-pick, revert), `conflicts` and
+//! `remotes` (and tags).
 
 mod actions;
+mod branches;
 mod changes;
+mod conflicts;
 mod diff;
 mod file;
 mod history;
+mod operation;
+mod partial;
+mod remotes;
 mod run;
+mod stash;
 #[cfg(test)]
 pub(crate) mod testing;
 mod worktree;
 
-pub use actions::Committed;
+pub use actions::{CommitOptions, Committed, Pulled};
+pub use branches::{Branch, Branches, Carry, Switched, Target};
 pub use changes::{Bases, ChangeKind, Changes, FileChange};
+pub use conflicts::Keep;
 pub use diff::{FileDiff, Hunk, Line, LineKind, Source};
 pub use file::Blame;
 pub use history::{CommitDetail, CommitRow, Edge, GraphRow, History, Ref, RefKind};
+pub use operation::{Operation, OperationKind, Outcome, Step};
+pub use partial::{Part, PartAction};
+pub use remotes::{Pushed, Remote};
 pub use run::{Git, GitError, scrub};
+pub use stash::{Stash, StashFiles, StashWhat};
 pub use worktree::{NewWorktree, Worktree, Worktrees};
 
 use std::fmt;

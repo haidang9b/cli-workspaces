@@ -69,6 +69,8 @@ pub(super) fn refuse<T>(why: impl Into<String>) -> Result<T> {
 pub struct Git {
     bin: PathBuf,
     root: PathBuf,
+    /// Where git keeps this worktree's own state. `None` for [`Git::new`].
+    git_dir: Option<PathBuf>,
 }
 
 /// What one call printed.
@@ -100,7 +102,11 @@ impl Output {
 
 impl Git {
     pub(super) fn new(bin: PathBuf, root: PathBuf) -> Self {
-        Self { bin, root }
+        Self {
+            bin,
+            root,
+            git_dir: None,
+        }
     }
 
     /// The repository containing `dir`.
@@ -108,19 +114,27 @@ impl Git {
         let here = Self {
             bin: bin.to_owned(),
             root: dir.to_owned(),
+            git_dir: None,
         };
-        let top = here
-            .read(&["rev-parse", "--show-toplevel"])
+        let answer = here
+            .read(&["rev-parse", "--show-toplevel", "--absolute-git-dir"])
             .map_err(|err| match err {
                 GitError::Failed(_) => GitError::NotARepo(dir.to_owned()),
                 other => other,
             })?;
-        let root = PathBuf::from(top.text().trim_end_matches(['\r', '\n']));
+        let answer = answer.text();
+        let mut lines = answer.lines();
+        let root = PathBuf::from(lines.next().unwrap_or_default());
+        let git_dir = lines.next().map(PathBuf::from);
         let root = root
             .canonicalize()
             .map(paths::strip_verbatim)
             .unwrap_or(root);
-        Ok(Self { root, ..here })
+        Ok(Self {
+            root,
+            git_dir,
+            ..here
+        })
     }
 
     /// The repository's top folder. Paths from git are relative to it.
@@ -130,6 +144,10 @@ impl Git {
 
     pub(super) fn bin(&self) -> &Path {
         &self.bin
+    }
+
+    pub(super) fn git_dir(&self) -> Option<&Path> {
+        self.git_dir.as_deref()
     }
 
     fn command(&self) -> Command {
@@ -170,11 +188,23 @@ impl Git {
     /// A command that changes something, exactly as if typed in a terminal:
     /// the user's hooks and settings apply. `stdin` is what it reads.
     pub(super) fn write(&self, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Output> {
+        self.attempt(args, stdin)?.into_result()
+    }
+
+    /// Like [`write`](Self::write), for when it matters why git refused.
+    pub(super) fn attempt(&self, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Ended> {
         let mut command = self.command();
-        // Fail instead of waiting for an answer nobody can give: there's no terminal here.
-        // Credential managers with their own window still work.
-        command.env("GIT_TERMINAL_PROMPT", "0").args(args);
-        run(command, stdin, WRITE_TIMEOUT)
+        command
+            // Fail instead of waiting for an answer nobody can give: there's no terminal here.
+            // Credential managers with their own window still work.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            // Nor for an editor: `:` is git's name for "keep the message as it is".
+            .env("GIT_EDITOR", ":")
+            .env("GIT_SEQUENCE_EDITOR", ":")
+            // Some answers can only be told apart by their text.
+            .env("LANGUAGE", "en")
+            .args(args);
+        finish(command, stdin, WRITE_TIMEOUT)
     }
 
     /// A command that changes the index or files for exactly `paths`. They go
@@ -264,16 +294,16 @@ fn stop(child: &mut Child) {
 }
 
 /// How a call ended.
-struct Ended {
+pub(super) struct Ended {
     output: Output,
     /// `None` when we stopped it, because it printed more than we keep.
     code: Option<i32>,
     /// What it printed on stderr.
-    errors: String,
+    pub errors: String,
 }
 
 impl Ended {
-    fn into_result(self) -> Result<Output> {
+    pub fn into_result(self) -> Result<Output> {
         if self.output.truncated || self.code == Some(0) {
             return Ok(self.output);
         }

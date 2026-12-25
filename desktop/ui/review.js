@@ -7,21 +7,25 @@
 // - It never writes to a session. "Copy review" puts your comments on the
 //   clipboard; pasting them into a CLI is up to you.
 // - git runs only through the backend, and what changes something (stage,
-//   discard, commit, push, pull, worktrees) only when its button is clicked.
+//   discard, commit, push, pull, worktrees, and all of gitmenu.js) only when
+//   its button is clicked.
 // - Paths, code, commit messages and git's errors are untrusted text.
 
 import { CommentStore, placeText, reviewText } from './comments.js';
 import { DiffView } from './diffview.js';
 import { confirmDialog, showMenu, worktreeDialog } from './dialogs.js';
 import { createFiles } from './files.js';
+import { createGitMenu } from './gitmenu.js';
 import { HistoryView } from './history.js';
 import { icon } from './icons.js';
 import { button, el, fileRow, listKeys, plural, steady } from './reviewparts.js';
+import { StashList } from './stashes.js';
 import { copyText } from './terminals.js';
 
 const STORAGE = { width: 'cliws.reviewWidth', open: 'cliws.reviewOpen', view: 'cliws.reviewView' };
 const MIN_WIDTH = 340; // px
 const LISTED = 8; // files named in the discard question
+const NOTHING_STAGED = 'Nothing is staged';
 
 const SECTIONS = [
   { id: 'conflicted', title: 'Conflicts', source: 'conflicted' },
@@ -52,6 +56,7 @@ function errorText(err) {
  *   sessionsIn(dir)              how many tabs are open in a folder
  *   workspacesChanged()          the workspace list changed
  *   gitChanged()                 git's status changed
+ *   branchAt()                   the branch in the status bar, to open a menu at
  *   opened(view)                 the view on show, or null when the panel closed
  */
 export function createReview({ root, api, host, fontSize }) {
@@ -114,8 +119,25 @@ export function createReview({ root, api, host, fontSize }) {
   errorBox.hidden = true;
   const errorLine = el('div', 'review-error-text');
   errorBox.append(errorLine, button('icon-button', '×', 'Close', () => showError(null)));
-  const nothing = el('p', 'review-empty review-none');
+  const nothing = el('div', 'review-empty review-none');
   nothing.hidden = true;
+  const nothingText = el('p', null);
+  const initButton = button('', 'Make it a repository…', 'Runs git init in this folder', () => initRepository());
+  nothing.append(nothingText, initButton);
+
+  // What is checked out, and what git is in the middle of: over every view of the repository.
+  const branchName = el('span', 'branch-name');
+  const branchButton = button('branch-button', null, 'Switch to another branch, or make one', () => menu.checkout().catch(fail));
+  branchButton.append(icon('branch', 'git-icon'), branchName, icon('chevron', 'git-icon branch-chevron'));
+  const moreButton = iconButton('more', 'Branches, stash, merge, tags, remotes', () => menu.openMenu(moreButton).catch(fail));
+  const repoBar = el('div', 'repo-bar');
+  repoBar.append(branchButton, el('span', 'spacer'), moreButton);
+  const operationText = el('div', 'operation-text');
+  const abortButton = button('', 'Abort…', 'Go back to how it was before', () => step('abort'));
+  const skipButton = button('', 'Skip', 'Leave out the commit it stopped at', () => step('skip'));
+  const continueButton = button('primary', 'Continue', null, () => step('continue'));
+  const operationBox = el('div', 'operation');
+  operationBox.append(operationText, abortButton, skipButton, continueButton);
 
   // ---- Changes
 
@@ -153,13 +175,17 @@ export function createReview({ root, api, host, fontSize }) {
     }
   });
   const commitButton = button('primary', 'Commit', null, () => commit());
-  const pullButton = button('', 'Pull', null, () => act('Pulling', (dir) => api.gitPull(dir), 'Up to date with the remote.'));
-  const pushButton = button('', 'Push', null, () => act('Pushing', (dir) => api.gitPush(dir), 'Pushed.'));
+  const commitMore = iconButton('chevron', 'More ways to commit', () => menu.openCommitMenu(commitMore).catch(fail));
+  commitMore.classList.add('commit-more-button');
+  const pullButton = button('', 'Pull', null, () => menu.pull().catch(fail));
+  const pushButton = button('', 'Push', null, () => menu.push().catch(fail));
   const fetchButton = button('', 'Fetch', 'Ask the remote what is new, without changing your branch', () =>
     act('Fetching', (dir) => api.gitFetch(dir), 'Fetched.'),
   );
   const commitRow = el('div', 'commit-actions');
-  commitRow.append(commitButton, el('span', 'spacer'), fetchButton, pullButton, pushButton);
+  const commitButtons = el('span', 'commit-split');
+  commitButtons.append(commitButton, commitMore);
+  commitRow.append(commitButtons, el('span', 'spacer'), fetchButton, pullButton, pushButton);
   const commitBox = el('div', 'commit-box');
   commitBox.append(message, commitRow);
 
@@ -169,6 +195,8 @@ export function createReview({ root, api, host, fontSize }) {
   files.setAttribute('aria-label', 'Changed files');
   files.addEventListener('click', (event) => {
     if (!(event.target instanceof Element) || event.target.closest('button')) return;
+    const stash = event.target.closest('.stash-row');
+    if (stash) openStash(stash.dataset.id);
     const row = event.target.closest('.file-row');
     if (row) openFile(row.dataset.section, row.dataset.path);
   });
@@ -204,6 +232,39 @@ export function createReview({ root, api, host, fontSize }) {
       showError,
       copy,
       onComments: commentsChanged,
+      commitMenu: (commit, anchor) => menu.commitMenu(commit, anchor),
+    },
+  });
+
+  // ---- branches, stash and the rest
+
+  const stashes = new StashList(api);
+  const menu = createGitMenu({
+    api,
+    host: {
+      dir: () => state.dir,
+      changes: () => state.changes,
+      stashes: () => stashes.list,
+      run,
+      failed: fail,
+      message: host.message,
+      caughtUp: () => caughtUp,
+      showChanges() {
+        recall().compare = 'work';
+        state.listKey = null;
+        setView('changes');
+        toggle(true);
+      },
+      // The branch button isn't there when the list was opened from the status bar.
+      openMenu: (dir) => host.openMenu(dir, state.open && !repoBar.hidden ? branchButton : host.branchAt()),
+      canCommit,
+      commit,
+      giveMessage(text) {
+        if (message.value.trim()) return;
+        recall().message = text;
+        message.value = text;
+        paintCommitBox();
+      },
     },
   });
 
@@ -260,7 +321,7 @@ export function createReview({ root, api, host, fontSize }) {
   notes.hidden = true;
 
   const views = { files: filesView.element, changes: changesView, history: history.element, worktrees: worktreesView };
-  root.append(divider, head, errorBox, nothing, ...Object.values(views), notes);
+  root.append(divider, head, errorBox, repoBar, operationBox, nothing, ...Object.values(views), notes);
 
   // -------------------------------------------------------------------------
   // Opening, closing, size
@@ -383,13 +444,50 @@ export function createReview({ root, api, host, fontSize }) {
       tab.setAttribute('aria-pressed', String(name === state.view));
       views[name].hidden = name !== state.view || !nothing.hidden;
     }
+    paintRepo();
+  }
+
+  /** The branch button, and what git is in the middle of. */
+  function paintRepo() {
+    const { changes } = state;
+    const shown = changes !== null && nothing.hidden && state.view !== 'files';
+    repoBar.hidden = !shown;
+    for (const node of [branchButton, moreButton]) node.disabled = Boolean(state.acting);
+    const operation = shown ? changes.operation : null;
+    operationBox.hidden = !operation;
+    if (!shown) return;
+    branchName.textContent = changes.branch ?? (changes.commit ? `at ${changes.commit}, on no branch` : 'no commits yet');
+    if (!operation) return;
+    const { kind, what, branch, step: at, total } = operation;
+    const conflicts = changes.conflicted.length;
+    const names = { merge: 'Merging', rebase: 'Rebasing', cherryPick: 'Cherry-picking', revert: 'Reverting', applyMail: 'Applying patches' };
+    const doing = [names[kind], kind === 'rebase' && branch, total ? `(${at} of ${total})` : ''].filter(Boolean).join(' ');
+    const left = kind === 'applyMail' ? 'Finish it in a terminal.' : conflicts ? `${plural(conflicts, 'file')} with conflicts.` : 'No conflicts left.';
+    operationText.replaceChildren(el('strong', null, doing), el('span', 'operation-what', what), el('span', null, left));
+    operationText.title = what;
+    for (const node of [abortButton, skipButton, continueButton]) node.hidden = kind === 'applyMail';
+    skipButton.hidden ||= kind === 'merge';
+    for (const node of [abortButton, skipButton]) node.disabled = Boolean(state.acting);
+    continueButton.disabled = Boolean(state.acting) || conflicts > 0;
+    continueButton.title = conflicts ? 'Settle the conflicts and stage those files first' : 'Go on, with git’s own commit message';
   }
 
   function showNothing(text) {
-    nothing.textContent = text ?? '';
+    nothingText.textContent = text ?? '';
     nothing.hidden = !text;
+    // The backend's own words (GitError::NotARepo).
+    initButton.hidden = !text?.includes("isn't in a git repository");
     paintViews();
     paintNotes();
+  }
+
+  /** Show an error from a git action; the panel may be closed. */
+  function fail(err) {
+    if (!state.open) {
+      setView(state.reviewView);
+      toggle(true);
+    }
+    showError(err);
   }
 
   function showError(err) {
@@ -405,6 +503,7 @@ export function createReview({ root, api, host, fontSize }) {
     if (dir === state.dir) return;
     state.dir = dir;
     Object.assign(state, { changes: null, since: null, bases: null, worktrees: null, listKey: null, diffKey: null });
+    stashes.clear();
     history.setDir(dir);
     filesView.setDir(dir);
     diff.clear('');
@@ -464,6 +563,8 @@ export function createReview({ root, api, host, fontSize }) {
     try {
       const changes = await api.gitChanges(dir);
       if (!current()) return;
+      // The list to compare with leaves out the branch that is checked out.
+      if (state.changes?.branch !== changes.branch) state.bases = null;
       state.changes = changes;
       showNothing(null);
       paintCount();
@@ -483,11 +584,10 @@ export function createReview({ root, api, host, fontSize }) {
   }
 
   async function loadChanges(dir) {
-    if (!state.bases) {
-      const bases = await api.gitBases(dir);
-      if (dir !== state.dir) return;
-      state.bases = bases;
-    }
+    const current = () => dir === state.dir;
+    const [bases] = await Promise.all([state.bases ?? api.gitBases(dir), stashes.load(dir, current)]);
+    if (!current()) return;
+    state.bases = bases;
     const own = recall();
     // The branch it was compared with may be gone.
     if (own.compare === 'branch' && !state.bases.all.includes(own.base)) own.compare = 'work';
@@ -497,7 +597,7 @@ export function createReview({ root, api, host, fontSize }) {
       state.since = since;
     }
     renderCompare();
-    const key = JSON.stringify([own.compare, own.base, own.compare === 'work' ? state.changes : state.since]);
+    const key = JSON.stringify([own.compare, own.base, own.compare === 'work' ? [state.changes, stashes.key()] : state.since]);
     if (key !== state.listKey) {
       state.listKey = key;
       for (const { section, file } of listed()) if (state.carry?.has(file.path)) look(section, file);
@@ -528,6 +628,7 @@ export function createReview({ root, api, host, fontSize }) {
 
   /** Why a file deserves a look, or null. */
   function freshness(section, file) {
+    if (section === 'stash') return null; // that isn't news
     const stamp = lookedAt().get(`${section === 'staged' ? 'staged' : 'disk'}:${file.path}`);
     if (stamp === file.stamp) return null;
     return stamp === undefined ? "You haven't looked at this yet" : 'Changed since you last looked at it';
@@ -555,7 +656,8 @@ export function createReview({ root, api, host, fontSize }) {
   function renderList() {
     const own = recall();
     const all = listed();
-    if (!all.some(({ section, file }) => section === own.section && file.path === own.path)) {
+    const known = own.compare === 'work' ? [...all, ...stashes.entries()] : all;
+    if (!known.some(({ section, file }) => section === own.section && file.path === own.path)) {
       // The file moved to another section (it was staged, say), or it's gone: start with what isn't staged yet.
       const next = all.find(({ file }) => file.path === own.path) ?? all.find(({ section }) => section === 'unstaged') ?? all[0];
       if (!diff.editing) Object.assign(own, { section: next?.section ?? null, path: next?.file.path ?? null });
@@ -563,7 +665,7 @@ export function createReview({ root, api, host, fontSize }) {
     renderRows();
     // Comparing the branch, there's nothing to commit, but you may want to push it.
     message.hidden = own.compare === 'branch';
-    commitButton.hidden = own.compare === 'branch';
+    commitButtons.hidden = own.compare === 'branch';
 
     const paths = new Set(all.map(({ file }) => file.path));
     const fresh = all.filter(({ section, file }) => freshness(section, file)).length;
@@ -591,9 +693,35 @@ export function createReview({ root, api, host, fontSize }) {
     } else if (own.compare === 'work' && state.changes.truncated) {
       nodes.push(el('p', 'diff-note', 'There are more changed files than fit here. Is something missing from .gitignore?'));
     }
+    if (own.compare === 'work') nodes.push(...stashes.nodes({ selected: own, actions: stashActions }));
     files.replaceChildren(...nodes);
     files.scrollTop = top;
   });
+
+  function stashActions(stash) {
+    return [
+      iconButton('apply', 'Apply: bring the changes back and keep the stash', () => menu.unstash(stash, false).catch(fail)),
+      iconButton('pop', 'Pop: bring the changes back and drop the stash', () => menu.unstash(stash, true).catch(fail)),
+      iconButton('trash', 'Drop: throw the stash away…', () => menu.dropStashes([stash]).catch(fail)),
+    ];
+  }
+
+  /** List the files of a stash and show the first, or close it. */
+  async function openStash(id) {
+    const { dir } = state;
+    const own = recall();
+    try {
+      const opening = stashes.toggle(dir, id);
+      renderList();
+      const first = await opening;
+      if (dir !== state.dir) return;
+      if (first && !diff.editing) Object.assign(own, { section: first.section, path: first.file.path });
+      renderList();
+      await showDiff();
+    } catch (err) {
+      fail(err);
+    }
+  }
 
   function rowFor({ section, file }) {
     const own = recall();
@@ -608,7 +736,10 @@ export function createReview({ root, api, host, fontSize }) {
       add('undo', file.kind === 'untracked' ? 'Delete this new file…' : 'Discard its changes…', () => discard([file]));
       add('plus', 'Stage', () => moveFiles(api.gitStage, [file]));
     }
-    if (section === 'conflicted') add('plus', 'Stage: marks the conflicts as resolved', () => moveFiles(api.gitStage, [file]));
+    if (section === 'conflicted') {
+      add('more', 'Take one side for the whole file', (event) => conflictMenu(file, event.currentTarget));
+      add('plus', 'Stage: marks the conflicts as resolved', () => stageSettled(file));
+    }
     const row = fileRow(file, {
       selected: section === own.section && file.path === own.path,
       comments: store.forFile(repoRoot(), 'work', file.path).length,
@@ -652,7 +783,7 @@ export function createReview({ root, api, host, fontSize }) {
   async function showDiff() {
     const { dir } = state;
     const own = recall();
-    const entry = listed().find(({ section, file }) => section === own.section && file.path === own.path);
+    const entry = [...listed(), ...stashes.entries()].find(({ section, file }) => section === own.section && file.path === own.path);
     if (!entry) {
       if (diff.editing) return;
       state.diffKey = null;
@@ -670,13 +801,52 @@ export function createReview({ root, api, host, fontSize }) {
       const keepScroll = state.diffKey?.same === same;
       state.diffKey = { key, same };
       paintDiffHead(file);
-      diff.show({ root: repoRoot(), scope: 'work', path: file.path, diff: answer }, { keepScroll });
+      const shown = { root: repoRoot(), scope: source.kind === 'commit' ? source.id : 'work', path: file.path, diff: answer };
+      diff.show({ ...shown, ...diffActions(section, file, answer) }, { keepScroll });
     }
     // Seen only when it really was on screen.
     if (document.hasFocus() && !document.hidden && freshness(section, file)) {
       look(section, file);
       renderList();
     }
+  }
+
+  /** What can be done with parts of the diff: see DiffView.show. */
+  function diffActions(section, file, { truncated, key }) {
+    if (section === 'conflicted') {
+      return {
+        onConflict: (line, keep) =>
+          run('Settling', (dir) => api.gitSettleConflict(dir, file.path, line, keep, file.stamp), {
+            files: true,
+            done: () => null,
+          }),
+      };
+    }
+    // New, deleted and renamed files are staged as a whole.
+    if (file.kind !== 'modified' || truncated || !key) return {};
+    const stage = { action: 'stage', label: 'Stage', title: 'Stage' };
+    const discard = { action: 'discard', label: 'Discard…', title: 'Throw away' };
+    const unstage = { action: 'unstage', label: 'Unstage', title: 'Unstage' };
+    const parts = { unstaged: [discard, stage], staged: [unstage] }[section] ?? [];
+    return { parts, onPart: (action, part) => applyPart(section, file, action, part).catch(fail) };
+  }
+
+  /** Stage, unstage or discard a block of changes or some lines. */
+  async function applyPart(section, file, action, part) {
+    if (action === 'discard') {
+      const ok = await confirmDialog({
+        title: 'Discard these changes?',
+        message: `The chosen changes in ${file.path} are thrown away. This can't be undone.`,
+        confirmLabel: 'Discard',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    // Looked at stays looked at, on both sides.
+    if (!freshness(section, file)) state.carry = new Set([file.path]);
+    const names = { stage: 'Staging', unstage: 'Unstaging', discard: 'Discarding' };
+    await run(names[action], (dir) => api.gitApplyPart(dir, file.path, part, action), { files: action === 'discard' });
+    state.carry = null;
   }
 
   function paintDiffHead(file) {
@@ -688,29 +858,130 @@ export function createReview({ root, api, host, fontSize }) {
   // -------------------------------------------------------------------------
   // git actions
 
-  /** Run something the user clicked. Only one at a time; errors stay until closed. */
-  async function act(what, action, done) {
-    if (state.acting || !state.dir) return false;
+  /**
+   * Done when the panel shows what the last git action did. In a big repository that takes a moment.
+   * A click meanwhile counts, so what goes by `state.changes` waits for this first.
+   */
+  let caughtUp = Promise.resolve();
+
+  /**
+   * Run something the user clicked, and resolve to its answer, or to undefined when it failed.
+   * Only one at a time; errors stay until closed.
+   *   what: 'Pushing', for the buttons; null for something that only reads
+   *   done: text for the status bar, or a function that makes it from the answer
+   *   files: git changes files, so what is open in Files is saved first
+   *   strict: throw the error instead of showing it
+   */
+  async function run(what, action, { done = null, files: changesFiles = false, strict = false } = {}) {
     const { dir } = state;
-    state.acting = what;
-    showError(null);
-    paintCommitBox();
-    let ok = false;
+    if (!dir) return undefined;
+    if (what && state.acting) {
+      const busy = `git is still busy (${state.acting.toLowerCase()}).`;
+      if (strict) throw new Error(busy);
+      host.message(busy, 'warn');
+      return undefined;
+    }
+    if (what) {
+      state.acting = what;
+      showError(null);
+      paintCommitBox();
+      paintRepo();
+    }
+    let answer;
+    let failure = null;
     try {
-      const result = await action(dir);
-      ok = true;
-      const text = typeof done === 'function' ? done(result) : done;
+      if (changesFiles && (await filesView.flush())) {
+        throw new Error("A document that is open in Files couldn't be saved, so git wasn't started. Look at it there first.");
+      }
+      answer = (await action(dir)) ?? null;
+      const text = typeof done === 'function' ? done(answer) : done;
       if (text) host.message(text, 'good');
     } catch (err) {
-      if (dir === state.dir) showError(err);
-      else host.message(errorText(err), 'bad');
-    } finally {
+      failure = { err };
+    }
+    if (what) {
       state.acting = null;
       paintCommitBox();
+      paintRepo();
     }
-    await refresh();
-    host.gitChanged();
-    return ok;
+    if (failure && !strict) {
+      if (dir === state.dir) fail(failure.err);
+      else host.message(errorText(failure.err), 'bad');
+    }
+    if (what) {
+      host.gitChanged();
+      caughtUp = refresh();
+      await caughtUp;
+    }
+    if (failure && strict) throw failure.err;
+    return failure ? undefined : answer;
+  }
+
+  /** The same, for when only whether it worked matters. */
+  const act = async (what, action, done, options) => (await run(what, action, { done, ...options })) !== undefined;
+
+  /** Go on with the merge or rebase that isn't finished, skip a commit, or end it. */
+  async function step(next) {
+    await caughtUp;
+    const operation = state.changes?.operation;
+    if (!operation) return;
+    if (next === 'abort') {
+      const ok = await confirmDialog({
+        title: 'Go back to before it started?',
+        message: 'What you did to settle conflicts is thrown away, and everything is as it was before.',
+        confirmLabel: 'Abort it',
+        cancelLabel: 'Keep going',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const outcome = await run('Continuing', (dir) => api.gitStep(dir, operation.kind, next), { files: true });
+    if (!outcome) return;
+    if (outcome.conflicts) host.message('It stopped at the next conflicts.', 'warn');
+    else host.message(next === 'abort' ? 'Everything is as it was before.' : 'Done.', 'good');
+  }
+
+  async function stageSettled(file) {
+    await caughtUp;
+    if (state.changes.unsettled.includes(file.path)) {
+      const ok = await confirmDialog({
+        title: 'Stage it with its conflicts?',
+        message: `${file.path} still has conflict markers (<<<<<<<). Staging it says that the conflicts are resolved.`,
+        confirmLabel: 'Stage anyway',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await moveFiles(api.gitStage, [file]);
+  }
+
+  async function conflictMenu(file, anchor) {
+    const keep = await showMenu({
+      anchor,
+      title: file.path.split('/').pop(),
+      items: [
+        { label: 'Accept all current…', detail: 'the version that was here', value: 'current' },
+        { label: 'Accept all incoming…', detail: 'the version brought in', value: 'incoming' },
+      ],
+    });
+    if (!keep) return;
+    const ok = await confirmDialog({
+      title: `Take the ${keep} version of the whole file?`,
+      message: `Everything in ${file.path} is replaced by it, also what you changed there by hand. If that side deleted the file, it is deleted.`,
+      confirmLabel: `Accept ${keep}`,
+      danger: true,
+    });
+    if (ok) await act('Settling', (dir) => api.gitSettleFile(dir, file.path, keep), `Settled ${file.path}.`, { files: true });
+  }
+
+  async function initRepository() {
+    const { dir } = state;
+    const ok = await confirmDialog({
+      title: 'Make this folder a repository?',
+      message: `git starts keeping track of what is in\n${dir}`,
+      confirmLabel: 'Make it one',
+    });
+    if (ok) await act('Starting', (at) => api.gitInit(at), 'This folder is a git repository now.');
   }
 
   /** Stage or unstage. What the user has looked at stays looked at on the other side. */
@@ -746,37 +1017,46 @@ export function createReview({ root, api, host, fontSize }) {
     });
     if (!ok) return;
     const paths = list.map((file) => file.path);
-    await act('Discarding', (dir) => api.gitDiscard(dir, paths), `Discarded changes in ${plural(list.length, 'file')}.`);
+    await act('Discarding', (dir) => api.gitDiscard(dir, paths), `Discarded changes in ${plural(list.length, 'file')}.`, { files: true });
   }
 
-  async function commit() {
-    if (commitButton.disabled) return;
+  /** Why the message in the box can't be committed with `options` (see api.gitCommit), or null. */
+  function canCommit({ all = false } = {}) {
+    const { changes, acting } = state;
+    if (!changes || acting) return 'git is busy';
+    if (changes.conflicted.length) return 'Resolve the conflicts first';
+    if (all && !changes.staged.length && !changes.unstaged.some((file) => file.kind !== 'repository')) return 'Nothing changed';
+    if (!all && !changes.staged.length) return NOTHING_STAGED;
+    return message.value.trim() ? null : 'Write a commit message first';
+  }
+
+  /** `then`: what to do once it's committed. */
+  async function commit(options = {}, then = null) {
+    await caughtUp;
+    if (canCommit(options) !== null) return;
     const own = recall();
-    const ok = await act('Committing', (dir) => api.gitCommit(dir, message.value), ({ id, subject }) => `Committed ${id}: ${subject}`);
+    const ok = await act('Committing', (dir) => api.gitCommit(dir, message.value, options), ({ id, subject }) => `Committed ${id}: ${subject}`, {
+      files: Boolean(options.all),
+    });
     if (!ok) return;
     own.message = '';
     if (recall() === own) message.value = '';
     paintCommitBox();
+    await then?.();
   }
 
   function paintCommitBox() {
     const { changes, acting } = state;
     const staged = changes?.staged.length ?? 0;
-    const conflicts = changes?.conflicted.length ?? 0;
-    const text = message.value.trim();
+    const why = canCommit();
     commitButton.textContent = acting === 'Committing' ? 'Committing…' : staged ? `Commit ${plural(staged, 'file')}` : 'Commit';
-    commitButton.disabled = Boolean(acting) || !staged || !text || conflicts > 0;
-    commitButton.title = conflicts
-      ? 'Resolve the conflicts first'
-      : !staged
-        ? 'Stage the files to commit first, with + in the list'
-        : text
-          ? 'Commit the staged files (Ctrl+Enter)'
-          : 'Write a commit message first';
+    commitButton.disabled = why !== null;
+    commitButton.title = why === NOTHING_STAGED ? 'Stage the files to commit first, with + in the list' : why ?? 'Commit the staged files (Ctrl+Enter)';
+    commitMore.disabled = Boolean(acting) || !changes;
     pullButton.textContent = acting === 'Pulling' ? 'Pulling…' : changes?.behind ? `Pull ${changes.behind}↓` : 'Pull';
     pullButton.disabled = Boolean(acting) || !changes?.hasUpstream;
     pullButton.title = changes?.hasUpstream
-      ? 'Get new commits from the remote. Your branch only moves forward: nothing is merged or rebased.'
+      ? 'Get new commits from the remote. If both sides have new ones, you choose how to bring them together.'
       : "This branch isn't on the remote yet";
     pushButton.textContent =
       acting === 'Pushing' ? 'Pushing…' : changes?.ahead ? `Push ${changes.ahead}↑` : changes && !changes.hasUpstream ? 'Push branch' : 'Push';
@@ -985,6 +1265,8 @@ export function createReview({ root, api, host, fontSize }) {
     },
     setDir,
     refresh,
+    /** The list of branches to switch to. It works while the panel is closed. */
+    checkout: () => menu.checkout().catch(fail),
     /** Open it if it was open when the window closed. */
     restore() {
       const view = saved(STORAGE.view);

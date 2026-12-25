@@ -1,11 +1,12 @@
 //! One file's changes, line by line.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::run::{Git, GitError, Result, refuse};
+use super::run::{Git, GitError, Output, Result, refuse};
 
 /// Most lines shown of one file. Longer diffs are cut, and say so.
 const MAX_LINES: usize = 5000;
@@ -71,6 +72,8 @@ pub struct FileDiff {
     pub truncated: bool,
     /// What changed besides the lines: `File mode 100644 → 100755`.
     pub notes: Vec<String>,
+    /// Stands for exactly these changes. Empty for a file that isn't tracked.
+    pub key: String,
 }
 
 impl Git {
@@ -81,10 +84,27 @@ impl Git {
         path: &str,
         old_path: Option<&str>,
     ) -> Result<FileDiff> {
+        if *source == Source::Untracked {
+            return self.whole_file(path);
+        }
+        let output = self.raw_diff(source, path, old_path)?;
+        let mut diff = parse_diff(&output.text());
+        diff.truncated |= output.truncated;
+        diff.key = diff_key(&output);
+        Ok(diff)
+    }
+
+    /// The same as git prints it.
+    pub(super) fn raw_diff(
+        &self,
+        source: &Source,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<Output> {
         let from;
         let id;
         let mut args = match source {
-            Source::Untracked => return self.whole_file(path),
+            Source::Untracked => return refuse(format!("{path} isn't tracked by git yet")),
             Source::Unstaged => vec!["diff"],
             Source::Staged => vec!["diff", "--cached"],
             Source::Conflicted => vec!["diff", "--ours"],
@@ -105,14 +125,14 @@ impl Git {
             "--no-textconv",
             "--no-relative",
             "--submodule=short",
+            // Whatever the settings say: `git apply` wants these.
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "--",
         ]);
         args.push(path);
         args.extend(old_path);
-        let output = self.read(&args)?;
-        let mut diff = parse_diff(&output.text());
-        diff.truncated |= output.truncated;
-        Ok(diff)
+        self.read(&args)
     }
 
     /// The `diff-tree` command for what a commit changed, against its first
@@ -160,6 +180,12 @@ impl Git {
         diff.truncated |= meta.len() > MAX_BYTES;
         Ok(diff)
     }
+}
+
+pub(super) fn diff_key(output: &Output) -> String {
+    let mut hasher = DefaultHasher::new();
+    (&output.stdout, output.truncated).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 pub(super) fn is_commit_id(id: &str) -> bool {
@@ -223,7 +249,7 @@ fn added_file(bytes: &[u8]) -> FileDiff {
 }
 
 /// `@@ -12,7 +12,9 @@ fn main() {` -> (12, 7, 12, 9, "fn main() {")
-fn parse_hunk_header(text: &str) -> Option<(u32, u32, u32, u32, &str)> {
+pub(super) fn parse_hunk_header(text: &str) -> Option<(u32, u32, u32, u32, &str)> {
     let (ranges, heading) = text.strip_prefix("@@ -")?.split_once(" @@")?;
     let (old, new) = ranges.split_once(" +")?;
     let range = |text: &str| -> Option<(u32, u32)> {

@@ -12,7 +12,7 @@ Guidance for Claude Code when working in this repository.
    Tabs show which session is waiting for input, and are named after what their program says it's doing (the
    terminal title it sets, OSC 0/2, tidied by `tidy_title` / `tidyTitle`) unless the user renamed the tab or pane.
    **Files** (done, desktop window only; `Ctrl+Shift+E`): the active tab's directory as a tree, and the files opened from it: an editor (Monaco) that saves by itself and never over a change it hasn't seen, and viewers for Markdown (edited block by block), CSV, images, PDF, sound, video, HTML, notebooks and Mermaid. It never runs a file, goes online or writes to a session.
-   **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session.
+   **Review panel** (done, desktop window only; `Ctrl+Shift+G`): what changed in the active tab's repository, next to the terminal. Three views: **Changes** (staged / unstaged, or the whole branch since a base; diffs; comments on lines; stage, discard, commit, push, pull), **History** (commit graph, one commit's changes) and **Worktrees** (make one as a workspace, open, remove). It refreshes by itself and marks files that changed since the user looked. **Copy review** puts the comments on the clipboard; the user pastes them. It never sends anything to a session. The branch in the status bar and the panel's **⋯** menu switch, make, merge and rebase branches, stash, tag, and settle conflicts.
 2. **Workspaces** (done): named, saved folders with an icon and a color, listed most recently used first, each showing the git repository it belongs to and its branch. Workspaces can be grouped in **folders** (`work/`, `learning/`, nested like `work/clients`): virtual, config-only groups, like bookmark folders, never folders on disk. Each folder may have a color (inherited by the folders inside it, else `[appearance] folder_color`). The CLI (`cliws folder ...`, `ws ... --folder`), the TUI and the window share one tree. Several workspaces can point at the same folder, and they can be renamed. A workspace remembers a folder, and may also save a **layout** of 1-4 panes with what each pane runs (a shell, a CLI, or a CLI with a profile), set by the user by hand. Opening a workspace with a layout in the desktop window opens one tab split into those panes, each starting its saved program. With no layout, opening one starts a plain shell there (a colored Windows Terminal tab when possible); `cliws tui` and `ws open` always do that. CLI Workspaces never picks or starts a layout on its own. `cliws run claude -w api` starts a CLI in a workspace's folder.
 3. **Launcher + profiles** (done): `cliws run claude --profile work` starts a CLI with the right config folder, start folder, args and plain env vars. Never keys or tokens.
 4. **Session history** (planned): index past sessions from every CLI, search them, and resume one from a single place.
@@ -34,11 +34,11 @@ CLI Workspaces must look, to every provider, exactly like the user running the o
 - **No limit evasion.** No rotating or switching accounts or keys to get around rate limits or usage caps, and no automatic retry loops. Profiles exist to keep separate legitimate accounts apart (for example work vs personal), and the user always picks one by hand.
 - **No tampering.** Never patch, wrap-inject, hook or modify the CLI binaries or their processes, and never edit their internal state files (credentials, caches, session databases). `sync` may edit only the user-facing config files listed under Rules.
 - **No secrets stored, ever.** CLI Workspaces never stores an API key, token, password or cookie: not in config, state, logs, the OS keyring, or anywhere else. Profiles refuse secret-looking env names, token-shaped values and flags such as `--api-key`. If the user has a key in their own environment, child processes inherit it unchanged and CLI Workspaces never reads or records it.
-- **Local only.** Session history and logs stay on this machine. Nothing is uploaded or sent anywhere. The one exception is the user's own `git push` / `pull` / `fetch`, run by their git with its own login, each only on their click (never on a timer).
+- **Local only.** Session history and logs stay on this machine. Nothing is uploaded or sent anywhere. The one exception is the user's own `git push` / `pull` / `fetch`, run by their git with its own login, each only on their click (never on a timer). That includes sync, adding a remote, and a branch or tag on a remote.
 
 Primary platform: **Windows 11** (PowerShell / Windows Terminal). It must also build and run on Linux and macOS.
 
-Status: M0 (doctor), M1 (launcher + profiles), M1.5 (workspaces), M2 (the TUI), M2.5 (the desktop window), M2.6 (the review panel) and M2.7 (Files) are done. Next is M3, session history.
+Status: M0 (doctor), M1 (launcher + profiles), M1.5 (workspaces), M2 (the TUI), M2.5 (the desktop window), M2.6 (the review panel), M2.7 (Files) and M2.8 (git operations) are done. Next is M3, session history.
 
 ### Why Rust
 Chosen for runtime performance in the TUI. It has no GC pauses while relaying PTY output, uses little memory per session, and has mature crates for PTYs (`portable-pty`, from WezTerm, with solid Windows ConPTY support) and terminal emulation (`vt100`). The cost is slower compiles and a steeper learning curve than Go, and we accept it.
@@ -153,7 +153,9 @@ src/
   git/           # the user's git, run for them. mod.rs: read-only status (branch, ahead/behind, counts) + repo_info
                  #   (root, remote, subdir). For the review panel, all through run.rs `Git`: changes.rs (changed
                  #   files), diff.rs (one file's lines), history.rs (log + graph lanes), actions.rs (stage, discard,
-                 #   commit, push, pull), worktree.rs. For Files: file.rs (a file as committed, blame, ignored, grep).
+                 #   commit, push, pull, undo), partial.rs (blocks and lines), branches.rs, stash.rs,
+                 #   operation.rs (merge, rebase, cherry-pick, revert, continue / abort), conflicts.rs, remotes.rs (and
+                 #   tags), worktree.rs. For Files: file.rs (a file as committed, blame, ignored, grep).
                  #   testing.rs: throwaway repositories for tests
   files/         # the Files view: guard.rs (`Root`: what in a directory may be read or changed; no login files, nothing
                  #   outside), tree.rs (list, create, rename), text.rs (read, save with a stamp, line endings),
@@ -191,6 +193,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/api.rs     # #[tauri::command]s: overview, save/remove workspace, pick_folder, git_status, sessions
   src/review.rs  # #[tauri::command]s of the review panel: thin wrappers over cli_workspaces::git, and ::files for
                  #   what shows or discards a file
+  src/gitops.rs  # #[tauri::command]s of its branch list and ⋯ menu: branches, stash, merge, conflicts, tags, remotes
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
@@ -205,7 +208,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # one xterm.js + one backend session), titlebar.js (drag region, sidebar toggle,
                  # min/max/close, window title), icons.js (line SVGs built with DOM calls),
                  # tooltip.js (the window's own tooltips for every `title`), style.css, the review panel
-                 # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js), Files
+                 # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
+                 # prompts.js: pick from a list, ask for text), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
                  # tableview.js and their css, links.js), vendor/ (xterm.js 6, monaco 0.52.2, markdown-it 14, mermaid 11;
                  # all MIT, each with a README on how it was made)
@@ -296,7 +300,9 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - Paths go through stdin as literal pathspecs (`write_paths`) and must stay inside the repository; names of branches and commits are checked before use, so nothing is ever taken for an option.
 - Discard re-reads the status first and does nothing if any path isn't listed anymore. The UI asks before calling it.
 - `Git` doesn't know which files are a CLI's own. A command that shows a file's lines or throws them away goes through
-  `files` (`files::diff`, `files::discard_all`), which asks `files::guard` first.
+  `files` (`files::diff`, `discard_all`, `apply_part`, `settle_conflict`, `settle_file`), which asks `files::guard` first.
+- Also never: `branch -D`, `switch --discard-changes`. Merge, rebase, cherry-pick and revert start only when the user picks them. What git refuses is shown, with the command for a terminal where there is one.
+- `Git::write` runs git in English (`LANGUAGE=en`) and without an editor, so its refusals can be recognized. A stash is known by its commit id, never by `stash@{n}`; blocks and lines by position plus `FileDiff::key`.
 
 ### TUI
 - While the TUI is active, nothing but ratatui writes to stdout/stderr. Logs go to a file through `tracing` + `tracing-appender`.
@@ -427,5 +433,6 @@ Build these in order. Each one is usable on its own. Terminal management is the 
 - **M2.5 Desktop window** (done, 0.2.0): `cliws-app` (Tauri 2 + xterm.js) with the M2 layout, workspace create/edit/remove dialogs with icon and color pickers, a native folder picker, copy/paste, text size, and the waiting badge. `cliws` with no command opens it; the TUI moved to `cliws tui`. Also: split tabs (1-4 panes in preset layouts) and saved workspace layouts, VS Code-style git status, one shared version.
 - **M2.6 Review panel** (done): `git/` and the desktop review panel: changes with line comments and "Copy review", commit graph and history, stage / commit / discard / push / pull, worktrees. Not in the CLI or TUI yet. Left out on purpose: sending comments to a session, AI commit messages, creating pull requests (they'd need to drive a CLI or call an API).
 - **M2.7 Files** (done): `files/` and the desktop Files view: tree, search, editor, viewers. Spec: `specs/files/spec.md`. Not in the CLI or TUI. Left out on purpose: anything that runs a file, goes online or types into a session (format on save, notebook kernels, remote pictures, "send to CLI"), and language servers.
+- **M2.8 Git operations** (done): branches (from the status bar too), stash, merge / rebase / cherry-pick / revert with conflicts, blocks and lines, undo, sync, tags, remotes. Spec: `specs/git-operations/spec.md`. Not in the CLI or TUI. Left out on purpose: force push, amend, `branch -D`, fetching on a timer, cloning.
 - **M3 Session history**: adapters list sessions into a common `SessionMeta` (tool, project dir, started/updated, title or first prompt, id), plus `history <query>`, `resume <id>`, and a history panel (desktop and TUI) that opens a resumed session in a new tab. Start with an in-memory scan.
 - **M4 Config sync**: `shared/instructions.md` + `shared/mcp.toml` written to each tool, with diff / backup / `--apply`.

@@ -12,8 +12,8 @@ use cli_workspaces::config::{Config, validate_workspace_name};
 use cli_workspaces::detect;
 use cli_workspaces::files::{self, FilesError, Root};
 use cli_workspaces::git::{
-    Bases, Changes, CommitDetail, Committed, FileChange, FileDiff, Git, GitError, History,
-    NewWorktree, Source, Worktrees,
+    Bases, Changes, CommitDetail, CommitOptions, Committed, FileChange, FileDiff, Git, GitError,
+    History, NewWorktree, Pulled, Pushed, Source, Worktrees,
 };
 use cli_workspaces::paths::comparable;
 use cli_workspaces::workspaces::{self, WorkspaceOptions};
@@ -23,7 +23,7 @@ use tauri::State;
 use crate::api::{Desktop, Reply, fail, optional};
 
 /// Run `work` in the repository containing `dir`, on a thread that may block.
-async fn in_repo<T: Send + 'static>(
+pub(crate) async fn in_repo<T: Send + 'static>(
     desk: State<'_, Desktop>,
     dir: String,
     work: impl FnOnce(&Git) -> Result<T, GitError> + Send + 'static,
@@ -42,7 +42,7 @@ async fn in_repo<T: Send + 'static>(
 /// The same for what shows a file's lines or throws them away, which has to
 /// know the CLIs' own files. Without the config we wouldn't know them all, so
 /// then it does nothing.
-async fn in_guarded_repo<T: Send + 'static>(
+pub(crate) async fn in_guarded_repo<T: Send + 'static>(
     desk: State<'_, Desktop>,
     dir: String,
     work: impl FnOnce(&Root, &Git) -> Result<T, FilesError> + Send + 'static,
@@ -141,29 +141,35 @@ pub async fn git_discard(desk: State<'_, Desktop>, dir: String, paths: Vec<Strin
     .await
 }
 
-/// Commit what's staged, with the message the user wrote.
+/// Commit what's staged (or everything), with the message the user wrote.
 #[tauri::command]
 pub async fn git_commit(
     desk: State<'_, Desktop>,
     dir: String,
     message: String,
+    options: CommitOptions,
 ) -> Reply<Committed> {
-    in_repo(desk, dir, move |git| git.commit(&message)).await
+    in_repo(desk, dir, move |git| git.commit(&message, options)).await
+}
+
+/// `remote`: where a branch goes the first time, when git can't know.
+#[tauri::command]
+pub async fn git_push(
+    desk: State<'_, Desktop>,
+    dir: String,
+    remote: Option<String>,
+) -> Reply<Pushed> {
+    in_repo(desk, dir, move |git| git.push(remote.as_deref())).await
 }
 
 #[tauri::command]
-pub async fn git_push(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
-    in_repo(desk, dir, Git::push).await
-}
-
-#[tauri::command]
-pub async fn git_pull(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
+pub async fn git_pull(desk: State<'_, Desktop>, dir: String) -> Reply<Pulled> {
     in_repo(desk, dir, Git::pull).await
 }
 
 #[tauri::command]
-pub async fn git_fetch(desk: State<'_, Desktop>, dir: String) -> Reply<()> {
-    in_repo(desk, dir, Git::fetch).await
+pub async fn git_fetch(desk: State<'_, Desktop>, dir: String, all: bool, prune: bool) -> Reply<()> {
+    in_repo(desk, dir, move |git| git.fetch(all, prune)).await
 }
 
 #[tauri::command]

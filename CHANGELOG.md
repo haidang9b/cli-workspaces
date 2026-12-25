@@ -25,6 +25,26 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   with `--env CODEX_HOME=...`. Before, only `--config-dir` was recognized, so
   `auth.json` in such a folder could be opened and found by a search. The rest
   of that folder can now be read but not changed, like every CLI's own folder.
+- **Switch branches in the window.** Click the branch in the bottom right
+  corner, or at the top of the review panel, and pick a branch, a branch on a
+  remote or a tag, or make a new one. If changes you didn't commit are in the
+  way, you choose: stash them, or take them along. (Before, that click opened
+  History, which is now a tab away.)
+- **The rest of git, by clicking.** The review panel's new **⋯** menu renames,
+  deletes, merges and rebases branches, stashes changes, makes and pushes
+  tags, adds remotes, syncs, and takes back the last commit. Stashes are
+  listed under your changes, with what's in them.
+- **Conflicts**: a bar says what git is in the middle of, with Continue, Skip
+  and Abort. Accept the current version, the incoming one or both, for one
+  conflict or a whole file.
+- **Stage, unstage or discard one block or single lines** instead of the whole
+  file, and commit in more ways from the arrow next to **Commit**.
+- **From a commit in History** (right-click): check it out, start a branch or
+  tag there, cherry-pick or revert it.
+- **Pull** now asks whether to merge or rebase when both sides have new
+  commits. Before, it only said so.
+- Still never forced: no force push, no amend, no skipped hooks. Guide:
+  `docs/review.md`.
 
 ## 0.2.3 (2026-12-25)
 

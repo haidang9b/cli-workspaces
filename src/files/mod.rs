@@ -24,7 +24,7 @@ pub use tree::{
 
 use std::io::Read;
 
-use crate::git::{FileDiff, Git, GitError, Source};
+use crate::git::{FileDiff, Git, GitError, Keep, Part, PartAction, Source};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
@@ -95,6 +95,13 @@ pub fn diff(
 /// Throw away unstaged changes, for the review panel. `paths` are like in
 /// [`diff`]. Nothing happens if one of them is a CLI's own.
 pub fn discard_all(root: &Root, git: &Git, paths: &[String]) -> Result<()> {
+    changeable(root, git, paths)?;
+    Ok(git.discard(paths)?)
+}
+
+/// Refuse when one of `paths`, which start at the top of the repository, is a
+/// CLI's own.
+fn changeable(root: &Root, git: &Git, paths: &[String]) -> Result<()> {
     let repository = root.repository(git);
     for path in paths {
         let own = repository.read_only(&repository.dir().join(path));
@@ -103,7 +110,40 @@ pub fn discard_all(root: &Root, git: &Git, paths: &[String]) -> Result<()> {
             return refuse(why);
         }
     }
-    Ok(git.discard(paths)?)
+    Ok(())
+}
+
+/// Stage, unstage or throw away some lines of a file. `path` is like in [`diff`].
+pub fn apply_part(
+    root: &Root,
+    git: &Git,
+    path: &str,
+    part: &Part,
+    action: PartAction,
+) -> Result<()> {
+    if action == PartAction::Discard {
+        changeable(root, git, &[path.to_owned()])?;
+    }
+    Ok(git.apply_part(path, part, action)?)
+}
+
+/// Settle the conflict that starts on `line`. `path` is like in [`diff`].
+pub fn settle_conflict(
+    root: &Root,
+    git: &Git,
+    path: &str,
+    line: u32,
+    keep: Keep,
+    stamp: &str,
+) -> Result<()> {
+    changeable(root, git, &[path.to_owned()])?;
+    Ok(git.settle_conflict(path, line, keep, stamp)?)
+}
+
+/// Take one side for a whole file. `path` is like in [`diff`].
+pub fn settle_file(root: &Root, git: &Git, path: &str, keep: Keep) -> Result<()> {
+    changeable(root, git, &[path.to_owned()])?;
+    Ok(git.settle_file(path, keep)?)
 }
 
 /// `bytes` as text without the byte order mark, or `None` when they aren't text.
@@ -210,6 +250,7 @@ mod tests {
     use super::*;
     use crate::adapters::ToolId;
     use crate::config::Profile;
+    use crate::git::Target;
     use crate::git::testing::Repo;
 
     /// The web view decides by the content what it shows, and falls back to a web page.
@@ -334,5 +375,116 @@ mod tests {
         }
         discard_all(&root, &git, &["notes.txt".to_owned()]).unwrap();
         assert_eq!(repo.read("notes.txt").as_deref(), Some("old\n"));
+    }
+
+    /// A repository that is the home directory, with a CLI's settings and a file in it.
+    fn home_repo() -> Option<(Repo, Dir)> {
+        let repo = Repo::new()?;
+        let mut dir = Dir::new();
+        dir.paths.home = repo.path();
+        for path in [".claude/settings.json", "notes.txt"] {
+            repo.file(path, "old\n");
+        }
+        repo.commit("First");
+        Some((repo, dir))
+    }
+
+    #[test]
+    fn throwing_lines_away_never_changes_a_clis_own_directory() {
+        let Some((repo, dir)) = home_repo() else {
+            return;
+        };
+        let (git, root) = (repo.open(), dir.home());
+        let discard = |path: &str| {
+            repo.file(path, "new\n");
+            let diff = git.file_diff(&Source::Unstaged, path, None).unwrap();
+            let part = Part {
+                key: diff.key,
+                hunk: 0,
+                lines: None,
+            };
+            apply_part(&root, &git, path, &part, PartAction::Discard)
+        };
+        let err = discard(".claude/settings.json").unwrap_err();
+        assert!(err.to_string().contains("own folder"), "{err}");
+        assert_eq!(repo.read(".claude/settings.json").unwrap(), "new\n");
+        discard("notes.txt").unwrap();
+        assert_eq!(repo.read("notes.txt").unwrap(), "old\n");
+    }
+
+    #[test]
+    fn settling_a_conflict_never_changes_a_clis_own_directory() {
+        let Some((repo, dir)) = home_repo() else {
+            return;
+        };
+        let paths = [".claude/settings.json", "notes.txt"];
+        let change = |text: &str| {
+            for path in paths {
+                repo.file(path, text);
+            }
+            repo.commit(text.trim());
+        };
+        repo.git(&["branch", "other"]);
+        change("here\n");
+        repo.git(&["switch", "-q", "other"]);
+        change("there\n");
+        repo.git(&["switch", "-q", "main"]);
+        let (git, root) = (repo.open(), dir.home());
+        assert!(
+            git.merge(&Target::Branch("other".to_owned()))
+                .unwrap()
+                .conflicts
+        );
+
+        let own = repo.read(paths[0]).unwrap();
+        assert!(own.contains("<<<<<<<"));
+        let stamp = |path: &str| {
+            let changes = git.changes().unwrap();
+            let file = changes.conflicted.into_iter().find(|f| f.path == path);
+            file.unwrap().stamp
+        };
+        let one = settle_conflict(&root, &git, paths[0], 1, Keep::Current, &stamp(paths[0]));
+        assert!(one.unwrap_err().to_string().contains("own folder"));
+        let all = settle_file(&root, &git, paths[0], Keep::Incoming);
+        assert!(all.unwrap_err().to_string().contains("own folder"));
+        assert_eq!(repo.read(paths[0]).unwrap(), own);
+
+        settle_conflict(&root, &git, paths[1], 1, Keep::Incoming, &stamp(paths[1])).unwrap();
+        assert_eq!(repo.read(paths[1]).unwrap(), "there\n");
+    }
+
+    #[test]
+    fn a_profiles_directory_is_left_alone_from_a_tab_further_down() {
+        let Some(repo) = Repo::new() else { return };
+        // Written as seen from where the tab is, in `code`.
+        let mut dir = Dir::new();
+        let mut profile = Profile::new(ToolId::Codex);
+        let var = ("CODEX_HOME".to_owned(), "codex-work".to_owned());
+        profile.env.extend([var]);
+        dir.config.profiles.insert("work".to_owned(), profile);
+        let (own, notes) = ("code/codex-work/config.toml", "code/notes.txt");
+        for path in [own, notes] {
+            repo.file(path, "old\n");
+        }
+        repo.commit("start");
+        let git = repo.open();
+        let root = Root::open(&repo.path().join("code"), &dir.paths, &dir.config).unwrap();
+        let discard = |path: &str| {
+            repo.file(path, "new\n");
+            let key = git.file_diff(&Source::Unstaged, path, None).unwrap().key;
+            let (hunk, lines) = (0, None);
+            apply_part(
+                &root,
+                &git,
+                path,
+                &Part { key, hunk, lines },
+                PartAction::Discard,
+            )
+        };
+        let err = discard(own).unwrap_err().to_string();
+        assert!(err.contains("own folder"), "{err}");
+        assert_eq!(repo.read(own).as_deref(), Some("new\n"));
+        discard(notes).unwrap();
+        assert_eq!(repo.read(notes).as_deref(), Some("old\n"));
     }
 }

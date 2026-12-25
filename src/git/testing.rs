@@ -69,6 +69,26 @@ impl Repo {
         self.git(&["commit", "-q", "--allow-empty", "-m", message]);
     }
 
+    /// The same, made at `when` (`2090-01-01T00:00:00Z`).
+    pub fn commit_at(&self, message: &str, when: &str) {
+        let mut command = Command::new(&self.bin);
+        command
+            .arg("-C")
+            .arg(self.path())
+            .args(["commit", "-q", "--allow-empty", "-m", message])
+            .env("GIT_COMMITTER_DATE", when)
+            .env("GIT_AUTHOR_DATE", when);
+        assert!(command.status().unwrap().success());
+    }
+
+    /// An empty repository next to this one, as its remote `name`.
+    pub fn add_remote(&self, name: &str) {
+        let dir = format!("{name}.git");
+        let init = ["init", "-q", "--bare", "-b", "main", &dir];
+        self.git_in(&self.outside(), &init);
+        self.git(&["remote", "add", name, &format!("../{dir}")]);
+    }
+
     /// Run git in the repository and return what it printed.
     pub fn git(&self, args: &[&str]) -> String {
         self.git_in(&self.path(), args)

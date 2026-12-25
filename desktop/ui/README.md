@@ -40,6 +40,9 @@ These come from the project's CLAUDE.md and are not optional.
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
 | `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
+| `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
+| `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
+| `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
@@ -88,6 +91,8 @@ These come from the project's CLAUDE.md and are not optional.
 - `api.gitChanges / gitChangesSince / gitBases / gitDiff / gitHistory / gitCommitDetail / gitWorktrees` read;
   `gitStage / gitUnstage / gitDiscard / gitCommit / gitPush / gitPull / gitFetch / addWorktree / removeWorktree`
   change something, so they're called only from their button's click. Shapes: `api.js` and `src/git/`.
+  The same goes for branches, stash, merging, tags and remotes; those that only read are `gitBranches`,
+  `gitStashes`, `gitStashFiles` and `gitRebaseRewrites`.
 - `api.about()`: `{ version: "0.2.0", commit: "15a8575" | "15a8575-dirty" | "" }`.
 - `api.saveWorkspace({ original, name, dir, folder, icon, color, layout, panes })`: `layout` null keeps the saved
   layout; 'single' with one shell means "no layout". `folder` is always sent (null: top level).
@@ -229,6 +234,8 @@ export function showMenu({ anchor, title, subtitle, items }) // → Promise<valu
 export function confirmDialog({ title, message, confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false })
 // → Promise<boolean>. Enter confirms, Esc cancels. danger: red confirm button, Cancel focused.
 
+// prompts.js has the other questions: pickDialog, promptDialog, choiceDialog.
+
 export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, save })
 // → Promise<boolean> (true when saved).
 //   pickFolder(start) → Promise<string | null>
@@ -339,7 +346,13 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   and `locate` finds them again after every change (nearest match; a very short text only nearby). Not found:
   shown on top as "these lines changed". Kept in sessionStorage only, never in config or logs.
 - While a comment is being written the diff doesn't change under it; the new version shows when it's done.
-- git actions go through `act`: one at a time, git's message stays in `.review-error` until closed.
+- git actions go through `run` (or `act`, when only success matters): one at a time. git's message stays in
+  `.review-error` until closed; if the panel was closed, it opens. With `files: true`, open documents are saved
+  first. A click counts as soon as git is done, also before the panel shows the result. What decides by
+  `state.changes` (undo, commit, continue, stage a file with conflicts) waits for `caughtUp`.
+- `checkout()` opens the list of branches, also while the panel is closed (the status bar's branch).
+- Parts of a diff: `DiffView.show` gets `parts` and `onPart`. A part names a block, or lines in it, by position
+  plus the diff's `key`; the backend does nothing when the file's diff has another key by then.
 - The panel is a grid column (`--review-width`, localStorage `cliws.reviewWidth`; open or not in
   `cliws.reviewOpen`). `.wide` covers the terminals instead, so they keep their size. Container queries put the
   list beside the diff from 900px.

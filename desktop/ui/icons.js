@@ -18,6 +18,16 @@ const ICONS = {
     ['circle', { cx: 8, cy: 8, r: 2.6 }],
     ['path', { d: 'M1 8h4.4M10.6 8H15' }],
   ],
+  // A branch on a remote, and a tag.
+  cloud: [['path', { d: 'M4.6 12.5a3.1 3.1 0 0 1-.4-6.2 4 4 0 0 1 7.7.7 2.8 2.8 0 0 1-.3 5.5z' }]],
+  tag: [
+    ['path', { d: 'M8.6 2H14v5.4l-6.6 6.4a1 1 0 0 1-1.4 0L2.2 10a1 1 0 0 1 0-1.4z' }],
+    ['circle', { cx: 11.2, cy: 4.8, r: 0.8 }],
+  ],
+  // Take a stash back, keeping it or not.
+  apply: [['path', { d: 'M8 2v7M5 6.3 8 9.3l3-3M2.5 13.5h11' }]],
+  pop: [['path', { d: 'M8 9.5v-7M5 5.2 8 2.2l3 3M2.5 9.5v4h11v-4' }]],
+  trash: [['path', { d: 'M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5' }]],
   // Layout: a window split into panes.
   layout: [
     ['rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],

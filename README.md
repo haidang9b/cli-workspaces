@@ -31,7 +31,8 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 - 🌿 **Git built in**: a commit graph and history, stage, commit, push and pull, and **worktrees** so several CLIs can work on one repository without touching each other's files.
 - ⌨️ **In a terminal too**: `cliws tui` is the same layout inside a terminal, for SSH or VS Code's terminal.
 - 🩺 **Doctor**: `cliws doctor` lists the CLIs you have installed, their versions and where they keep their files.
-- 🔒 **Safe by design**: no AI or API calls, no credentials read, no secrets stored, nothing typed for you. Only your own git goes online, when you click Push, Pull or Fetch.
+- 🌿 **Git without leaving the window**: switch and make branches from the status bar, stash, stage single blocks or lines, merge, rebase, and settle conflicts with a click.
+- 🔒 **Safe by design**: no AI or API calls, no credentials read, no secrets stored, nothing typed for you. Only your own git goes online, and only when you click something like Push, Pull or Fetch.
 
 ## 🎬 Demo
 
@@ -96,7 +97,7 @@ cliws tui
 | [Install](docs/install.md) | The installer, the portable zip, building from source, updating and uninstalling |
 | [The desktop window](docs/desktop-window.md) | Sidebar, tabs, split panes, git status, settings and every shortcut |
 | [Browsing and editing files](docs/files.md) | The file tree, search, the editor, and pages for Markdown, tables, pictures and more |
-| [Reviewing changes](docs/review.md) | Diffs, comments, commits, the history graph and worktrees |
+| [Reviewing changes](docs/review.md) | Diffs, comments, commits, branches, stash, conflicts, the history graph and worktrees |
 | [Inside a terminal: `cliws tui`](docs/tui.md) | The same layout in a terminal, its prefix key and mouse support |
 | [Workspaces](docs/workspaces.md) | `cliws ws` and `cliws folder`: folders, icons and colors, layouts, repository and branch |
 | [Running CLIs and profiles](docs/running-clis.md) | `cliws run`, `cliws profile` and `cliws doctor` |
