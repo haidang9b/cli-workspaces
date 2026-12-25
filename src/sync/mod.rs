@@ -4,6 +4,7 @@
 //! after a copy of it. Which files a CLI has is in its adapter.
 
 mod backup;
+mod commands;
 mod compare;
 mod json;
 mod markdown;
@@ -23,6 +24,7 @@ use crate::adapters::{self, Adapter, ToolId};
 use crate::detect;
 use crate::paths::Paths;
 
+pub use commands::Shell;
 use memory::{Memory, Servers};
 pub use report::{cmd, init_cmd};
 pub use servers::{Server, ServerKind};
@@ -80,11 +82,14 @@ pub struct ToolPlan {
     pub tool: ToolId,
     /// It isn't installed, and the user didn't name it.
     pub skipped: bool,
+    /// Lines for the user to run in [`Shell::here`]. Nothing here ever does.
+    pub commands: Vec<String>,
     /// What the user should know besides.
     pub notes: Vec<String>,
     pub changes: Vec<Change>,
     /// Its settings file, and the servers there that are ours once it's done,
-    /// if those are others than before.
+    /// if those are others than before. With `commands`: its config dir, and
+    /// the servers that were shown.
     ours: Option<(PathBuf, Servers)>,
     /// Files that can't be changed safely.
     pub left: Vec<Left>,
@@ -95,6 +100,7 @@ impl ToolPlan {
         Self {
             tool,
             skipped,
+            commands: Vec::new(),
             notes: Vec::new(),
             changes: Vec::new(),
             ours: None,
@@ -180,7 +186,7 @@ pub fn plan(paths: &Paths, options: &Options) -> Result<Option<Plan>> {
         .map(|adapter| {
             let installed = || detect::find_binary(adapter.binary_name(), paths).is_some();
             if options.tool.is_some() || installed() {
-                plan_tool(paths, adapter.as_ref(), &shared)
+                plan_tool(paths, adapter.as_ref(), &shared, options)
             } else {
                 ToolPlan::new(adapter.id(), true)
             }
@@ -197,7 +203,7 @@ struct Shared {
     memory: Memory,
 }
 
-fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared) -> ToolPlan {
+fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared, options: &Options) -> ToolPlan {
     let mut plan = ToolPlan::new(adapter.id(), false);
     let dir = paths.tool_config_dir(adapter);
     if let Some(instructions) = &shared.instructions
@@ -236,6 +242,22 @@ fn plan_tool(paths: &Paths, adapter: &dyn Adapter, shared: &Shared) -> ToolPlan 
                 file,
                 why: Why::Untouched(reason),
             }),
+        }
+    }
+    if let Some(servers) = &shared.servers
+        && let Some(kind) = adapter.server_commands()
+    {
+        let none = Servers::new();
+        let shown = shared.memory.servers.get(&memory::place(&dir));
+        let shown = shown.unwrap_or(&none);
+        let start = [adapter.binary_name().to_owned()];
+        // Whoever names the CLI wants to see all of them.
+        let all = options.tool.is_some();
+        let commands = commands::compare(&kind, &start, servers, shown, all, Shell::here());
+        plan.commands = commands.lines;
+        plan.notes.extend(commands.notes);
+        if commands.shown != *shown {
+            plan.ours = Some((dir.clone(), commands.shown));
         }
     }
     if let Some(name) = adapter.instructions_override() {
@@ -905,6 +927,43 @@ mod tests {
             let message = err.to_string();
             assert!(message.contains("instructions.md, line 2"), "{message}");
         }
+    }
+
+    #[test]
+    fn claude_codes_own_file_with_servers_is_never_opened() {
+        let home = Home::new();
+        home.share_servers("[mcp_servers.x]\ncommand = 'a'\n");
+        let commands = || home.plan().tools.remove(0).commands;
+        let add = "claude mcp add --scope user --transport stdio x '--' a";
+        assert_eq!(commands(), [add]);
+        // One that has the server already, and one that nobody can read.
+        for dir in [".claude.json", ".claude/.claude.json"] {
+            let file = home.paths.in_home(dir);
+            let text = r#"{"mcpServers": {"x": {"command": "a"}}}"#;
+            put(&file, text);
+            assert_eq!(commands(), [add]);
+            assert_eq!(home.apply(), Applied::default());
+            assert_eq!(text_of(&file), text);
+            fs::remove_file(home.paths.sync_file()).unwrap();
+            fs::remove_file(&file).unwrap();
+            fs::create_dir(&file).unwrap();
+            assert_eq!(commands(), [add]);
+        }
+    }
+
+    #[test]
+    fn commands_are_shown_once_and_again_when_the_cli_is_named() {
+        let home = Home::new();
+        home.share_servers("[mcp_servers.x]\ncommand = 'a'\n");
+        let commands = |tool: Option<ToolId>| {
+            let plan = plan(&home.paths, &Options { tool }).unwrap().unwrap();
+            plan.tools[0].commands.len()
+        };
+        assert_eq!(commands(None), 1);
+        assert_eq!(commands(None), 1); // looking isn't enough
+        home.apply();
+        assert_eq!(commands(None), 0);
+        assert_eq!(commands(Some(ToolId::Claude)), 1);
     }
 
     #[test]

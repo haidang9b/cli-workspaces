@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Adapter, KnownPath, ToolId, entries, seconds};
+use super::{Adapter, KnownPath, ServerCommands, ToolId, entries, seconds};
 use crate::history::{Ends, SavedSession, read_all};
 use crate::paths::Paths;
+use crate::sync::{Server, ServerKind};
 
 /// Claude Code (`claude`). Verified on 2.1.345: native `claude.exe` in `~\.local\bin`.
 pub struct Claude;
@@ -44,6 +45,14 @@ impl Adapter for Claude {
         Some("CLAUDE.md")
     }
 
+    /// They are in `.claude.json`, which is never opened.
+    fn server_commands(&self) -> Option<ServerCommands> {
+        Some(ServerCommands {
+            add: add_server,
+            remove: |name| words(&["mcp", "remove", "--scope", "user", name]),
+        })
+    }
+
     /// By its docs. Two more have a space in them, which no shared one can have.
     fn reserved_server_names(&self) -> &'static [&'static str] {
         &["workspace", "claude-in-chrome", "computer-use"]
@@ -77,6 +86,39 @@ impl Adapter for Claude {
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>> {
         Some(vec!["--resume".into(), session.id.clone().into()])
     }
+}
+
+/// `${NAME}` stands for a variable. `--env` and `--header` take all that comes
+/// after them, up to the next option, so the name can't follow one of those.
+fn add_server(server: &Server) -> Vec<String> {
+    let variable = |name: &str| format!("${{{name}}}");
+    let mut add = words(&["mcp", "add", "--scope", "user"]);
+    match &server.kind {
+        ServerKind::Program { command, args, .. } => {
+            for (name, value) in server.env_with(variable) {
+                add.extend(["--env".to_owned(), format!("{name}={value}")]);
+            }
+            add.extend(words(&[
+                "--transport",
+                "stdio",
+                &server.name,
+                "--",
+                command,
+            ]));
+            add.extend(args.iter().cloned());
+        }
+        ServerKind::Address { url, .. } => {
+            for (name, value) in server.headers_with(variable) {
+                add.extend(["--header".to_owned(), format!("{name}: {value}")]);
+            }
+            add.extend(words(&["--transport", "http", &server.name, url]));
+        }
+    }
+    add
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
 }
 
 /// The fields of a record we look at. The rest, a message's text above all, is skipped over.

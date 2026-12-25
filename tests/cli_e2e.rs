@@ -1321,6 +1321,132 @@ fn servers_from_the_shared_file_next_to_the_users_own_in_geminis_settings() {
     }
 }
 
+/// Put a real program called claude on PATH that writes each of its arguments
+/// on a line of `seen.txt` next to it.
+fn claude_that_writes_its_arguments(home: &Home) -> PathBuf {
+    let bin = home.path("bin");
+    if cfg!(windows) {
+        let source = "using System; using System.IO; public static class P { \
+                      public static void Main(string[] args) { \
+                      File.AppendAllText(AppDomain.CurrentDomain.BaseDirectory + \"seen.txt\", \
+                      string.Join(\"\\n\", args) + \"\\n\"); } }";
+        let made = Command::new("powershell")
+            .args(["-NoProfile", "-Command"])
+            .arg("Add-Type -OutputType ConsoleApplication -OutputAssembly $env:OUT -TypeDefinition $env:SOURCE")
+            .env("OUT", bin.join("claude.exe"))
+            .env("SOURCE", source)
+            .status();
+        assert!(made.unwrap().success());
+    } else {
+        home.stub("claude"); // sets what it takes to run it
+        let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$(dirname \"$0\")/seen.txt\"\n";
+        std::fs::write(bin.join("claude"), script).unwrap();
+    }
+    bin.join("seen.txt")
+}
+
+/// Run `lines` in the shell they are written for.
+fn run_in_shell(home: &Home, lines: &[&str]) {
+    let mut path = vec![home.path("bin")];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let mut shell = if cfg!(windows) {
+        let script = home.path("lines.ps1");
+        std::fs::write(&script, lines.join("\r\n")).unwrap();
+        let mut shell = Command::new("powershell");
+        shell.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
+        shell.arg(script);
+        shell
+    } else {
+        let mut shell = Command::new("sh");
+        shell.arg("-c").arg(lines.join("\n"));
+        shell
+    };
+    let path = std::env::join_paths(path).unwrap();
+    let ran = shell.envs(home.env()).env("PATH", path).status();
+    assert!(ran.unwrap().success());
+}
+
+#[test]
+fn the_commands_for_claude_code_give_it_the_servers_as_they_are_written() {
+    let home = Home::new();
+    let seen = claude_that_writes_its_arguments(&home);
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args).ok().out;
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    let docs = "[mcp_servers.docs]\nurl = 'https://x.example/mcp?a=1&b=2'\n\
+                bearer_token_env_var = 'DOCS_TOKEN'\n";
+    let issues = "[mcp_servers.issues]\ncommand = 'npx'\nenv_vars = ['ISSUES_TOKEN']\n\
+                  args = ['-y', '@example/issues', '--', 'it''s', 'a b', '$HOME;%PATH%', '1.50', 'C:\\x y\\z']\n"
+        .replace("'it''s'", "\"it's\"");
+    std::fs::write(&shared, format!("{docs}{issues}")).unwrap();
+    let lines_of = |out: &str| -> Vec<String> {
+        let lines = out
+            .lines()
+            .filter_map(|line| line.strip_prefix("  claude "));
+        lines.map(|line| format!("claude {line}")).collect()
+    };
+
+    let out = cliws(&["sync", "--apply"]);
+    let shell = if cfg!(windows) {
+        "in PowerShell:"
+    } else {
+        "in your shell:"
+    };
+    assert!(out.contains(shell), "{out}");
+    let lines = lines_of(&out);
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(!seen.exists(), "cliws started claude");
+
+    run_in_shell(&home, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+    let expected = [
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--header",
+        "Authorization: Bearer ${DOCS_TOKEN}",
+        "--transport",
+        "http",
+        "docs",
+        "https://x.example/mcp?a=1&b=2",
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--env",
+        "ISSUES_TOKEN=${ISSUES_TOKEN}",
+        "--transport",
+        "stdio",
+        "issues",
+        "--",
+        "npx",
+        "-y",
+        "@example/issues",
+        "--",
+        "it's",
+        "a b",
+        "$HOME;%PATH%",
+        "1.50",
+        r"C:\x y\z",
+    ];
+    let given = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(given.lines().collect::<Vec<_>>(), expected);
+
+    // Shown once, and again by name.
+    assert_eq!(lines_of(&cliws(&["sync"])), [""; 0]);
+    assert_eq!(lines_of(&cliws(&["sync", "--tool", "claude"])), lines);
+    std::fs::write(&shared, "").unwrap();
+    let gone = cliws(&["sync"]);
+    assert_eq!(
+        lines_of(&gone),
+        [
+            "claude mcp remove --scope user docs",
+            "claude mcp remove --scope user issues"
+        ]
+    );
+    assert!(gone.contains("sign-in"), "{gone}");
+}
+
 #[test]
 fn config_sync_writes_also_when_nobody_reads_its_output() {
     // `cliws sync --apply | head -1`

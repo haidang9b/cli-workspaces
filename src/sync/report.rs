@@ -1,6 +1,6 @@
 //! `cliws sync`: what it prints.
 
-use super::{Applied, Left, Line, Options, Plan, Result, Why, apply, init, plan};
+use super::{Applied, Left, Line, Options, Plan, Result, Shell, ToolPlan, Why, apply, init, plan};
 use crate::adapters;
 use crate::color::Rgb;
 use crate::paths::Paths;
@@ -70,6 +70,18 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
             out.push('\n');
         }
     }
+    for tool in plan.tools.iter().filter(|tool| !tool.commands.is_empty()) {
+        out += &format!(
+            "{}: its MCP servers are in a file that config sync never opens. Run this yourself \
+             in {}:\n",
+            adapters::get(tool.tool).display_name(),
+            Shell::here().name()
+        );
+        for line in &tool.commands {
+            out += &format!("  {line}\n");
+        }
+        out.push('\n');
+    }
     for tool in &plan.tools {
         let name = adapters::get(tool.tool).display_name();
         if tool.skipped {
@@ -91,27 +103,41 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
         out.push('\n');
     }
 
-    let changes = plan.tools.iter().any(|tool| !tool.changes.is_empty());
+    let any = |has: fn(&ToolPlan) -> bool| plan.tools.iter().any(has);
+    let changes = any(|tool| !tool.changes.is_empty());
+    let new_commands = |tool: &&ToolPlan| !tool.commands.is_empty() && tool.ours.is_some();
+    let new_commands = plan.tools.iter().find(new_commands);
     match applied {
-        Some(applied) if changes => {
+        Some(applied) => {
             if !applied.written.is_empty() {
                 out += "Written.\n";
             }
             if let Some(backup) = &applied.backup {
                 out += &format!("Backup: {}\n", backup.display());
             }
+            if let Some(tool) = new_commands {
+                out += &format!(
+                    "The commands are for you to run. `cliws sync --tool {}` shows them again.\n",
+                    tool.tool
+                );
+            }
         }
-        None if changes => {
-            out += "Nothing is written yet. `cliws sync --apply` writes it, after a backup.\n";
+        None => {
+            if changes {
+                out += "Nothing is written yet. `cliws sync --apply` writes it, after a backup.\n";
+            }
+            if new_commands.is_some() {
+                out += "After `cliws sync --apply` only new commands are shown.\n";
+            }
         }
-        _ if plan.tools.iter().all(|tool| tool.skipped) => {
-            out += "None of the CLIs is installed. `cliws sync --tool <cli>` does one anyway.\n";
-        }
-        _ if !left.is_empty() => {}
-        _ if plan.tools.iter().any(|tool| !tool.notes.is_empty()) => {
-            out += "Everything else is up to date.\n";
-        }
-        _ => out += "Everything is up to date.\n",
+    }
+    if changes || new_commands.is_some() || !left.is_empty() {
+    } else if plan.tools.iter().all(|tool| tool.skipped) {
+        out += "None of the CLIs is installed. `cliws sync --tool <cli>` does one anyway.\n";
+    } else if any(|tool| !tool.notes.is_empty() || !tool.commands.is_empty()) {
+        out += "Everything else is up to date.\n";
+    } else {
+        out += "Everything is up to date.\n";
     }
     out
 }
@@ -120,7 +146,8 @@ fn render(plan: &Plan, applied: Option<&Applied>, color: bool) -> String {
 mod tests {
     use super::*;
     use crate::adapters::ToolId;
-    use crate::sync::{Change, ToolPlan};
+    use crate::sync::Change;
+    use crate::sync::memory::Servers;
 
     fn change(file: &str, before: Option<&str>, lines: &[Line]) -> Change {
         Change {
@@ -233,6 +260,38 @@ mod tests {
         Written.
         Backup: backups/now
         ");
+    }
+
+    #[test]
+    fn commands_are_for_the_user_to_run() {
+        let mut claude = tool(ToolId::Claude, Vec::new());
+        claude.commands = vec!["claude mcp add x".to_owned()];
+        claude.ours = Some(("home/.claude".into(), Servers::new()));
+        let mut plan = Plan {
+            tools: vec![claude],
+        };
+        let shell = Shell::here().name();
+        let heading = format!(
+            "Claude Code: its MCP servers are in a file that config sync never opens. Run this \
+             yourself in {shell}:\n  claude mcp add x\n\n"
+        );
+        assert_eq!(
+            render(&plan, None, false),
+            format!("{heading}After `cliws sync --apply` only new commands are shown.\n")
+        );
+        assert_eq!(
+            render(&plan, Some(&Applied::default()), false),
+            format!(
+                "{heading}The commands are for you to run. `cliws sync --tool claude` shows them \
+                 again.\n"
+            )
+        );
+        // Shown before, and again because the CLI was named.
+        plan.tools[0].ours = None;
+        assert_eq!(
+            render(&plan, None, false),
+            format!("{heading}Everything else is up to date.\n")
+        );
     }
 
     #[test]

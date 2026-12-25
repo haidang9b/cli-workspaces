@@ -118,6 +118,13 @@ pub struct ServersFile {
     pub entry: fn(&Server) -> Value,
 }
 
+/// A tool's own commands for its MCP servers, without its name.
+pub struct ServerCommands {
+    pub add: fn(&Server) -> Vec<String>,
+    /// By the server's name.
+    pub remove: fn(&str) -> Vec<String>,
+}
+
 pub trait Adapter: Send + Sync {
     fn id(&self) -> ToolId;
 
@@ -192,6 +199,12 @@ pub trait Adapter: Send + Sync {
     /// Where it keeps the user's MCP servers. Config sync writes the shared
     /// ones there.
     fn servers_file(&self) -> Option<ServersFile> {
+        None
+    }
+
+    /// For a tool that keeps them next to the state of the user's account, in a
+    /// file we never open. Only shown: the user runs them.
+    fn server_commands(&self) -> Option<ServerCommands> {
         None
     }
 
@@ -350,6 +363,26 @@ mod tests {
             entries_for(ToolId::Gemini, "[mcp_servers.a]\ncommand = 'a'"),
             [r#"{"command":"a"}"#]
         );
+    }
+
+    #[test]
+    fn claude_gets_a_command_with_its_variables_as_references() {
+        let kind = get(ToolId::Claude).server_commands().unwrap();
+        let add: Vec<String> = crate::sync::servers_in(TWO_SERVERS)
+            .iter()
+            .map(|server| (kind.add)(server).join("|"))
+            .collect();
+        assert_eq!(
+            add,
+            [
+                "mcp|add|--scope|user|--header|Authorization: Bearer ${DOCS_TOKEN}|--header|\
+                 X-Team: ${TEAM}|--transport|http|docs|https://x.example/mcp",
+                "mcp|add|--scope|user|--env|LEVEL=info|--env|ISSUES_TOKEN=${ISSUES_TOKEN}|\
+                 --transport|stdio|issues|--|npx|-y|issues",
+            ]
+        );
+        let remove = (kind.remove)("docs").join("|");
+        assert_eq!(remove, "mcp|remove|--scope|user|docs");
     }
 
     #[test]

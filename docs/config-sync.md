@@ -31,7 +31,7 @@ For what belongs to **one project**, use that project's own files, such as `CLAU
 
 | CLI | Instructions | MCP servers |
 |---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md` | not yet |
+| Claude Code | `~/.claude/CLAUDE.md` | [commands for you to run](#claude-codes-mcp-servers) |
 | GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | not yet |
 | Gemini CLI | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
 | Codex CLI | `~/.codex/AGENTS.md` | not yet |
@@ -90,6 +90,21 @@ Every CLI gets the name in its own way, such as `$ISSUES_TOKEN`, and looks the v
 - **If a server with the same name is there already**, or you changed one of ours there, it stays, and `cliws sync` says so. Take it out in the CLI's file if config sync should write it.
 - **A settings file with comments** (`// …`) is left alone, and `cliws sync` says so.
 - A `$NAME` in `args`, `env` or `url` is passed on as it is. Some CLIs put the variable's value there, others don't.
+
+### Claude Code's MCP servers
+
+Claude Code keeps them in `~/.claude.json`, next to the state of your account. Config sync **never opens that file**. Instead, `cliws sync` shows the commands of Claude Code's own that do it, and you run them:
+
+```
+Claude Code: its MCP servers are in a file that config sync never opens. Run this yourself in PowerShell:
+  claude mcp add --scope user --env 'ISSUES_TOKEN=${ISSUES_TOKEN}' --transport stdio issues '--' npx -y '@example/issues-mcp'
+```
+
+- On Windows they are for **PowerShell**, not for Command Prompt. On Linux and macOS they are for your usual shell.
+- `--apply` remembers that you saw them, so after that only new ones are shown. `cliws sync --tool claude` shows all of them again.
+- For a server that changed there is a `claude mcp remove` first. If that server is at an address, Claude Code then also forgets your sign-in there, and `cliws sync` says so.
+- Claude Code has the `${NAME}` filled in when it starts a server, so the variable has to be set where you start it.
+- A server with a double quote in one of its arguments can't be passed in every PowerShell. `cliws sync` says so; add that one by hand.
 
 ## Backups
 

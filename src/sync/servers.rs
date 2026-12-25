@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
 
 use super::secrets;
@@ -46,9 +45,9 @@ pub struct Server {
 impl Server {
     /// The variables its program gets, for a CLI that wants them by name with
     /// a value. `variable` is how it says that one comes from the user's own.
-    pub fn env_with(&self, variable: fn(&str) -> String) -> Json {
+    pub fn env_with(&self, variable: fn(&str) -> String) -> Vec<(String, String)> {
         let ServerKind::Program { env, env_vars, .. } = &self.kind else {
-            return Json::Object(Map::new());
+            return Vec::new();
         };
         let fixed = env
             .iter()
@@ -58,14 +57,14 @@ impl Server {
     }
 
     /// The same for the headers for its address.
-    pub fn headers_with(&self, variable: fn(&str) -> String) -> Json {
+    pub fn headers_with(&self, variable: fn(&str) -> String) -> Vec<(String, String)> {
         let ServerKind::Address {
             bearer_token_env_var,
             env_http_headers,
             ..
         } = &self.kind
         else {
-            return Json::Object(Map::new());
+            return Vec::new();
         };
         let token = bearer_token_env_var.iter();
         let token = token.map(|name| {

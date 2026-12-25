@@ -117,11 +117,14 @@ fn server_entry(server: &Server) -> Value {
     match &server.kind {
         ServerKind::Program { command, args, .. } => with_filled(
             json!({"command": command}),
-            [("args", json!(args)), ("env", server.env_with(variable))],
+            [
+                ("args", json!(args)),
+                ("env", Value::from_iter(server.env_with(variable))),
+            ],
         ),
         ServerKind::Address { url, .. } => with_filled(
             json!({"httpUrl": url}),
-            [("headers", server.headers_with(variable))],
+            [("headers", Value::from_iter(server.headers_with(variable)))],
         ),
     }
 }
