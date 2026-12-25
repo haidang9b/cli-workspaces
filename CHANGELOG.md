@@ -62,6 +62,9 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 - Fixed: a click on **Stage** or **Discard** for a block or a line could do
   nothing, or say the file had changed when it hadn't, right after its diff
   appeared.
+- Fixed: when the window or `cliws tui` crashed or was ended just as a tab was
+  starting, its shell or CLI could keep running where you couldn't see it, until
+  the computer was restarted. It now ends too.
 - **Gemini CLI's conversations are in the list too.** `cliws history` shows
   them between Claude Code's, and `cliws resume` goes on with exactly the one
   you picked, in its own folder on disk. That needs a Gemini CLI that takes a

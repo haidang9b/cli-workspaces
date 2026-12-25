@@ -73,7 +73,7 @@ Closed tabs are only kept while the window is open.
 
 ## Reopening the tabs of last time
 
-Closing the window ends the programs in its tabs, so it asks first while any are still running. The tabs themselves are remembered, also when the window crashed or the computer restarted. The next time the window opens, the start screen lists them:
+Closing the window ends the programs in its tabs, so it asks first while any are still running. They also end when the window crashes. The tabs themselves are remembered, also when the window crashed or the computer restarted. The next time the window opens, the start screen lists them:
 
 - **Reopen 4 tabs** brings them back in the same order, with their layouts and the names you gave them, and the tab you were in in front. Shells start again. A pane that ran a CLI comes back empty, and its list starts with **Resume…**, to [go on with the conversation](#going-on-with-the-conversation), and then that CLI, for a new one.
 - **Forget them** removes the offer.
