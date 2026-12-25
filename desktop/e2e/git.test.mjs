@@ -7,7 +7,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { git, openText, waitForDocument, withProject } from './project.mjs';
+import { git, justDrawn, openText, waitForDocument, withProject } from './project.mjs';
 
 const MIDDLE = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'].join('\n');
 const text = (first, last) => `${first}\n${MIDDLE}\n${last}\n`;
@@ -60,8 +60,8 @@ async function menu(window, ...labels) {
 
 /** Click a button that a row shows under the pointer. */
 async function rowAction(window, row, text, action) {
-  const button = `${row} [aria-label^="${action}"]`;
-  const shows = () => window.look((button) => [...document.querySelectorAll(button)].some((node) => node.getClientRects().length > 0), button);
+  const button = `${row}:hover [aria-label^="${action}"]`;
+  const shows = () => window.look((button, row, text) => document.querySelector(button)?.closest(row).textContent.includes(text), button, row, text);
   // The list may redraw just then, with the row somewhere else: point at it again.
   for (let i = 0; i < 100; i++) {
     await window.hover(row, text);
@@ -290,6 +290,28 @@ describe('Git', { concurrency: 4 }, () => {
       await project.gitSays('a.txt\nc.txt', 'diff', '--cached', '--name-only');
       await window.waitFor('both', () => document.querySelectorAll('.file-row[data-section="staged"]').length === 2);
       assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test("a row's buttons take the click that comes just as the list is drawn anew", async () => {
+    await inRepository({}, async (window, project) => {
+      await project.write('app.txt', text('ONE', 'ten'));
+      project.git('stash', '-q');
+      await project.write('notes.txt', 'changed\n');
+      await openPanel(window);
+      await says(window, '.stash-row', 'First version');
+
+      await window.hover('.file-row', 'notes.txt');
+      const another = () => project.write('zz.txt', 'new\n');
+      await window.click('.file-row [aria-label="Stage"]', '', { aimed: justDrawn(window, '.file-row', another) });
+      await project.gitSays('notes.txt', 'diff', '--cached', '--name-only');
+      await says(window, '.file-row[data-section="staged"]', 'notes.txt');
+
+      await window.hover('.stash-row');
+      const longer = () => project.write('zz.txt', 'new\nand longer\n');
+      await window.click('.stash-row [aria-label^="Apply"]', '', { aimed: justDrawn(window, '.stash-row', longer) });
+      await project.gitSays('app.txt', 'diff', '--name-only');
+      assert.notEqual(project.git('stash', 'list'), '');
     });
   });
 

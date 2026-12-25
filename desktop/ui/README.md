@@ -40,6 +40,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
 | `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
+| `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |

@@ -7,6 +7,7 @@
 // untrusted text.
 
 import { confirmDialog, showMenu } from './dialogs.js';
+import { askFocus } from './focus.js';
 import { Documents, recall, remember } from './documents.js';
 import { icon } from './icons.js';
 import { button, el, steady } from './reviewparts.js';
@@ -468,7 +469,7 @@ export function createFiles({ api, host, fontSize }) {
       });
       field.addEventListener('blur', () => {
         // Clicking elsewhere keeps a name that was typed, as in Explorer.
-        if (field.value.trim() && field.value !== name && document.hasFocus()) finishNaming(field.value);
+        if (field.value.trim() && field.value !== name && document.hasFocus()) finishNaming(field.value, { focus: false });
         else cancelNaming();
       });
       field.focus();
@@ -487,7 +488,8 @@ export function createFiles({ api, host, fontSize }) {
     redraw();
   }
 
-  async function finishNaming(value) {
+  async function finishNaming(value, { focus = true } = {}) {
+    const mayFocus = askFocus();
     const { naming } = state;
     if (!naming || naming.busy) return;
     const name = value.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
@@ -511,10 +513,11 @@ export function createFiles({ api, host, fontSize }) {
     cancelNaming();
     own().selected = path;
     await attempt(refresh);
-    if (naming.kind === 'file') openFile(path);
+    focus &&= mayFocus();
+    if (naming.kind === 'file') openFile(path, { focus });
     else {
       select(path, { scroll: true });
-      tree.focus({ preventScroll: true });
+      if (focus) tree.focus({ preventScroll: true });
     }
   }
 
@@ -954,10 +957,11 @@ export function createFiles({ api, host, fontSize }) {
     flush: () => documents.flush(),
     /** Open a file named from the repository's top. False when it's outside this directory. */
     async openInRepo(path, options) {
+      const mayFocus = askFocus();
       if (!state.marks) await refresh();
       const prefix = state.marks?.prefix ?? '';
       if (!path.startsWith(prefix)) return false;
-      await documents.open(path.slice(prefix.length), options);
+      await documents.open(path.slice(prefix.length), { focus: mayFocus(), ...options });
       return true;
     },
     describe: () => documents.describe(),
