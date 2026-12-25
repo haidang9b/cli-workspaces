@@ -18,7 +18,7 @@ Each run uses your Claude plan like any other session does.
 
 ## When
 
-- **You changed a skill**: run its evals, and those of the skills that call it (`build` calls `tdd`, `e2e` and `audit`; `fix` calls `investigate` and `e2e`).
+- **You changed a skill**: run its evals, and those of the skills that call it (`build` calls `tdd`, `e2e` and `audit`; `fix` calls `investigate`, `diagnosing-bugs` and `e2e`; `investigate` and `diagnosing-bugs` call each other; `grill` calls `domain-modeling`; `codebase-design` calls `domain-modeling`; `improve-codebase-architecture` calls both).
 - **A skill did something wrong in real work**: add a case that shows it, see it fail, then change the skill. Test first applies here too.
 - **You add a skill**: its first eval comes with it.
 
