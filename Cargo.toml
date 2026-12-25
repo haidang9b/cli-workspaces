@@ -41,7 +41,7 @@ members = ["desktop"]
 [workspace.package]
 # One version for cliws and cliws-app. Bump it here (and in CHANGELOG.md),
 # nowhere else: the window and tauri.conf.json read it from Cargo.
-version = "0.2.1"
+version = "0.2.2"
 
 [profile.release]
 lto = "thin"
