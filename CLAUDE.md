@@ -189,7 +189,8 @@ scripts/cliws-setup.iss  # the Inno Setup installer, compiled only by the releas
 desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/main.rs    # window setup, exit-poll thread (emits `session-exit`), close-with-running-sessions guard
   src/api.rs     # #[tauri::command]s: overview, save/remove workspace, pick_folder, git_status, sessions
-  src/review.rs  # #[tauri::command]s of the review panel: thin wrappers over cli_workspaces::git
+  src/review.rs  # #[tauri::command]s of the review panel: thin wrappers over cli_workspaces::git, and ::files for
+                 #   what shows or discards a file
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
   src/sessions.rs# raw `pty::Pty` per tab; output -> batching thread -> Tauri Channel (raw bytes, ordered)
@@ -294,6 +295,8 @@ Gemini resumes by *index within the current project*, not by a stable id. The Ge
 - Never `--force`, `--amend`, `--no-verify`, or an automatic merge / rebase. Pull is fast-forward only. `worktree remove` is never forced.
 - Paths go through stdin as literal pathspecs (`write_paths`) and must stay inside the repository; names of branches and commits are checked before use, so nothing is ever taken for an option.
 - Discard re-reads the status first and does nothing if any path isn't listed anymore. The UI asks before calling it.
+- `Git` doesn't know which files are a CLI's own. A command that shows a file's lines or throws them away goes through
+  `files` (`files::diff`, `files::discard_all`), which asks `files::guard` first.
 
 ### TUI
 - While the TUI is active, nothing but ratatui writes to stdout/stderr. Logs go to a file through `tracing` + `tracing-appender`.
