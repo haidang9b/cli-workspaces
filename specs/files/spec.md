@@ -24,7 +24,7 @@ All in the **window**.
 - **B2.** Directories come first, then files, in natural order without regard to case: `file2` before `file10`. `.git` isn't listed.
 - **B3.** A directory is read when it's opened. Of a very big one, the first 2000 entries are listed, and a last row says there are more. One that can't be read says why, and the rest of the tree still works.
 - **B4.** A chain of directories that each hold only one directory is one row (`src/main/java`). The ⋯ menu turns that off.
-- **B5.** The tree refreshes by itself: files a CLI makes, renames or deletes show up within a few seconds, and open directories, the selection and the scroll position stay.
+- **B5.** The tree refreshes by itself: files a CLI makes, renames or deletes show up within a few seconds, and open directories, the selection and the scroll position stay. A click counts even if the tree, or the list of open documents, changes while the button is down.
 - **B6.** Names are colored by what git knows: new, modified, staged, conflicted, ignored. A closed directory shows that something in it changed.
 - **B7.** New file, new folder, rename (F2) and move (drag onto a directory) work in the tree. Nothing is ever overwritten: a taken or impossible name is refused, and the reason is shown.
 - **B8.** Delete asks first, then moves to the Recycle Bin (Trash).

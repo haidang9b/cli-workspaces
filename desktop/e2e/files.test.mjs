@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { git, openText, treeNames, waitForDocument, waitForRow, withProject } from './project.mjs';
 
 const BANNER = '.doc-banner:not([hidden])';
+const NEXT_LOOK = 4000; // ms: by then the window has looked at the disk again, which it does every 3 s
 const FILES = {
   '.gitignore': 'out/\n',
   'src/main/app.js': "import { add } from './math.js';\n\nconsole.log(add(1, 2));\n",
@@ -333,6 +334,70 @@ describe('Files', { concurrency: 5 }, () => {
       await window.waitFor('the panel to close', () => document.querySelector('.review[hidden], #review[hidden]'));
       assert.equal(await typed(), screen, 'nothing was typed into the session');
       assert.deepEqual(window.problems, []);
+    });
+  });
+
+  // What a list shows can change between pressing the button and letting it go.
+  const meanwhile = (change, wait = NEXT_LOOK) => ({
+    holding: async () => {
+      await change();
+      await sleep(wait);
+    },
+  });
+
+  test('a click on the tree counts when a file appears during it', async () => {
+    await withProject({ files: FILES }, async (window, project) => {
+      await window.click('#toggle-files');
+      await waitForRow(window, 'notes.txt');
+      await window.click('.tree-row.dir', 'docs', meanwhile(() => project.write('zz-new.txt', 'z\n')));
+      await waitForRow(window, 'file10.txt');
+      await waitForRow(window, 'zz-new.txt');
+    });
+  });
+
+  test('a click on an open file counts when another one is saved during it', async () => {
+    await withProject({ files: FILES }, async (window, project) => {
+      await window.click('#toggle-files');
+      await openText(window, 'notes.txt');
+      await openText(window, '.gitignore');
+      await window.click('.view-line');
+      await window.type('X');
+      await window.waitFor('the dot', () => document.querySelector('.doc-tab[aria-selected="true"] .doc-dot:not([hidden])'));
+      await window.click('.doc-tab', 'notes.txt', meanwhile(() => project.becomes('.gitignore', 'out/X\n'), 300));
+      await waitForDocument(window, 'notes.txt');
+      await window.waitFor('no dot', () => !document.querySelector('.doc-tab .doc-dot:not([hidden])'));
+    });
+  });
+
+  test('Stage counts when another file changes during the click', async () => {
+    await withProject({ files: FILES, uncommitted: { 'notes.txt': 'one\r\n2\r\n' } }, async (window, project) => {
+      await window.click('#toggle-review');
+      await window.click('.file-row', 'notes.txt'); // its buttons show while the pointer is on it
+      await window.click('.file-row [aria-label="Stage"]', '', meanwhile(() => project.write('fresh.txt', 'new\n')));
+      await window.waitFor('the staged file', () => document.querySelector('.file-row[data-section="staged"][data-path="notes.txt"]'));
+      await window.waitFor('the new file', () => document.querySelector('.file-row[data-path="fresh.txt"]'));
+    });
+  });
+
+  test('a click on a commit counts when another one is made during it', async () => {
+    await withProject({ files: FILES }, async (window, project) => {
+      await window.click('#toggle-review');
+      await window.click('.review-tab', 'History');
+      const commit = () => git(project.dir, 'commit', '-q', '--allow-empty', '-m', 'Second version');
+      await window.click('.commit-row', 'First version', meanwhile(commit));
+      await window.waitFor('the commit', () => document.querySelector('.commit-detail').textContent.includes('First version'));
+      await window.waitFor('the new commit', () => document.querySelector('.commit-list').textContent.includes('Second version'));
+    });
+  });
+
+  test('a click on a worktree counts when another one is made during it', async () => {
+    await withProject({ files: FILES }, async (window, project) => {
+      await window.click('#toggle-review');
+      await window.click('.review-tab', 'Worktrees');
+      const add = () => git(project.dir, 'worktree', 'add', '-q', '-b', 'other', path.join(project.home.root, 'other'));
+      await window.click('.worktree button', 'Open…', meanwhile(add));
+      await window.waitFor('the menu', () => document.querySelector('.menu-item'));
+      await window.waitFor('the new worktree', () => document.querySelectorAll('.worktree').length === 2);
     });
   });
 

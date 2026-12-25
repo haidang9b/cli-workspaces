@@ -66,6 +66,33 @@ export function fileRow(file, { selected = false, comments = 0, fresh = null, ac
   return row;
 }
 
+/**
+ * `draw`, for a list that also redraws when nobody asked: it waits while a mouse button is down on
+ * something in `list`. A row that is replaced between press and release never gets its click.
+ */
+export function steady(list, draw) {
+  let held = false;
+  let due = false;
+  const redraw = () => {
+    due = held;
+    if (!held) draw();
+  };
+  const letGo = () => {
+    if (!held) return;
+    held = false;
+    // The click comes right after this, and still needs the row.
+    setTimeout(() => {
+      if (due) redraw();
+    });
+  };
+  list.addEventListener('pointerdown', (event) => {
+    held = event.target !== list; // on the scroll bar or below the rows, nothing can get lost
+  });
+  // A drag ends with pointercancel, and switching to another program with blur.
+  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, letGo);
+  return redraw;
+}
+
 /** ↑/↓/Home/End move the selection in a list; `pick(row)` selects. */
 export function listKeys(list, selector, pick) {
   list.addEventListener('keydown', (event) => {

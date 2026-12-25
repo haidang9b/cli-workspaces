@@ -15,6 +15,11 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
 ## 0.2.3 (unreleased)
 
+- **Clicks no longer get lost** in Files and the review panel. When a list
+  changed just as you clicked (a CLI made a file, or your last edit was being
+  saved), the click could do nothing: on a file or an open document, on Stage,
+  on a commit or on a worktree.
+
 ## 0.2.2 (2026-12-25)
 
 - **Files** (Ctrl+Shift+E, or the new title bar button): browse the folder of

@@ -2,7 +2,7 @@
 // pick with its message, files and changes. Read-only.
 
 import { DiffView } from './diffview.js';
-import { button, el, fileRow, listKeys, plural } from './reviewparts.js';
+import { button, el, fileRow, listKeys, plural, steady } from './reviewparts.js';
 
 const PAGE = 200; // commits loaded at a time
 const ROW = 26; // px; the graph's rows and the list's rows are the same height
@@ -58,6 +58,7 @@ export class HistoryView {
   #store;
   #host;
   #diff;
+  #paintList; // #render, when no click would get lost
   #dir = null;
   #root = null;
   #all = false;
@@ -93,6 +94,7 @@ export class HistoryView {
       if (row) this.#select(row.dataset.id);
     });
     listKeys(this.list, '.commit-row', (row) => this.#select(row.dataset.id));
+    this.#paintList = steady(this.list, () => this.#render());
 
     this.side = el('div', 'commit-detail');
     this.side.append(el('p', 'review-empty', 'Pick a commit to see what it changed.'));
@@ -142,10 +144,11 @@ export class HistoryView {
     const news = await this.#api.gitHistory(dir, all, limit, this.#history?.key ?? null);
     if (!news || dir !== this.#dir || all !== this.#all || limit !== this.#limit) return;
     this.#history = news;
-    this.#render();
+    this.#paintList();
   }
 
   #render() {
+    if (!this.#history) return; // another folder meanwhile
     const { commits, lanes, more, changed } = this.#history;
     const top = this.list.scrollTop;
     const count = commits.filter((commit) => commit.id).length;

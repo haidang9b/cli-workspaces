@@ -392,11 +392,18 @@ describe('Viewers', { concurrency: 5 }, () => {
           },
           text,
         );
+      /** Ctrl+Home, until the page has stopped: it glides there, and what is clicked meanwhile moves away. */
+      const toTop = async () => {
+        await window.press('Home', { ctrl: true });
+        await window.waitFor('the top of the page', () =>
+          [...document.querySelectorAll('.md-scroll')].some((node) => node.getClientRects().length && node.scrollTop === 0),
+        );
+      };
       await window.press('e', { ctrl: true, shift: true });
       await openFile(window, 'one.md');
       await window.click('.md-page a, .md-page [data-href]', 'down');
       await atTop('Far away');
-      await window.press('Home', { ctrl: true });
+      await toTop();
       // A web link is copied: nothing here opens a browser, or goes online.
       await window.catchCopies();
       await window.click('.md-page a, .md-page [data-href]', 'away');
@@ -418,7 +425,7 @@ describe('Viewers', { concurrency: 5 }, () => {
       assert.equal(await front(), 1);
 
       // Esc drops what was typed in a block.
-      await window.press('Home', { ctrl: true });
+      await toTop();
       await window.click('.md-page h1', 'Two', { count: 2 });
       await window.waitFor('the block editor', () => document.activeElement?.matches('.md-editor textarea'));
       await window.type('nothing');
