@@ -75,7 +75,8 @@ export function createReview({ root, api, host, fontSize }) {
     bases: null,
     worktrees: null,
     listKey: null,
-    diffKey: null,
+    diffKey: null, // of the diff on show
+    diffWanted: null, // of the one asked for last
     acting: null, // the name of the git action that is running
     carry: null, // paths that stay looked at while they're staged or unstaged
   };
@@ -798,14 +799,19 @@ export function createReview({ root, api, host, fontSize }) {
     const source = sourceOf(entry);
     const same = `${section}:${file.path}`;
     const key = JSON.stringify([source, file, state.changes.commit]);
+    state.diffWanted = key;
     if (key !== state.diffKey?.key) {
       const answer = await api.gitDiff(dir, source, file.path, file.oldPath);
       if (dir !== state.dir || own.section !== section || own.path !== file.path) return;
-      const keepScroll = state.diffKey?.same === same;
-      state.diffKey = { key, same };
-      paintDiffHead(file);
-      const shown = { root: repoRoot(), scope: source.kind === 'commit' ? source.id : 'work', path: file.path, diff: answer };
-      diff.show({ ...shown, ...diffActions(section, file, answer) }, { keepScroll });
+      if (key !== state.diffWanted) return; // it changed meanwhile, and the newer one is on its way
+      // A click on the file and the timer can both have asked. Drawn twice, the buttons would move under the pointer.
+      if (key !== state.diffKey?.key) {
+        const keepScroll = state.diffKey?.same === same;
+        state.diffKey = { key, same };
+        paintDiffHead(file);
+        const shown = { root: repoRoot(), scope: source.kind === 'commit' ? source.id : 'work', path: file.path, diff: answer };
+        diff.show({ ...shown, ...diffActions(section, file, answer) }, { keepScroll });
+      }
     }
     // Seen only when it really was on screen.
     if (document.hasFocus() && !document.hidden && freshness(section, file)) {

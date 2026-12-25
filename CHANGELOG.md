@@ -59,6 +59,9 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 - Fixed: in a repository where git takes more than three seconds, the review
   panel never caught up after some actions: **Stashing…** and renaming a branch
   stayed open, and **Undo last commit** didn't bring the message back.
+- Fixed: a click on **Stage** or **Discard** for a block or a line could do
+  nothing, or say the file had changed when it hadn't, right after its diff
+  appeared.
 - **Gemini CLI's conversations are in the list too.** `cliws history` shows
   them between Claude Code's, and `cliws resume` goes on with exactly the one
   you picked, in its own folder on disk. That needs a Gemini CLI that takes a

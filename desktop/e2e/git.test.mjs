@@ -365,6 +365,42 @@ describe('Git', { concurrency: 4 }, () => {
     });
   });
 
+  test('a diff that was asked for twice is drawn once, so no button moves under the pointer', async () => {
+    await inRepository({ uncommitted: { 'app.txt': text('one\nnew a', 'TEN') } }, async (window) => {
+      await openPanel(window);
+      // Asked again before the first answer is there, as when the list is loaded again just after a click on a file.
+      // The second answer comes late.
+      await window.look(async () => {
+        const { api } = await import('/api.js');
+        const ask = api.gitDiff;
+        let asked = 0;
+        let askedAgain;
+        const again = new Promise((resolve) => (askedAgain = resolve));
+        api.gitDiff = async (...args) => {
+          const turn = ++asked;
+          if (turn === 2) askedAgain();
+          const answer = await ask(...args);
+          if (turn === 1) await again;
+          if (turn === 2) await new Promise((resolve) => (globalThis.letItCome = resolve));
+          return answer;
+        };
+      });
+      await window.click('.file-row', 'app.txt', { count: 2 });
+      await window.waitFor('two blocks', () => document.querySelectorAll('.hunk-head').length === 2);
+      await window.click('.diff-line.added .diff-gutter');
+      await window.waitFor('the second answer', () => document.querySelector('.comment-editor') && globalThis.letItCome);
+      await window.look(() => {
+        globalThis.block = document.querySelector('.hunk-head');
+        globalThis.letItCome();
+      });
+      await sleep(300);
+      assert.ok(await window.look(() => document.querySelector('.comment-editor .comment-note').hidden), 'nothing changed in the file');
+      await window.click('.comment-editor button', 'Cancel');
+      assert.ok(await window.look(() => globalThis.block.isConnected), 'the diff is the one that was there');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test('from a commit in History: cherry-pick, tag, revert, check out; then undo the last commit', async () => {
     await inRepository({}, async (window, project) => {
       identify(project.git);
