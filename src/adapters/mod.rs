@@ -28,6 +28,7 @@ fn with_filled<const N: usize>(mut entry: Value, more: [(&str, Value); N]) -> Va
         let empty = match &value {
             Value::Array(all) => all.is_empty(),
             Value::Object(all) => all.is_empty(),
+            Value::Null => true,
             _ => false,
         };
         if !empty {
@@ -108,10 +109,17 @@ impl KnownPath {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    Json,
+    Toml,
+}
+
 /// A settings file of a tool with the user's MCP servers.
 pub struct ServersFile {
     /// In its config dir.
     pub name: &'static str,
+    pub syntax: Syntax,
     /// What they are under.
     pub key: &'static str,
     /// How the tool wants one written.
@@ -322,9 +330,12 @@ mod tests {
             written,
             [
                 (ToolId::Claude, vec!["CLAUDE.md"]),
-                (ToolId::Copilot, vec!["copilot-instructions.md"]),
+                (
+                    ToolId::Copilot,
+                    vec!["copilot-instructions.md", "mcp-config.json"]
+                ),
                 (ToolId::Gemini, vec!["GEMINI.md", "settings.json"]),
-                (ToolId::Codex, vec!["AGENTS.md"]),
+                (ToolId::Codex, vec!["AGENTS.md", "config.toml"]),
             ]
         );
     }
@@ -362,6 +373,36 @@ mod tests {
         assert_eq!(
             entries_for(ToolId::Gemini, "[mcp_servers.a]\ncommand = 'a'"),
             [r#"{"command":"a"}"#]
+        );
+    }
+
+    #[test]
+    fn copilot_gets_a_server_with_its_kind_and_all_of_its_tools() {
+        assert_eq!(
+            entries_for(ToolId::Copilot, TWO_SERVERS),
+            [
+                r#"{"type":"http","url":"https://x.example/mcp","headers":{"Authorization":"Bearer ${DOCS_TOKEN}","X-Team":"${TEAM}"},"tools":["*"]}"#,
+                r#"{"type":"local","command":"npx","args":["-y","issues"],"env":{"LEVEL":"info","ISSUES_TOKEN":"${ISSUES_TOKEN}"},"tools":["*"]}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Copilot, "[mcp_servers.a]\ncommand = 'a'"),
+            [r#"{"type":"local","command":"a","args":[],"tools":["*"]}"#]
+        );
+    }
+
+    #[test]
+    fn codex_gets_a_server_as_it_is_shared() {
+        assert_eq!(
+            entries_for(ToolId::Codex, TWO_SERVERS),
+            [
+                r#"{"url":"https://x.example/mcp","bearer_token_env_var":"DOCS_TOKEN","env_http_headers":{"X-Team":"TEAM"}}"#,
+                r#"{"command":"npx","args":["-y","issues"],"env":{"LEVEL":"info"},"env_vars":["ISSUES_TOKEN"]}"#,
+            ]
+        );
+        assert_eq!(
+            entries_for(ToolId::Codex, "[mcp_servers.a]\nurl = 'http://a'"),
+            [r#"{"url":"http://a"}"#]
         );
     }
 

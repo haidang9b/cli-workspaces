@@ -2,9 +2,11 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 use super::memory::Servers;
-use super::{Change, Line, Server, json, read};
-use crate::adapters::ServersFile;
+use super::{Change, Line, Server, json, read, toml};
+use crate::adapters::{ServersFile, Syntax};
 
 /// What config sync would do with one settings file.
 #[derive(Default)]
@@ -28,7 +30,7 @@ pub(super) fn compare(
     }
     let before = read(file)?;
     let mut after = before.clone().unwrap_or_default();
-    let there = json::servers(&after, kind.key)?;
+    let there = servers(kind, &after)?;
     let mut result = Settings::default();
     let mut lines = Vec::new();
 
@@ -46,9 +48,9 @@ pub(super) fn compare(
             continue;
         }
         if now != Some(&wanted) {
-            after = json::put(&after, kind.key, name, Some(&wanted))?;
-            lines.extend(now.map(|now| Line::Removed(json::line(name, now))));
-            lines.push(Line::Added(json::line(name, &wanted)));
+            after = put(kind, &after, name, Some(&wanted))?;
+            lines.extend(now.map(|now| Line::Removed(line(kind, name, now))));
+            lines.push(Line::Added(line(kind, name, &wanted)));
         }
         result.ours.insert(name.clone(), wanted);
     }
@@ -57,8 +59,8 @@ pub(super) fn compare(
         match there.get(name) {
             None => {}
             Some(now) if now == was => {
-                after = json::put(&after, kind.key, name, None)?;
-                lines.push(Line::Removed(json::line(name, was)));
+                after = put(kind, &after, name, None)?;
+                lines.push(Line::Removed(line(kind, name, was)));
             }
             Some(_) => result.notes.push(format!(
                 "the server {name:?} in {} was changed since config sync wrote it, so it isn't \
@@ -76,6 +78,33 @@ pub(super) fn compare(
         });
     }
     Ok(result)
+}
+
+fn servers(kind: &ServersFile, text: &str) -> Result<Servers, String> {
+    match kind.syntax {
+        Syntax::Json => json::servers(text, kind.key),
+        Syntax::Toml => toml::servers(text, kind.key),
+    }
+}
+
+fn put(
+    kind: &ServersFile,
+    text: &str,
+    name: &str,
+    entry: Option<&Value>,
+) -> Result<String, String> {
+    match kind.syntax {
+        Syntax::Json => json::put(text, kind.key, name, entry),
+        Syntax::Toml => toml::put(text, kind.key, name, entry),
+    }
+}
+
+/// A server on one line, to show it.
+fn line(kind: &ServersFile, name: &str, entry: &Value) -> String {
+    match kind.syntax {
+        Syntax::Json => json::line(name, entry),
+        Syntax::Toml => toml::line(kind.key, name, entry),
+    }
 }
 
 fn stays(file: &Path, name: &str, was_ours: bool) -> String {
@@ -102,6 +131,37 @@ mod tests {
     const ISSUES: &str = "[mcp_servers.issues]\ncommand = 'npx'\nargs = ['-y', 'issues']\n";
     const DOCS: &str = "[mcp_servers.docs]\nurl = 'https://x.example/mcp'\n";
     const SHOWN: &str = r#""issues": {"command":"npx","args":["-y","issues"]}"#;
+
+    #[test]
+    fn copilots_and_codexs_own_servers_stay_while_ours_come_and_go() {
+        let home = Home::with(&["copilot", "codex"]);
+        let copilot = home.paths.in_home(".copilot/mcp-config.json");
+        let codex = home.paths.in_home(".codex/config.toml");
+        let toml =
+            "# mine\nmodel = 'x'\n\n[mcp_servers.mine]\ncommand = 'mine'\n\n[z]\nb = 1 # c\n";
+        put(&codex, toml);
+        home.share_servers(ISSUES);
+        // Copilot CLI has no such file yet.
+        assert_eq!(home.apply().written, [copilot.clone(), codex.clone()]);
+        assert!(text_of(&copilot).contains("\"type\": \"local\""));
+        let ours = "[mcp_servers.issues]\ncommand = \"npx\"\nargs = [\"-y\", \"issues\"]\n";
+        assert_eq!(text_of(&codex), format!("{toml}\n{ours}"));
+        assert!(home.changes().is_empty());
+
+        // The user's own with a shared name.
+        home.share_servers("[mcp_servers.mine]\ncommand = 'other'\n");
+        let note = &notes(&home)[0];
+        assert!(
+            note.contains("config.toml isn't from config sync"),
+            "{note}"
+        );
+        home.apply();
+        assert_eq!(text_of(&codex), toml);
+        home.share_servers("");
+        home.apply();
+        assert_eq!(text_of(&copilot), "{\n  \"mcpServers\": {}\n}\n");
+        assert_eq!(text_of(&codex), toml);
+    }
 
     /// With only Gemini CLI installed.
     fn home() -> Home {

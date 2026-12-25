@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
-use super::{Adapter, KnownPath, ServersFile, ToolId, entries, seconds, with_filled};
+use super::{Adapter, KnownPath, ServersFile, Syntax, ToolId, entries, seconds, with_filled};
 use crate::history::{Ends, SavedSession, read_all};
 use crate::paths::Paths;
 use crate::sync::{Server, ServerKind};
@@ -59,6 +59,7 @@ impl Adapter for Gemini {
     fn servers_file(&self) -> Option<ServersFile> {
         Some(ServersFile {
             name: "settings.json",
+            syntax: Syntax::Json,
             key: "mcpServers",
             entry: server_entry,
         })

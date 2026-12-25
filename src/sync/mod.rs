@@ -16,6 +16,7 @@ mod settings;
 mod shared;
 #[cfg(test)]
 mod testing;
+mod toml;
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};

@@ -1321,6 +1321,59 @@ fn servers_from_the_shared_file_next_to_the_users_own_in_geminis_settings() {
     }
 }
 
+#[test]
+fn servers_reach_copilot_and_codex_in_their_own_formats() {
+    let home = Home::new();
+    home.stub("copilot");
+    home.stub("codex");
+    let cliws = |args: &[&str]| home.cliws_finding(home.path("bin").into(), args);
+    let shared = home.path("cliws-home/config/shared/mcp.toml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shared,
+        "[mcp_servers.issues]\ncommand = 'npx'\nenv_vars = ['ISSUES_TOKEN']\n",
+    )
+    .unwrap();
+    let config = home.path("codex/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let mine = "model = \"x\" # hunter2\r\n\r\n[tools]\r\nweb = true\r\n";
+    std::fs::write(&config, mine).unwrap();
+
+    let shown = cliws(&["sync"]).ok().out;
+    let line = "+ mcp_servers.issues = { command = \"npx\", env_vars = [\"ISSUES_TOKEN\"] }";
+    assert!(shown.contains(line), "{shown}");
+    assert!(shown.contains("mcp-config.json (new)"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    cliws(&["sync", "--apply"]).ok();
+    let ours = "\r\n[mcp_servers.issues]\r\ncommand = \"npx\"\r\nenv_vars = [\"ISSUES_TOKEN\"]\r\n";
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        format!("{mine}{ours}")
+    );
+    let copilot = std::fs::read(home.path("copilot/mcp-config.json")).unwrap();
+    let copilot: serde_json::Value = serde_json::from_slice(&copilot).unwrap();
+    assert_eq!(
+        copilot["mcpServers"]["issues"]["env"]["ISSUES_TOKEN"],
+        "${ISSUES_TOKEN}"
+    );
+
+    // Broken: left alone, and the other one still goes on.
+    let broken = "model = hunter2\n";
+    std::fs::write(&config, broken).unwrap();
+    std::fs::write(&shared, "").unwrap();
+    let ran = cliws(&["sync", "--apply"]).started_nothing();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.out.contains("isn't valid TOML, see line 1"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("hunter2"), "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), broken);
+    let copilot = std::fs::read_to_string(home.path("copilot/mcp-config.json")).unwrap();
+    assert!(!copilot.contains("issues"), "{copilot}");
+}
+
 /// Put a real program called claude on PATH that writes each of its arguments
 /// on a line of `seen.txt` next to it.
 fn claude_that_writes_its_arguments(home: &Home) -> PathBuf {

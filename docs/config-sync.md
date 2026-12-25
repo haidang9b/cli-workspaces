@@ -32,9 +32,9 @@ For what belongs to **one project**, use that project's own files, such as `CLAU
 | CLI | Instructions | MCP servers |
 |---|---|---|
 | Claude Code | `~/.claude/CLAUDE.md` | [commands for you to run](#claude-codes-mcp-servers) |
-| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | not yet |
+| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | `~/.copilot/mcp-config.json` |
 | Gemini CLI | `~/.gemini/GEMINI.md` | `~/.gemini/settings.json` |
-| Codex CLI | `~/.codex/AGENTS.md` | not yet |
+| Codex CLI | `~/.codex/AGENTS.md` | `~/.codex/config.toml` |
 
 - **A CLI that isn't installed is skipped.** `--tool <cli>` (`claude`, `copilot`, `gemini`, `codex`) does just that one, also when it isn't installed.
 - **If a CLI keeps its files somewhere else** because of its own variable (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `CODEX_HOME`), its file there is used.
@@ -88,7 +88,7 @@ Every CLI gets the name in its own way, such as `$ISSUES_TOKEN`, and looks the v
 
 - **Your own servers stay exactly as they are**, and so does everything else in the settings file. Config sync remembers which servers it wrote, and changes or takes out only those.
 - **If a server with the same name is there already**, or you changed one of ours there, it stays, and `cliws sync` says so. Take it out in the CLI's file if config sync should write it.
-- **A settings file with comments** (`// …`) is left alone, and `cliws sync` says so.
+- **A JSON settings file with comments** (`// …`) is left alone, and `cliws sync` says so. Comments in Codex CLI's `config.toml` are fine.
 - A `$NAME` in `args`, `env` or `url` is passed on as it is. Some CLIs put the variable's value there, others don't.
 
 ### Claude Code's MCP servers
