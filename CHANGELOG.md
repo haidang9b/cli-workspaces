@@ -54,6 +54,8 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   starts to while you're elsewhere: once, until you've looked at it. The flash
   can be turned off in Settings. Only the number shows there, never what a
   session says.
+- Fixed: `cliws profile add --env` without a name (`--env <value>`) repeated the
+  whole value in its error message, and that could be a token.
 
 ## 0.2.4 (2026-12-25)
 

@@ -9,7 +9,6 @@ use clap::{Args, Parser, Subcommand};
 use crate::adapters::ToolId;
 use crate::launcher::Launch;
 use crate::layout::Layout;
-use crate::profiles::parse_env_pair;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -133,8 +132,10 @@ pub struct ProfileAddArgs {
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
     /// Plain env var, KEY=VALUE (repeatable). Keys, tokens and passwords are refused
-    #[arg(long = "env", value_parser = parse_env_pair)]
-    pub env: Vec<(String, String)>,
+    // Taken apart by `profiles::parse_env_pair`, not here: clap's own message
+    // would repeat a value it can't parse, and that may be a token.
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
     /// Extra argument for the CLI (repeatable)
     #[arg(long = "arg", allow_hyphen_values = true)]
     pub args: Vec<String>,

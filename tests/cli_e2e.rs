@@ -332,8 +332,12 @@ fn a_secret_is_refused_and_written_nowhere() {
     let home = Home::new();
     let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
     let env = format!("SETTING={secret}");
+    let nameless = format!("={secret}");
     for args in [
         ["--env", env.as_str()],
+        // The name forgotten: the message must not repeat what it got.
+        ["--env", secret],
+        ["--env", nameless.as_str()],
         ["--env", "ANTHROPIC_API_KEY=x"],
         ["--arg", "--api-key=x"],
     ] {

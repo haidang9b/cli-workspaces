@@ -74,7 +74,11 @@ fn real_main() -> Result<i32> {
                     tool: args.tool,
                     cwd: args.cwd,
                     config_dir: args.config_dir,
-                    env: args.env,
+                    env: args
+                        .env
+                        .iter()
+                        .map(|pair| profiles::parse_env_pair(pair))
+                        .collect::<Result<_>>()?,
                     args: args.args,
                     force: args.force,
                 },
