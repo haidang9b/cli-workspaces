@@ -30,6 +30,12 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   you click. Shells start again; a pane that ran a CLI comes back empty with
   that CLI first in its list, so no new conversation starts by itself. It works
   after a crash too. What a program said it was doing is never saved.
+- **Go anywhere with Ctrl+Shift+P.** One box finds your open tabs, workspaces
+  and recent folders by a few letters of their name, their folder or what a
+  program says it's doing. Enter goes to the tab, or shows what you can run in
+  the workspace. Tabs that wait for you come first, so Ctrl+Shift+P and Enter
+  takes you to the next one. Enter or Esc held a moment too long in a menu or
+  dialog no longer goes on to the program behind it.
 
 ## 0.2.4 (2026-12-25)
 

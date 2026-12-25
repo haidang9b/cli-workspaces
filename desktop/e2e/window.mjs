@@ -288,8 +288,8 @@ class Window {
     }
   }
 
-  /** Press one key: `press('Enter')`, `press('a', { ctrl: true })`. */
-  async press(key, { ctrl = false, shift = false, alt = false } = {}) {
+  /** Press one key: `press('Enter')`, `press('a', { ctrl: true })`. `held`: how often the keyboard repeats it. */
+  async press(key, { ctrl = false, shift = false, alt = false, held = 0 } = {}) {
     const known = {
       Enter: 13,
       Escape: 27,
@@ -298,6 +298,8 @@ class Window {
       Delete: 46,
       End: 35,
       Home: 36,
+      PageUp: 33,
+      PageDown: 34,
       ArrowLeft: 37,
       ArrowUp: 38,
       ArrowRight: 39,
@@ -312,7 +314,9 @@ class Window {
       modifiers: (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0),
     };
     const text = key === 'Enter' ? '\r' : letter && !ctrl && !alt ? event.key : undefined;
-    await this.#send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, text });
+    for (let times = 0; times <= held; times++) {
+      await this.#send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, text, autoRepeat: times > 0 });
+    }
     await this.#send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   }
 

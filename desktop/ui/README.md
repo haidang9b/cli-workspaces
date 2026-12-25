@@ -43,6 +43,8 @@ These come from the project's CLAUDE.md and are not optional.
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons) |
+| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces and recent folders (see below) |
+| `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
@@ -288,7 +290,8 @@ export function isDialogOpen() // → boolean; app.js ignores its shortcuts whil
 ```
 
 All of them render into `#overlay-root`, trap focus while open, and give focus back to the element that had it
-before (often a terminal) when they close.
+before (often a terminal) when they close. The key that opened or closed one does nothing more while it's held
+down: its repeats would pick something in a menu that just opened, or answer the program in the terminal.
 
 ## terminals.js (agent B)
 
@@ -374,6 +377,22 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `host.open` (`reopenTabs` in app.js); tabs whose directory is gone stay on offer. **Forget** drops it.
 - Only `rememberedTab` in app.js says what is remembered of a tab. Never a program's title: it can quote a
   conversation.
+
+## jump.js
+
+`createJump({ host })` → `{ open(), refresh() }`. app.js calls `open` for Ctrl+Shift+P, and `refresh` when a tab
+closed. `host` is what the box needs from app.js: the tabs, workspaces and recent folders as plain data, and going to
+one. What is listed, in which order and what matches is decided here; the list itself is `pickDialog`'s.
+
+- Order: waiting tabs, the other tabs, workspaces, recent folders, each by last use (`tab.lastUsed`, set by
+  `activateTab`). It's taken when the box opens and then stays: only tabs that close leave it. The tab the user is in
+  is listed ("current"), but another place is selected first, so Enter alone goes to a waiting tab or the last one.
+- Every typed word has to be in what the row shows: a tab's name, its workspace, or what one of its programs says it's
+  doing; a workspace's name, folder, or the last name of its directory; a recent folder's name.
+- A tab is known by its id, never by its position. When the selected row's tab closes, nothing is selected.
+- Picking a workspace or recent folder opens its Open menu in the middle of the window (the sidebar may be hidden).
+- One more kind of place: add it to `places()`, with a `heading` and a `go()`. The top of the file says what a place
+  is. One that comes in later calls `redraw()`, which adds rows without moving the selected one.
 
 ## app.js (agent C)
 
@@ -466,7 +485,7 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
 - Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
-  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
+  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+P (the jump box), Ctrl+Shift+F (search the sidebar; Ctrl+F too, outside terminals and
   other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R

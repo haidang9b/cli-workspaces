@@ -1702,15 +1702,33 @@ function viewportSize() {
   return `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`;
 }
 
+/** The key that went down last, and what was on top then. */
+let pressed = { code: '', entry: null };
+
+// A key that opened or closed an overlay has done its work, also when it's held a moment too long. Its
+// repeats would pick something in the menu that just opened, or answer the program that has the keyboard again.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!event.repeat) {
+      pressed = { code: event.code, entry: topEntry() };
+    } else if (event.code === pressed.code && topEntry() !== pressed.entry) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },
+  true,
+);
+
 document.addEventListener(
   'keydown',
   (event) => {
     const entry = topEntry();
     if (!entry) return;
     // app.js turns its shortcuts off while an overlay is open, so keep the
-    // page from reloading here.
+    // page from reloading here, and from being printed (Ctrl+Shift+P again).
     const key = String(event.key ?? '');
-    if (key === 'F5' || ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'r')) {
+    if (key === 'F5' || ((event.ctrlKey || event.metaKey) && /^[rp]$/i.test(key))) {
       event.preventDefault();
       event.stopPropagation();
       return;

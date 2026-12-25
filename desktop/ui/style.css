@@ -1791,6 +1791,38 @@ mark.search-hit {
   color: var(--text-dim);
 }
 
+/* The jump box: a place's symbol, its name, and what else is known of it. A long path is cut before its last name. */
+
+.jump-symbol {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  color: var(--ws-color, var(--text-dim));
+}
+
+.jump-about {
+  display: flex;
+  justify-content: flex-end;
+  white-space: pre;
+}
+
+.jump-part,
+.jump-above {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jump-above {
+  flex-shrink: 1000;
+}
+
+.jump-part + .jump-part::before,
+.jump-part + .jump-above::before {
+  content: " · ";
+}
+
 .picker-note {
   margin: 0;
   padding: 8px 10px;

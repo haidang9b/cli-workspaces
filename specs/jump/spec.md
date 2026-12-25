@@ -1,10 +1,10 @@
 # Jump: one box that goes anywhere
 
-Status: draft
+Status: agreed
 Milestone: M3.4
 Written: 2026-12-25
 
-Not grilled yet. The behaviors are a proposal, and **Open questions** lists what the user still has to decide, each with a recommended answer.
+Agreed on 2026-12-25: the user took the recommended answer to every open question, without an interview.
 
 ## Problem
 
@@ -37,9 +37,15 @@ All in the **window**.
 | Tool files: read-only, or backup + merge + dry run | Not affected |
 | Git: a repository changes only on a click, nothing forced | Not affected |
 
+## Decisions
+
+- **Ctrl+Shift+P.** It's free, and close to VS Code's.
+- **The sidebar keeps its own search.** It filters the tree in place, which is something else.
+- **Enter on a workspace opens the menu**, as Enter in the sidebar does, not its saved layout right away as a double-click does.
+
 ## Where it lives
 
-- `desktop/ui/`: a module of its own, on top of `pickDialog` in `prompts.js` and the sidebar's matching (`foldText`).
+- `desktop/ui/`: a module of its own, on top of `pickDialog` in `prompts.js` and the sidebar's matching (`matching.js`).
 - Files come from `files::search::find`, which goes through `files::guard`.
 
 ## Test seams
@@ -57,6 +63,4 @@ All in the **window**.
 
 ## Open questions
 
-1. **Ctrl+Shift+P?** → Yes: it's free, and close to VS Code's.
-2. **Keep the sidebar's own search?** → Yes. It filters the tree in place, which is something else.
-3. **Enter on a workspace** opens the menu, or its saved layout right away as a double-click does? → The menu, as Enter in the sidebar.
+None.

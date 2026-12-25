@@ -15,6 +15,8 @@ import { askFocus } from './focus.js';
 import { TerminalSession, setSeeThrough } from './terminals.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
+import { createJump } from './jump.js';
+import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
 import { initTooltips, setTip } from './tooltip.js';
@@ -122,6 +124,8 @@ const state = {
   tabs: [],
   active: -1,
   nextTabId: 1,
+  /** Goes up with every tab that is shown, so that `tab.lastUsed` tells which one was used last. */
+  uses: 0,
   /** The tab or pane being renamed: { kind: 'tab' | 'pane', target, input, initial, moving }, or null. */
   renaming: null,
 
@@ -131,7 +135,7 @@ const state = {
   selectedFolder: null,
   /** Folders shown closed in the sidebar (paths). */
   collapsed: loadCollapsed(),
-  /** The sidebar search as typed, and its words folded for matching (see foldText); no words: no search. */
+  /** The sidebar search as typed, and its words folded for matching (see matching.js); no words: no search. */
   search: { text: '', words: [] },
   /** Folders closed while searching (every folder starts open); forgotten when the search changes. */
   searchCollapsed: new Set(),
@@ -162,11 +166,7 @@ const review = createReview({
   host: {
     message: (text, tone) => showMessage(text, tone),
     resized: () => fitActiveSoon(),
-    focusTerminal() {
-      const tab = activeTab();
-      if (tab) focusPane(tab, tab.focus);
-      else focusHome();
-    },
+    focusTerminal,
     workspaceAt: () => activeTab()?.target.workspace ?? (activeTab() ? null : state.selected),
     openMenu: (dir, anchor) => openLaunchMenu(targetForDir(dir), anchor),
     sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
@@ -193,6 +193,38 @@ const lastTabs = createLastTabs({
       return { place: target.name, ran: tabLaunches({ target, panes: tab.panes }), symbol: target.symbol, hex: target.hex };
     },
     open: reopenTabs,
+  },
+});
+
+/** The box behind Ctrl+Shift+P: go to a tab, a workspace or a recent folder by name (jump.js). */
+const jump = createJump({
+  host: {
+    tabs: () =>
+      state.tabs.map((tab) => ({
+        id: tab.tabId,
+        name: tabTitle(tab),
+        workspace: tab.target.name,
+        programs: tab.panes.flatMap((pane) => [pane.name, paneProgramTitle(pane)]),
+        symbol: tab.target.symbol,
+        hex: tab.target.hex,
+        waiting: tabActivity(tab, clock()) === 'waiting',
+        active: tab === activeTab(),
+        lastUsed: tab.lastUsed,
+      })),
+    workspaces: () => (state.overview?.workspaces ?? []).map((ws) => ({ ...workspaceTarget(ws), folder: ws.folder })),
+    recentDirs: () => state.overview?.recentDirs ?? [],
+    hasTab: (id) => state.tabs.some((tab) => tab.tabId === id),
+    showTab: (id) => activateTab(state.tabs.findIndex((tab) => tab.tabId === id)),
+    openWorkspace(name) {
+      const ws = findWorkspace(name);
+      if (!ws) throw new Error(`The workspace ${name} is gone.`);
+      return openLaunchMenu(workspaceTarget(ws), null);
+    },
+    openRecent: (dir) => openRecent(dir, null),
+    dismissed() {
+      // The terminal that had the keyboard closed meanwhile.
+      if (document.activeElement === document.body) focusTerminal();
+    },
   },
 });
 
@@ -957,11 +989,14 @@ function onRecentClick(event) {
     run(() => manageRecent(dir, more));
     return;
   }
-  if (item.classList.contains('missing')) {
-    showMessage(`${dir} doesn't exist anymore.`, 'warn');
-    return;
-  }
-  run(() => openLaunchMenu(folderTarget(dir), item));
+  run(() => openRecent(dir, item));
+}
+
+/** The Open menu for a recent folder, or why there is none. */
+async function openRecent(dir, anchor) {
+  const recent = state.overview?.recentDirs.find((r) => r.dir === dir);
+  if (recent?.exists === false) showMessage(`${dir} doesn't exist anymore.`, 'warn');
+  else await openLaunchMenu(folderTarget(dir), anchor);
 }
 
 function onRecentKeyDown(event) {
@@ -1062,35 +1097,13 @@ function openRows(rows) {
 
 // Sidebar search: filters the workspace tree and the recent folders as you type.
 
-/**
- * `text` in lower case without accents ("Đà Nẵng" -> "da nang"), for matching, plus where each
- * character of it came from in `text` (from `from[i]` up to `to[i]`), for marking the matches.
- */
-function foldText(text) {
-  let folded = '';
-  const from = [];
-  const to = [];
-  let at = 0;
-  for (const ch of String(text ?? '')) {
-    const plain = ch.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/đ/g, 'd');
-    for (let i = 0; i < plain.length; i += 1) {
-      from.push(at);
-      to.push(at + ch.length);
-    }
-    folded += plain;
-    at += ch.length;
-  }
-  return { folded, from, to };
-}
-
 function searching() {
   return state.search.words.length > 0;
 }
 
 /** Every searched word is in one of `texts` (null ones are skipped). */
 function matchesSearch(...texts) {
-  const folded = texts.filter(Boolean).map((text) => foldText(text).folded);
-  return state.search.words.every((word) => folded.some((text) => text.includes(word)));
+  return matchesWords(state.search.words, ...texts);
 }
 
 /**
@@ -1129,38 +1142,9 @@ function searchRows(rows) {
   return rows.filter((row) => matched.has(row) || (row.kind === 'folder' && parents.has(row.path)));
 }
 
-/** Where the searched words are in `text`: sorted [start, end) ranges that don't overlap. */
-function searchHits(text) {
-  if (!searching()) return [];
-  const { folded, from, to } = foldText(text);
-  const ranges = [];
-  for (const word of state.search.words) {
-    for (let i = folded.indexOf(word); i >= 0; i = folded.indexOf(word, i + word.length)) {
-      ranges.push([from[i], to[i + word.length - 1]]);
-    }
-  }
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const [start, end] of ranges) {
-    const last = merged[merged.length - 1];
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
-  return merged;
-}
-
 /** A span showing `text`, with what the search matched in it marked. */
 function nameSpan(className, text) {
-  const span = el('span', className);
-  const value = String(text ?? '');
-  let at = 0;
-  for (const [start, end] of searchHits(value)) {
-    if (start > at) span.append(value.slice(at, start));
-    span.append(el('mark', 'search-hit', value.slice(start, end)));
-    at = end;
-  }
-  if (at < value.length) span.append(value.slice(at));
-  return span;
+  return markedSpan(className, text, state.search.words);
 }
 
 /** Search for `text` (from the search box, or typed into the list). */
@@ -1168,7 +1152,7 @@ function setSearch(text) {
   const value = String(text ?? '');
   if (dom.search.value !== value) dom.search.value = value;
   dom.searchClear.hidden = value === '';
-  const words = foldText(value).folded.split(/\s+/).filter(Boolean);
+  const words = searchWords(value);
   const same = words.join(' ') === state.search.words.join(' ');
   const wasSearching = searching();
   // Ending a search on an item it found: open the folders above that item, so it still shows.
@@ -2582,6 +2566,13 @@ function focusHome() {
   else dom.newTab.focus({ preventScroll: true });
 }
 
+/** The keyboard goes to the tab on show. */
+function focusTerminal() {
+  const tab = activeTab();
+  if (tab) focusPane(tab, tab.focus);
+  else focusHome();
+}
+
 function activateTab(index) {
   const next = state.tabs[index];
   if (!next) return;
@@ -2590,6 +2581,7 @@ function activateTab(index) {
   if (previous && previous !== next) previous.view.hidden = true;
   next.view.hidden = false;
   next.shownAt = clock();
+  next.lastUsed = ++state.uses;
   // show() focuses each terminal, which would make the last pane the focused one.
   const focus = next.focus;
   for (const pane of next.panes) {
@@ -2648,6 +2640,7 @@ function addTab(target, layoutId) {
     opening: true,
     shownAt: 0,
     reopenedAt: 0,
+    lastUsed: 0,
     fitTimer: 0,
   };
   tab.view = createTabView(tab);
@@ -2762,6 +2755,7 @@ function removeTab(tab) {
   for (const pane of tab.panes) dropPaneContent(pane);
   tab.view.remove();
   state.tabs.splice(index, 1);
+  jump.refresh();
 
   if (index < state.active) {
     state.active -= 1;
@@ -3297,6 +3291,8 @@ function shortcutFor(event) {
         return { once: true, run: () => layoutMenu(dom.tabLayout) };
       case 'R':
         return { once: true, run: renameActiveTab };
+      case 'P':
+        return { once: true, run: () => jump.open() };
       default:
         return null;
     }
