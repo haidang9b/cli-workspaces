@@ -7,7 +7,7 @@
 import { createCommandList } from './commands.js';
 import { HEX_RE, attrs, closeOverlay, field, hint, openOverlay, showHint, textInput, trapTab } from './dialogs.js';
 import { icon } from './icons.js';
-import { clamp, el as make, errorText, plural, sizeText, suggestWorkspaceName } from './parts.js';
+import { clamp, el, errorText, plural, sizeText, suggestWorkspaceName } from './parts.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_ICON_CHARS = 8; // same limit as the backend (config::MAX_ICON_CHARS)
@@ -67,8 +67,8 @@ export function workspaceDialog({
     const touched = { name: false, dir: false, color: false };
 
     // --- DOM -------------------------------------------------------------
-    const backdrop = make('div', 'backdrop');
-    const form = attrs(make('form', 'dialog dialog-workspace'), {
+    const backdrop = el('div', 'backdrop');
+    const form = attrs(el('form', 'dialog dialog-workspace'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
@@ -76,11 +76,11 @@ export function workspaceDialog({
       novalidate: true,
       autocomplete: 'off',
     });
-    const header = make('div', 'dialog-header');
+    const header = el('div', 'dialog-header');
     header.append(
-      attrs(make('h2', 'dialog-title', editing ? 'Edit workspace' : 'New workspace'), { id: `${base}-title` }),
+      attrs(el('h2', 'dialog-title', editing ? 'Edit workspace' : 'New workspace'), { id: `${base}-title` }),
     );
-    const body = make('div', 'dialog-body');
+    const body = el('div', 'dialog-body');
 
     // Name
     const nameInput = textInput(`${base}-name`, { maxLength: 64, placeholder: 'e.g. api' });
@@ -93,22 +93,22 @@ export function workspaceDialog({
 
     // The folder on disk
     const dirInput = textInput(`${base}-dir`, { mono: true, placeholder: 'Full path of the folder' });
-    const browseButton = attrs(make('button', 'browse', 'Browse…'), { type: 'button', title: 'Choose a folder' });
+    const browseButton = attrs(el('button', 'browse', 'Browse…'), { type: 'button', title: 'Choose a folder' });
     browseButton.hidden = typeof pickFolder !== 'function';
-    const dirRow = make('div', 'field-row');
+    const dirRow = el('div', 'field-row');
     dirRow.append(dirInput, browseButton);
     const dirHint = hint(`${base}-dir-hint`, dirInput);
     body.append(field('Path', dirInput.id, dirRow, dirHint));
 
     // Preview, like the sidebar shows it. Above what changes it, so it's in view while picking.
-    const previewIcon = make('span', 'preview-icon');
-    const previewName = make('span', 'preview-name');
-    const preview = attrs(make('div', 'ws-preview'), { 'aria-labelledby': `${base}-preview-label` });
+    const previewIcon = el('span', 'preview-icon');
+    const previewName = el('span', 'preview-name');
+    const preview = attrs(el('div', 'ws-preview'), { 'aria-labelledby': `${base}-preview-label` });
     preview.append(previewIcon, previewName);
     body.append(group('Preview', `${base}-preview-label`, preview));
 
     // Icon: None + built-ins (drawn in the chosen color) + custom text.
-    const iconGrid = attrs(make('div', 'icon-grid'), { role: 'group', 'aria-labelledby': `${base}-icon-label` });
+    const iconGrid = attrs(el('div', 'icon-grid'), { role: 'group', 'aria-labelledby': `${base}-icon-label` });
     const iconChoices = [{ name: null, button: choiceButton('icon-choice choice-none', 'None', 'No icon') }];
     for (const icon of icons) {
       iconChoices.push({ name: String(icon.name), button: choiceButton('icon-choice', icon.value, icon.name) });
@@ -124,7 +124,7 @@ export function workspaceDialog({
     body.append(group('Icon', `${base}-icon-label`, iconGrid, customRow(iconCustom, iconHint)));
 
     // Color: None + named swatches + custom #RRGGBB with a native picker.
-    const swatches = attrs(make('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-color-label` });
+    const swatches = attrs(el('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-color-label` });
     const colorChoices = [{ name: null, hex: null, button: choiceButton('swatch choice-none', 'None', 'No color') }];
     for (const color of colors) {
       const hex = normalizeHex(color.value);
@@ -139,7 +139,7 @@ export function workspaceDialog({
       maxLength: 7,
       placeholder: '#RRGGBB',
     });
-    const colorPicker = attrs(make('input', 'color-picker'), {
+    const colorPicker = attrs(el('input', 'color-picker'), {
       type: 'color',
       title: 'Pick a color',
       'aria-label': 'Pick a custom color',
@@ -161,18 +161,18 @@ export function workspaceDialog({
       'Commands',
       `${base}-commands-label`,
       ...commandList.nodes,
-      make('div', 'field-hint', COMMANDS_HINT),
+      el('div', 'field-hint', COMMANDS_HINT),
     );
     commandsField.classList.add('commands-field');
     body.append(commandsField);
 
     // Layout: a preset (radio group of small diagrams) and what each pane runs.
-    const layoutGroup = attrs(make('div', 'layout-choices'), {
+    const layoutGroup = attrs(el('div', 'layout-choices'), {
       role: 'radiogroup',
       'aria-labelledby': `${base}-layout-label`,
     });
     const layoutChoices = layouts.map((layout) => {
-      const button = attrs(make('button', 'layout-choice'), {
+      const button = attrs(el('button', 'layout-choice'), {
         type: 'button',
         role: 'radio',
         'aria-checked': 'false',
@@ -180,7 +180,7 @@ export function workspaceDialog({
         tabindex: '-1',
       });
       const { diagram, boxes } = layoutDiagram(layout);
-      button.append(diagram, make('span', 'layout-name', layout.name));
+      button.append(diagram, el('span', 'layout-name', layout.name));
       return { id: layout.id, panes: layout.panes, button, boxes };
     });
     layoutGroup.append(...layoutChoices.map((choice) => choice.button));
@@ -188,13 +188,13 @@ export function workspaceDialog({
     // count are hidden but keep their choice while the dialog is open, so
     // arrowing through the presets doesn't lose anything. New rows start as Shell.
     const savedPanes = Array.isArray(existing?.panes) ? existing.panes : [];
-    const paneList = make('div', 'layout-panes');
+    const paneList = el('div', 'layout-panes');
     const paneRows = [];
     for (let index = 0; index < Math.max(...layouts.map((layout) => layout.panes)); index += 1) {
       const id = `${base}-pane-${index + 1}`;
       const { select, launch, offer } = paneSelect(id, launches, savedPanes[index]);
-      const row = make('div', 'layout-pane');
-      row.append(attrs(make('label', 'layout-pane-label', `Pane ${index + 1}`), { for: id }), select);
+      const row = el('div', 'layout-pane');
+      row.append(attrs(el('label', 'layout-pane-label', `Pane ${index + 1}`), { for: id }), select);
       paneList.append(row);
       paneRows.push({ row, select, launch, offer });
     }
@@ -203,19 +203,19 @@ export function workspaceDialog({
       for (const pane of paneRows) pane.offer(commands);
     };
     offerCommands();
-    const layoutHint = make('div', 'field-hint', LAYOUT_HINT);
+    const layoutHint = el('div', 'field-hint', LAYOUT_HINT);
     const layoutField = group('Layout', `${base}-layout-label`, layoutGroup, paneList, layoutHint);
     layoutField.classList.add('layout-field');
     body.append(layoutField);
 
     // The backend's answer when it refuses to save.
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
 
-    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
-    const saveButton = attrs(make('button', 'primary', 'Save'), { type: 'submit' });
-    const actions = make('div', 'dialog-actions');
+    const cancelButton = attrs(el('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(el('button', 'primary', 'Save'), { type: 'submit' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancelButton, saveButton);
     form.append(header, body, actions);
     backdrop.append(form);
@@ -593,8 +593,8 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
     let saving = false;
     let touchedName = false;
 
-    const backdrop = make('div', 'backdrop');
-    const form = attrs(make('form', 'dialog dialog-folder'), {
+    const backdrop = el('div', 'backdrop');
+    const form = attrs(el('form', 'dialog dialog-folder'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
@@ -602,9 +602,9 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
       novalidate: true,
       autocomplete: 'off',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', editing ? 'Edit folder' : 'New folder'), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', editing ? 'Edit folder' : 'New folder'), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
 
     const nameInput = textInput(`${base}-name`, { maxLength: MAX_FOLDER_CHARS, placeholder: 'e.g. work' });
     const nameHint = hint(`${base}-name-hint`, nameInput);
@@ -630,22 +630,22 @@ export function folderDialog({ overview = null, existing = null, parent = null, 
     });
     body.append(color.field);
 
-    const previewIcon = make('span', 'preview-icon');
+    const previewIcon = el('span', 'preview-icon');
     const folderIcon = icon('folder', 'folder-svg');
     if (folderIcon) previewIcon.append(folderIcon);
-    const previewName = make('span', 'preview-name');
-    const preview = attrs(make('div', 'ws-preview folder-preview'), { 'aria-labelledby': `${base}-preview-label` });
+    const previewName = el('span', 'preview-name');
+    const preview = attrs(el('div', 'ws-preview folder-preview'), { 'aria-labelledby': `${base}-preview-label` });
     preview.append(previewIcon, previewName);
     body.append(group('Preview', `${base}-preview-label`, preview));
-    body.append(make('div', 'field-hint', 'Folders only group workspaces in the sidebar; nothing on disk changes.'));
+    body.append(el('div', 'field-hint', 'Folders only group workspaces in the sidebar; nothing on disk changes.'));
 
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
 
-    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
-    const saveButton = attrs(make('button', 'primary', editing ? 'Save' : 'Create'), { type: 'submit' });
-    const actions = make('div', 'dialog-actions');
+    const cancelButton = attrs(el('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(el('button', 'primary', editing ? 'Save' : 'Create'), { type: 'submit' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancelButton, saveButton);
     form.append(header, body, actions);
     backdrop.append(form);
@@ -783,13 +783,13 @@ function someOf({ count, first }) {
  * which (api.worktreeFiles); `changed()` is called when that's known. Nothing shows if there are none.
  */
 function worktreeFiles(id, look, changed) {
-  const box = attrs(make('input'), { id, type: 'checkbox' });
-  const title = make('span');
-  const label = attrs(make('label', 'check-row'), { for: id });
+  const box = attrs(el('input'), { id, type: 'checkbox' });
+  const title = el('span');
+  const label = attrs(el('label', 'check-row'), { for: id });
   label.append(box, title);
-  const names = make('ul', 'worktree-file-names');
-  const notes = make('div', 'worktree-file-notes');
-  const element = attrs(make('div', 'field worktree-files'), { 'aria-live': 'polite' });
+  const names = el('ul', 'worktree-file-names');
+  const notes = el('div', 'worktree-file-notes');
+  const element = attrs(el('div', 'field worktree-files'), { 'aria-live': 'polite' });
   element.hidden = true;
   const self = { element, box, looking: Boolean(look) };
   const show = (...parts) => {
@@ -797,11 +797,11 @@ function worktreeFiles(id, look, changed) {
     element.hidden = false;
   };
   const note = (text, warn = false) => {
-    if (text) notes.append(make('div', `field-hint${warn ? ' warn' : ''}`, text));
+    if (text) notes.append(el('div', `field-hint${warn ? ' warn' : ''}`, text));
   };
 
   const slow = setTimeout(() => {
-    if (self.looking) show(make('div', 'field-hint', 'Looking for files to copy…'));
+    if (self.looking) show(el('div', 'field-hint', 'Looking for files to copy…'));
   }, 400);
   const found = ({ files, bytes, large, logins, outside, other }) => {
     if (large) note("That's a lot, so it starts off.", true);
@@ -812,9 +812,9 @@ function worktreeFiles(id, look, changed) {
     if (!files.count) return show(notes);
     box.checked = !large;
     title.textContent = `Copy ${plural(files.count, 'file')} git ignores (${sizeText(bytes)})`;
-    names.replaceChildren(...files.first.map((name) => make('li', '', name)));
+    names.replaceChildren(...files.first.map((name) => el('li', '', name)));
     const more = files.count - files.first.length;
-    if (more) names.append(make('li', 'more', `and ${more} more`));
+    if (more) names.append(el('li', 'more', `and ${more} more`));
     return show(label, names, notes);
   };
   if (look) {
@@ -851,8 +851,8 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
     let ownPath = false; // the user typed a folder; stop suggesting
     let ownName = false;
 
-    const backdrop = make('div', 'backdrop');
-    const form = attrs(make('form', 'dialog dialog-workspace'), {
+    const backdrop = el('div', 'backdrop');
+    const form = attrs(el('form', 'dialog dialog-workspace'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
@@ -860,11 +860,11 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
       novalidate: true,
       autocomplete: 'off',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', 'New worktree'), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', 'New worktree'), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
     body.append(
-      make(
+      el(
         'p',
         'dialog-message',
         'Another folder of this repository on its own branch, so a second CLI can work without touching these files.',
@@ -875,9 +875,9 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
     const branchHint = hint(`${base}-branch-hint`, branchInput);
     body.append(field('Branch', branchInput.id, branchInput, branchHint));
 
-    const baseSelect = attrs(make('select', 'folder-select'), { id: `${base}-base` });
+    const baseSelect = attrs(el('select', 'folder-select'), { id: `${base}-base` });
     const option = (value, text) => {
-      const node = make('option', '', text);
+      const node = el('option', '', text);
       node.value = value;
       return node;
     };
@@ -896,13 +896,13 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
     const extra = worktreeFiles(`${base}-copy`, files, () => update());
     body.append(extra.element);
 
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
 
-    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
-    const saveButton = attrs(make('button', 'primary', 'Create'), { type: 'submit' });
-    const actions = make('div', 'dialog-actions');
+    const cancelButton = attrs(el('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(el('button', 'primary', 'Create'), { type: 'submit' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancelButton, saveButton);
     form.append(header, body, actions);
     backdrop.append(form);
@@ -1045,8 +1045,8 @@ export function settingsDialog({ overview = null, theme = 'dark', flash = true, 
     let closed = false;
     let saving = false;
 
-    const backdrop = make('div', 'backdrop');
-    const form = attrs(make('form', 'dialog dialog-settings'), {
+    const backdrop = el('div', 'backdrop');
+    const form = attrs(el('form', 'dialog dialog-settings'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
@@ -1054,33 +1054,33 @@ export function settingsDialog({ overview = null, theme = 'dark', flash = true, 
       novalidate: true,
       autocomplete: 'off',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', 'Settings'), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', 'Settings'), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
 
-    const section = (title) => body.append(make('h3', 'section-heading', title));
+    const section = (title) => body.append(el('h3', 'section-heading', title));
 
     section('Appearance');
     // Real radio buttons: the arrow keys and what's read out come with them.
-    const themeGroup = attrs(make('div', 'choice-row'), { role: 'radiogroup', 'aria-labelledby': `${base}-theme-label` });
+    const themeGroup = attrs(el('div', 'choice-row'), { role: 'radiogroup', 'aria-labelledby': `${base}-theme-label` });
     const themeInputs = THEMES.map(({ id, name }) => {
-      const input = attrs(make('input'), { type: 'radio', name: `${base}-theme`, value: id });
+      const input = attrs(el('input'), { type: 'radio', name: `${base}-theme`, value: id });
       input.checked = id === theme;
       input.addEventListener('change', () => changed());
-      const label = make('label', 'choice');
-      label.append(input, make('span', '', name));
+      const label = el('label', 'choice');
+      label.append(input, el('span', '', name));
       themeGroup.append(label);
       return input;
     });
     body.append(group('Theme', `${base}-theme-label`, themeGroup));
 
     // Backdrop: a radio group of three cards.
-    const backdropGroup = attrs(make('div', 'backdrop-choices'), {
+    const backdropGroup = attrs(el('div', 'backdrop-choices'), {
       role: 'radiogroup',
       'aria-labelledby': `${base}-backdrop-label`,
     });
     const backdropChoices = BACKDROPS.map((choice) => {
-      const button = attrs(make('button', `backdrop-choice backdrop-${choice.id}`), {
+      const button = attrs(el('button', `backdrop-choice backdrop-${choice.id}`), {
         type: 'button',
         role: 'radio',
         'aria-checked': 'false',
@@ -1088,15 +1088,15 @@ export function settingsDialog({ overview = null, theme = 'dark', flash = true, 
         title: supported[choice.id] ? choice.detail : `${choice.name} needs a newer Windows`,
       });
       button.disabled = !supported[choice.id];
-      const sample = make('span', 'backdrop-sample');
-      button.append(sample, make('span', 'backdrop-name', choice.name), make('span', 'backdrop-detail', choice.detail));
+      const sample = el('span', 'backdrop-sample');
+      button.append(sample, el('span', 'backdrop-name', choice.name), el('span', 'backdrop-detail', choice.detail));
       return { id: choice.id, button };
     });
     backdropGroup.append(...backdropChoices.map((choice) => choice.button));
     body.append(group('Window backdrop', `${base}-backdrop-label`, backdropGroup));
 
     // Opacity of the window's background over the backdrop.
-    const opacityInput = attrs(make('input', 'opacity-range'), {
+    const opacityInput = attrs(el('input', 'opacity-range'), {
       id: `${base}-opacity`,
       type: 'range',
       min: String(minOpacity),
@@ -1104,10 +1104,10 @@ export function settingsDialog({ overview = null, theme = 'dark', flash = true, 
       step: '1',
     });
     opacityInput.value = String(clamp(Number(appearance.opacity) || Number(appearance.defaultOpacity) || 80, minOpacity, 100));
-    const opacityValue = make('span', 'opacity-value');
-    const opacityRow = make('div', 'opacity-row');
+    const opacityValue = el('span', 'opacity-value');
+    const opacityRow = el('div', 'opacity-row');
     opacityRow.append(opacityInput, opacityValue);
-    const opacityHint = make('div', 'field-hint');
+    const opacityHint = el('div', 'field-hint');
     body.append(field('Background opacity', opacityInput.id, opacityRow, opacityHint));
 
     section('Sidebar');
@@ -1120,41 +1120,41 @@ export function settingsDialog({ overview = null, theme = 'dark', flash = true, 
       onChange: () => changed(),
       label: 'Default folder color',
     });
-    color.field.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
+    color.field.append(el('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
     body.append(color.field);
 
     section('When a session waits for you');
-    const flashInput = attrs(make('input'), { id: `${base}-flash`, type: 'checkbox' });
+    const flashInput = attrs(el('input'), { id: `${base}-flash`, type: 'checkbox' });
     flashInput.checked = flash;
-    const flashLabel = make('label', 'check-row');
-    flashLabel.append(flashInput, make('span', '', 'Flash when a session starts waiting for you'));
+    const flashLabel = el('label', 'check-row');
+    flashLabel.append(flashInput, el('span', '', 'Flash when a session starts waiting for you'));
     body.append(
       group(
         'Taskbar button',
         `${base}-flash-label`,
         flashLabel,
-        make('div', 'field-hint', 'Only while you are in another program. How many tabs are waiting shows either way.'),
+        el('div', 'field-hint', 'Only while you are in another program. How many tabs are waiting shows either way.'),
       ),
     );
 
     section('Your CLIs');
-    const syncButton = attrs(make('button', 'settings-sync', 'Config sync…'), { type: 'button' });
+    const syncButton = attrs(el('button', 'settings-sync', 'Config sync…'), { type: 'button' });
     body.append(
       group(
         'Shared instructions and MCP servers',
         `${base}-sync-label`,
         syncButton,
-        make('div', 'field-hint', 'Write them once, and give them to every CLI. You see every change before it is written.'),
+        el('div', 'field-hint', 'Write them once, and give them to every CLI. You see every change before it is written.'),
       ),
     );
 
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
 
-    const cancelButton = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
-    const saveButton = attrs(make('button', 'primary', 'Save'), { type: 'submit' });
-    const actions = make('div', 'dialog-actions');
+    const cancelButton = attrs(el('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const saveButton = attrs(el('button', 'primary', 'Save'), { type: 'submit' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancelButton, saveButton);
     form.append(header, body, actions);
     backdrop.append(form);
@@ -1321,19 +1321,19 @@ function folderList(overview) {
  * path. `selected` is a path or null; `exclude(path)` hides folders (a folder's own subtree).
  */
 function folderChoice(id, overview, selected, exclude = () => false) {
-  const select = attrs(make('select', 'folder-select'), { id });
-  select.append(Object.assign(make('option', '', TOP_LEVEL), { value: '' }));
+  const select = attrs(el('select', 'folder-select'), { id });
+  select.append(Object.assign(el('option', '', TOP_LEVEL), { value: '' }));
   const folders = folderList(overview).filter((folder) => !exclude(folder.path));
   for (const folder of folders) {
     // The whole path, so the closed list says where it is: "work / clients".
-    const option = make('option', '', folder.path.split('/').join(' / '));
+    const option = el('option', '', folder.path.split('/').join(' / '));
     option.value = folder.path;
     option.title = folder.path;
     select.append(option);
   }
   // A folder that isn't in the list (it was just removed) still shows, so saving keeps it.
   if (selected && !folders.some((folder) => folder.path === selected) && !exclude(selected)) {
-    select.append(Object.assign(make('option', '', selected), { value: selected }));
+    select.append(Object.assign(el('option', '', selected), { value: selected }));
   }
   select.value = selected && !exclude(selected) ? selected : '';
   return select;
@@ -1348,7 +1348,7 @@ function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange,
   const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((c) => c && c.name);
   let colorName = null;
   let touched = false;
-  const swatches = attrs(make('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-label` });
+  const swatches = attrs(el('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-label` });
   const choices = [{ name: null, hex: null, button: choiceButton('swatch choice-none', noneLabel, noneTitle) }];
   for (const color of colors) {
     const hex = normalizeHex(color.value);
@@ -1358,7 +1358,7 @@ function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange,
   }
   swatches.append(...choices.map((choice) => choice.button));
   const custom = textInput(`${base}-custom`, { className: 'custom-color', mono: true, maxLength: 7, placeholder: '#RRGGBB' });
-  const picker = attrs(make('input', 'color-picker'), { type: 'color', title: 'Pick a color', 'aria-label': 'Pick a custom color' });
+  const picker = attrs(el('input', 'color-picker'), { type: 'color', title: 'Pick a color', 'aria-label': 'Pick a custom color' });
   const colorHint = hint(`${base}-hint`, custom);
   const box = group(label, `${base}-label`, swatches, customRow(custom, picker, colorHint));
 
@@ -1429,11 +1429,11 @@ function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange,
 
 /** A small picture of a layout: CSS boxes numbered like the "Pane N" rows. */
 function layoutDiagram(layout) {
-  const diagram = attrs(make('span', 'layout-diagram'), { 'aria-hidden': 'true' });
+  const diagram = attrs(el('span', 'layout-diagram'), { 'aria-hidden': 'true' });
   if (LAYOUT_SHAPES.get(layout.id) === layout.panes) diagram.dataset.shape = layout.id;
   else diagram.style.gridTemplate = `minmax(0, 1fr) / repeat(${layout.panes}, minmax(0, 1fr))`;
   const boxes = [];
-  for (let index = 0; index < layout.panes; index += 1) boxes.push(make('span', 'layout-box', String(index + 1)));
+  for (let index = 0; index < layout.panes; index += 1) boxes.push(el('span', 'layout-box', String(index + 1)));
   diagram.append(...boxes);
   return { diagram, boxes };
 }
@@ -1494,7 +1494,7 @@ function launchChoices(overview) {
  *   its command under another name. One whose command was missing takes a new one with its name once that is settled.
  */
 function paneSelect(id, choices, saved) {
-  const select = attrs(make('select', 'layout-pane-select'), { id });
+  const select = attrs(el('select', 'layout-pane-select'), { id });
   const initial = normalizeLaunch(saved);
   const initialKey = launchKey(initial);
   const own = choices.map((choice) => (choice.key === initialKey ? { ...choice, disabled: false } : choice));
@@ -1505,7 +1505,7 @@ function paneSelect(id, choices, saved) {
   const groups = new Map();
   const values = new Map();
   for (const choice of own) {
-    const option = make('option', '', choice.label);
+    const option = el('option', '', choice.label);
     option.value = choice.key;
     option.disabled = choice.disabled;
     values.set(choice.key, choice.launch);
@@ -1515,7 +1515,7 @@ function paneSelect(id, choices, saved) {
     }
     let optgroup = groups.get(choice.group);
     if (!optgroup) {
-      optgroup = make('optgroup');
+      optgroup = el('optgroup');
       optgroup.label = choice.group;
       groups.set(choice.group, optgroup);
       select.append(optgroup);
@@ -1525,7 +1525,7 @@ function paneSelect(id, choices, saved) {
   select.value = initialKey;
 
   const launch = () => values.get(select.value) ?? initial; // a command isn't in the list before the first `offer`
-  const commandGroup = make('optgroup');
+  const commandGroup = el('optgroup');
   commandGroup.label = 'Commands';
   let listed = '[]';
   const offer = (commands) => {
@@ -1548,7 +1548,7 @@ function paneSelect(id, choices, saved) {
     commandGroup.replaceChildren(
       ...offered.map((choice) => {
         values.set(choice.key, choice.launch);
-        return Object.assign(make('option', '', choice.label), { value: choice.key });
+        return Object.assign(el('option', '', choice.label), { value: choice.key });
       }),
     );
     if (offered.length) select.append(commandGroup);
@@ -1563,20 +1563,20 @@ function paneSelect(id, choices, saved) {
 
 /** A field with a plain label, for groups of controls. */
 function group(labelText, labelId, ...children) {
-  const box = make('div', 'field');
-  box.append(attrs(make('div', 'field-label', labelText), { id: labelId }), ...children);
+  const box = el('div', 'field');
+  box.append(attrs(el('div', 'field-label', labelText), { id: labelId }), ...children);
   return box;
 }
 
 /** What is wrong with it goes beside it: a line that comes up below would move the button being clicked. */
 function customRow(input, ...extra) {
-  const row = make('div', 'custom-row');
-  row.append(attrs(make('label', 'custom-label', 'Custom'), { for: input.id }), input, ...extra);
+  const row = el('div', 'custom-row');
+  row.append(attrs(el('label', 'custom-label', 'Custom'), { for: input.id }), input, ...extra);
   return row;
 }
 
 function choiceButton(className, text, tooltip) {
-  return attrs(make('button', className, text), {
+  return attrs(el('button', className, text), {
     type: 'button',
     title: tooltip,
     'aria-label': tooltip,

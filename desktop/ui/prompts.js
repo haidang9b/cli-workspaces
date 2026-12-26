@@ -7,14 +7,13 @@ import {
   closeOverlay,
   field,
   hint,
-  make,
   openOverlay,
   showHint,
   textInput,
   trapTab,
 } from './dialogs.js';
 import { icon } from './icons.js';
-import { errorText } from './parts.js';
+import { el, errorText } from './parts.js';
 
 const SHOWN = 200; // rows drawn at once; typing finds the others
 let nextId = 0;
@@ -66,19 +65,19 @@ export function pickDialog({
     let none = ''; // what it says when it has nothing
     let closed = false;
 
-    const backdrop = make('div', 'backdrop picker-backdrop');
-    const dialog = attrs(make('div', 'dialog picker'), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' });
+    const backdrop = el('div', 'backdrop picker-backdrop');
+    const dialog = attrs(el('div', 'dialog picker'), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' });
     const input = attrs(textInput(`${base}-input`, { className: 'picker-input', placeholder }), {
       role: 'combobox',
       'aria-expanded': 'true',
       'aria-controls': `${base}-list`,
       'aria-label': title,
     });
-    const list = attrs(make('div', 'picker-list'), { id: `${base}-list`, role: 'listbox', 'aria-label': title });
-    const box = attrs(make('input'), { type: 'checkbox', role: 'switch' });
-    const label = make('label', 'picker-switch');
-    label.append(box, make('span', '', toggle));
-    dialog.append(make('div', 'picker-title', title), input, ...(toggle ? [label] : []), list);
+    const list = attrs(el('div', 'picker-list'), { id: `${base}-list`, role: 'listbox', 'aria-label': title });
+    const box = attrs(el('input'), { type: 'checkbox', role: 'switch' });
+    const label = el('label', 'picker-switch');
+    label.append(box, el('span', '', toggle));
+    dialog.append(el('div', 'picker-title', title), input, ...(toggle ? [label] : []), list);
     backdrop.append(dialog);
 
     const activate = (index) => {
@@ -95,15 +94,15 @@ export function pickDialog({
     };
 
     const rowOf = (item) => {
-      const node = attrs(make('div', 'picker-item'), { role: 'option', id: `${base}-${made++}`, 'aria-selected': 'false' });
+      const node = attrs(el('div', 'picker-item'), { role: 'option', id: `${base}-${made++}`, 'aria-selected': 'false' });
       const svg = item.icon ? icon(item.icon, 'git-icon picker-icon') : null;
       if (svg) node.append(svg);
       if (item.draw) {
         node.append(...item.draw());
       } else {
-        node.append(make('span', 'picker-label', item.label));
-        if (item.detail) node.append(make('span', 'picker-detail', item.detail));
-        if (item.under) node.append(make('span', 'picker-under', item.under));
+        node.append(el('span', 'picker-label', item.label));
+        if (item.detail) node.append(el('span', 'picker-detail', item.detail));
+        if (item.under) node.append(el('span', 'picker-under', item.under));
         node.classList.toggle('two-lines', Boolean(item.under));
       }
       node.title = item.tip ?? [item.label, item.under, item.detail].filter(Boolean).join('\n');
@@ -113,7 +112,7 @@ export function pickDialog({
     const render = ({ again = false } = {}) => {
       if (closed) return;
       if (all === null) {
-        list.replaceChildren(make('p', 'picker-note', 'Loading…'));
+        list.replaceChildren(el('p', 'picker-note', 'Loading…'));
         return;
       }
       const text = input.value.trim().toLowerCase();
@@ -138,18 +137,18 @@ export function pickDialog({
       let group = '';
       for (const { item, heading: own } of matching.slice(0, SHOWN)) {
         if (item.note) {
-          nodes.push(make('p', 'picker-note', item.note));
+          nodes.push(el('p', 'picker-note', item.note));
           continue;
         }
-        if (own !== group) add(`heading ${own}`, () => make('div', 'picker-heading', own));
+        if (own !== group) add(`heading ${own}`, () => el('div', 'picker-heading', own));
         group = own;
         rows.push({ node: add(`row ${item.id ?? rows.length}`, () => rowOf(item)), item });
       }
       const more = Math.max(0, matching.length - SHOWN) + left;
-      if (more > 0) nodes.push(make('p', 'picker-note', `${more} more: type a part of the name`));
+      if (more > 0) nodes.push(el('p', 'picker-note', `${more} more: type a part of the name`));
       if (!nodes.length) {
         const why = none || ((find ? text : all.length) ? 'Nothing has that name.' : 'There is nothing to pick.');
-        nodes.push(make('p', 'picker-note', why));
+        nodes.push(el('p', 'picker-note', why));
       }
       // What stays isn't taken out, or a click on it just then would get lost.
       const stays = new Set(nodes);
@@ -265,8 +264,8 @@ export function promptDialog({ title = '', message = '', fields = [], confirmLab
   return new Promise((resolve) => {
     const base = `prompt-${++nextId}`;
     let saving = false;
-    const backdrop = make('div', 'backdrop');
-    const form = attrs(make('form', 'dialog dialog-prompt'), {
+    const backdrop = el('div', 'backdrop');
+    const form = attrs(el('form', 'dialog dialog-prompt'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
@@ -274,10 +273,10 @@ export function promptDialog({ title = '', message = '', fields = [], confirmLab
       novalidate: true,
       autocomplete: 'off',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', title), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
-    if (message) body.append(make('p', 'dialog-message', message));
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', title), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
+    if (message) body.append(el('p', 'dialog-message', message));
     const inputs = fields.map((one, index) => {
       const input = textInput(`${base}-${index}`, { mono: one.mono, maxLength: 1000, placeholder: one.placeholder });
       input.name = one.name;
@@ -286,12 +285,12 @@ export function promptDialog({ title = '', message = '', fields = [], confirmLab
       body.append(field(one.label, input.id, input, note));
       return { ...one, input, note };
     });
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
     body.append(errorBox);
-    const cancel = attrs(make('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
-    const confirm = attrs(make('button', 'primary', confirmLabel), { type: 'submit' });
-    const actions = make('div', 'dialog-actions');
+    const cancel = attrs(el('button', 'dialog-cancel', 'Cancel'), { type: 'button' });
+    const confirm = attrs(el('button', 'primary', confirmLabel), { type: 'submit' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancel, confirm);
     form.append(header, body, actions);
     backdrop.append(form);
@@ -365,21 +364,21 @@ export function promptDialog({ title = '', message = '', fields = [], confirmLab
 export function choiceDialog({ title = '', message = '', choices = [] }) {
   return new Promise((resolve) => {
     const base = `choice-${++nextId}`;
-    const backdrop = make('div', 'backdrop');
-    const dialog = attrs(make('div', 'dialog dialog-choice'), {
+    const backdrop = el('div', 'backdrop');
+    const dialog = attrs(el('div', 'dialog dialog-choice'), {
       role: 'alertdialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
       'aria-describedby': `${base}-message`,
       tabindex: '-1',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', title), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
-    body.append(attrs(make('p', 'dialog-message', message), { id: `${base}-message` }));
-    const actions = make('div', 'dialog-actions');
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', title), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
+    body.append(attrs(el('p', 'dialog-message', message), { id: `${base}-message` }));
+    const actions = el('div', 'dialog-actions');
     const add = (className, label, tooltip, value) => {
-      const node = attrs(make('button', className, label), { type: 'button', title: tooltip });
+      const node = attrs(el('button', className, label), { type: 'button', title: tooltip });
       node.addEventListener('click', () => entry.close(value));
       actions.append(node);
       return node;

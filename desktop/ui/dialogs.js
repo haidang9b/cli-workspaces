@@ -13,7 +13,7 @@
 
 import { keyCaps } from './actions.js';
 import { icon } from './icons.js';
-import { clamp, el as make } from './parts.js';
+import { clamp, el } from './parts.js';
 
 const EDGE = 8; // keep menus this far from the window edges
 export const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -41,43 +41,43 @@ export function isDialogOpen() {
 export function showMenu({ anchor = null, title = '', subtitle = '', details = null, items = [] } = {}) {
   return new Promise((resolve) => {
     const list = Array.isArray(items) ? items.filter(Boolean) : [];
-    const menu = attrs(make('div', 'menu'), {
+    const menu = attrs(el('div', 'menu'), {
       role: 'menu',
       tabindex: '-1',
       'aria-label': title || null,
     });
 
     if (title || subtitle || details) {
-      const head = make('div', 'menu-header');
-      if (title) head.append(make('div', 'menu-title', title));
-      if (subtitle) head.append(make('div', 'menu-subtitle', subtitle));
+      const head = el('div', 'menu-header');
+      if (title) head.append(el('div', 'menu-title', title));
+      if (subtitle) head.append(el('div', 'menu-subtitle', subtitle));
       if (details) head.append(details);
       menu.append(head);
     }
 
-    const body = make('div', 'menu-items');
+    const body = el('div', 'menu-items');
     const withIcons = list.some((item) => item.icon);
     if (withIcons) menu.classList.add('has-icons');
     const rows = list.map((item, index) => {
       if (item.separatorBefore && index > 0) {
-        body.append(attrs(make('div', 'menu-separator'), { role: 'separator' }));
+        body.append(attrs(el('div', 'menu-separator'), { role: 'separator' }));
       }
-      if (item.heading) body.append(make('div', 'menu-heading', item.heading));
-      const row = attrs(make('div', item.danger ? 'menu-item danger' : 'menu-item'), { role: 'menuitem', tabindex: '-1' });
+      if (item.heading) body.append(el('div', 'menu-heading', item.heading));
+      const row = attrs(el('div', item.danger ? 'menu-item danger' : 'menu-item'), { role: 'menuitem', tabindex: '-1' });
       const disabled = Boolean(item.disabled);
       if (disabled) {
         row.classList.add('disabled');
         row.setAttribute('aria-disabled', 'true');
       }
-      row.append(attrs(make('span', 'menu-key', index < 9 ? String(index + 1) : ''), { 'aria-hidden': 'true' }));
+      row.append(attrs(el('span', 'menu-key', index < 9 ? String(index + 1) : ''), { 'aria-hidden': 'true' }));
       if (withIcons) row.append(menuIcon(item.icon));
-      row.append(make('span', 'menu-label', item.label ?? ''));
-      if (item.detail) row.append(make('span', 'menu-detail', item.detail));
+      row.append(el('span', 'menu-label', item.label ?? ''));
+      if (item.detail) row.append(el('span', 'menu-detail', item.detail));
       if (item.keys) row.append(keyCaps(item.keys));
       body.append(row);
       return { row, value: item.value, disabled };
     });
-    if (rows.length === 0) body.append(make('div', 'menu-empty', 'Nothing to show'));
+    if (rows.length === 0) body.append(el('div', 'menu-empty', 'Nothing to show'));
     menu.append(body);
 
     let active = -1;
@@ -162,7 +162,7 @@ export function showMenu({ anchor = null, title = '', subtitle = '', details = n
 }
 
 function menuIcon(icon) {
-  const span = attrs(make('span', 'menu-icon'), { 'aria-hidden': 'true' });
+  const span = attrs(el('span', 'menu-icon'), { 'aria-hidden': 'true' });
   if (icon && icon.symbol) {
     span.textContent = String(icon.symbol);
     if (typeof icon.hex === 'string' && HEX_RE.test(icon.hex)) span.style.setProperty('--icon-color', icon.hex);
@@ -226,21 +226,21 @@ export function confirmDialog({
 } = {}) {
   return new Promise((resolve) => {
     const base = `td-dialog-${++nextId}`;
-    const backdrop = make('div', 'backdrop');
-    const dialog = attrs(make('div', danger ? 'dialog dialog-confirm danger' : 'dialog dialog-confirm'), {
+    const backdrop = el('div', 'backdrop');
+    const dialog = attrs(el('div', danger ? 'dialog dialog-confirm danger' : 'dialog dialog-confirm'), {
       role: 'alertdialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
       'aria-describedby': `${base}-message`,
       tabindex: '-1',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', title), { id: `${base}-title` }));
-    const body = make('div', 'dialog-body');
-    body.append(attrs(make('p', 'dialog-message', message), { id: `${base}-message` }));
-    const cancel = attrs(make('button', 'dialog-cancel', cancelLabel), { type: 'button' });
-    const confirm = attrs(make('button', danger ? 'primary danger' : 'primary', confirmLabel), { type: 'button' });
-    const actions = make('div', 'dialog-actions');
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', title), { id: `${base}-title` }));
+    const body = el('div', 'dialog-body');
+    body.append(attrs(el('p', 'dialog-message', message), { id: `${base}-message` }));
+    const cancel = attrs(el('button', 'dialog-cancel', cancelLabel), { type: 'button' });
+    const confirm = attrs(el('button', danger ? 'primary danger' : 'primary', confirmLabel), { type: 'button' });
+    const actions = el('div', 'dialog-actions');
     actions.append(cancel, confirm);
     dialog.append(header, body, actions);
     backdrop.append(dialog);
@@ -457,8 +457,8 @@ function trapTab(event, container) {
     // Focus is on something outside the tab order (say a grid button that
     // isn't the tab stop): go to the nearest one in document order.
     target = event.shiftKey
-      ? [...items].reverse().find((el) => current.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)
-      : items.find((el) => current.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      ? [...items].reverse().find((node) => current.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING)
+      : items.find((node) => current.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
     target = target ?? (event.shiftKey ? items[items.length - 1] : items[0]);
   } else {
     target = event.shiftKey ? items[items.length - 1] : items[0];
@@ -469,7 +469,7 @@ function trapTab(event, container) {
 function focusables(container) {
   return [...container.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')].filter(
     // What is in a closed <details> has a size, but isn't visible.
-    (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0 && el.checkVisibility(),
+    (node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0 && node.checkVisibility(),
   );
 }
 
@@ -485,7 +485,7 @@ function attrs(node, values) {
 }
 
 function textInput(id, { className = '', mono = false, maxLength = 0, placeholder = '', title = '' } = {}) {
-  const input = attrs(make('input', ['text-input', mono ? 'mono' : '', className].filter(Boolean).join(' ')), {
+  const input = attrs(el('input', ['text-input', mono ? 'mono' : '', className].filter(Boolean).join(' ')), {
     id,
     type: 'text',
     spellcheck: 'false',
@@ -500,7 +500,7 @@ function textInput(id, { className = '', mono = false, maxLength = 0, placeholde
 }
 
 function hint(id, input) {
-  const node = attrs(make('div', 'field-hint'), { id });
+  const node = attrs(el('div', 'field-hint'), { id });
   node.hidden = true;
   input.setAttribute('aria-describedby', id);
   return node;
@@ -519,10 +519,10 @@ function showHint(node, input, error, normal, normalClass = '') {
 
 /** A labelled field around one control. */
 function field(labelText, forId, ...children) {
-  const box = make('div', 'field');
-  box.append(attrs(make('label', 'field-label', labelText), { for: forId }), ...children);
+  const box = el('div', 'field');
+  box.append(attrs(el('label', 'field-label', labelText), { for: forId }), ...children);
   return box;
 }
 
 // For the dialogs in other modules, which share this stack, its focus rules and its look.
-export { attrs, field, finish as closeOverlay, hint, make, open as openOverlay, showHint, textInput, trapTab };
+export { attrs, field, finish as closeOverlay, hint, open as openOverlay, showHint, textInput, trapTab };
