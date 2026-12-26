@@ -238,6 +238,9 @@ describe('The sidebar', { concurrency: WINDOWS }, () => {
 
       await window.fill('#ws-search', 'nowhere');
       await window.waitFor('that nothing matches', () => /“nowhere”/.test(document.querySelector('#ws-search-empty:not([hidden])')?.textContent ?? ''));
+      // The key for searching, once more: what is typed there gets chosen, to type over it.
+      await window.press('f', { ctrl: true });
+      assert.equal(await window.look(() => document.querySelector('#ws-search').selectionStart), 0);
       await window.press('Escape');
       await lists(window, [...all.slice(0, 2), '-', ...all.slice(2)]);
       await window.press('Escape');
