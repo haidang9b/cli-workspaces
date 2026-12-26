@@ -1,9 +1,9 @@
 # Changelog
 
 cliws and cliws-app share one version, set once in the root `Cargo.toml`
-(`[workspace.package] version`). `cliws --version` and the window's title bar
-show it, plus the git commit the build came from (`0.2.0 (15a8575)`, with
-`-dirty` when built from uncommitted changes).
+(`[workspace.package] version`). `cliws --version` and the window (point at its
+name in the title bar) show it, plus the git commit the build came from
+(`0.2.0 (15a8575)`, with `-dirty` when built from uncommitted changes).
 
 Until 1.0, each milestone bumps the minor version (M3 session history will be
 0.3.0); fixes in between bump the patch version.
@@ -13,7 +13,7 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-12-26)
 
 - **The desktop window has a new look.** The title bar, sidebar and status bar
   are one quiet frame, and the terminals are cards on it. Color now says
