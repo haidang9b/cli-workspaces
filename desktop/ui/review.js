@@ -21,10 +21,11 @@ import { HistoryView } from './history.js';
 import { icon } from './icons.js';
 import { button, el, errorText, fileRow, iconButton, listKeys, plural, steady } from './parts.js';
 import { StashList } from './stashes.js';
-import { copyText } from './terminals.js';
+import { columnsWidth, copyText } from './terminals.js';
 
 const STORAGE = { width: 'cliws.reviewWidth', open: 'cliws.reviewOpen', view: 'cliws.reviewView' };
 const MIN_WIDTH = 340; // px
+const COLUMNS = 80; // what the terminals keep next to the panel, when the window has room for it (review.css)
 const LISTED = 8; // files named in the discard question
 const NOTHING_STAGED = 'Nothing is staged';
 
@@ -319,6 +320,11 @@ export function createReview({ root, api, host, fontSize }) {
   function applyWidth(px) {
     if (px) root.parentElement.style.setProperty('--review-width', `${Math.round(px)}px`);
     else root.parentElement.style.removeProperty('--review-width');
+  }
+
+  /** How wide the panel can get depends on the terminals' text size. */
+  function leaveColumns(fontSize) {
+    root.parentElement.style.setProperty('--columns', `${columnsWidth(COLUMNS, fontSize)}px`);
   }
 
   function saved(key) {
@@ -1253,6 +1259,7 @@ export function createReview({ root, api, host, fontSize }) {
 
   // -------------------------------------------------------------------------
 
+  leaveColumns(fontSize);
   const width = Number(saved(STORAGE.width));
   if (width >= MIN_WIDTH) applyWidth(width);
   paintViews();
@@ -1266,7 +1273,10 @@ export function createReview({ root, api, host, fontSize }) {
     toggle: toggleGroup,
     /** Save what's open in Files; resolves to how many documents still aren't saved. */
     flush: () => filesView.flush(),
-    setFontSize: (px) => filesView.setFontSize(px),
+    setFontSize(px) {
+      leaveColumns(px);
+      filesView.setFontSize(px);
+    },
     documents: () => filesView.describe(),
     /** Open the panel on a view ('files', 'changes', 'history' or 'worktrees'). */
     show(view) {

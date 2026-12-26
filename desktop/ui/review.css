@@ -2,8 +2,12 @@
    Theme variables are in theme.css. */
 
 body.review-open #app {
-  /* --review-width is what the user dragged. Room for the terminals always stays. */
-  --review: clamp(300px, var(--review-width, 46vw), calc(100vw - var(--side) - 240px));
+  /* --review-width is what the user dragged. It stops where the terminals have 80 columns left: what a CLI prints in
+     fewer keeps its short lines when there's room again. --columns is their text (review.js), 46px what is around it:
+     margins, border, padding and scrollbar. In a window without room for that it stops at the usual width, and some
+     room for the terminals always stays. */
+  --usual: min(46vw, calc(100vw - var(--side) - 240px));
+  --review: clamp(300px, var(--review-width, 46vw), max(var(--usual), calc(100vw - var(--side) - var(--columns) - 46px)));
 }
 
 .review {

@@ -6,7 +6,7 @@
 
 **Files** shows the folder of the tab you're in, next to the terminal the AI CLI runs in. Open it with **Ctrl+Shift+E** or its button in the title bar. It follows you from tab to tab, works with or without git, and keeps up by itself while a CLI makes, changes and deletes files.
 
-Drag its left edge to resize it, or press **<>** to give it the whole width.
+Drag its left edge to resize it, or press **<>** to give it the whole width. In a window that's wide enough, the terminals keep at least 80 columns next to it: what an AI CLI prints in a narrower terminal often keeps its short lines afterwards.
 
 ## Find a file
 
