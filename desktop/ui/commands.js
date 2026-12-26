@@ -1,7 +1,6 @@
 // The commands saved in a workspace, as its dialog edits them: one row each, with the name and the line. Nothing
 // here runs one. What may be saved is decided in src/config.rs (`check`), and said below the field it's about.
 
-// dialogs.js imports this module too, so nothing of it may be used while loading.
 import { attrs, hint, make, showHint, textInput } from './dialogs.js';
 import { icon } from './icons.js';
 import { button } from './parts.js';

@@ -32,16 +32,17 @@ These come from the project's CLAUDE.md and are not optional.
 | `index.html` | done | DOM skeleton below, script tags |
 | `api.js` | done | every backend call (`import { api } from './api.js'`) |
 | `theme.css` | done | the design tokens: every color, size and radius, for dark and for light (see Theme). Other files take theirs from it |
-| `style.css` | agent A | the styles of the frame, menus and dialogs, all from those tokens |
+| `style.css` | done | the styles of the frame, menus and dialogs, all from those tokens |
 | `theme.js` | done | which theme is on: `themeChoice()`, `theme()`, `setTheme(choice, { remember })`, `onTheme(fn)`. Loaded before anything is drawn |
 | `actions.js` | done | `ACTIONS`: everything the window can do, with its name, key and icon, in one list (see app.js). `keyCaps('Ctrl+Shift+T')` |
 | `shortcuts.js` | done | `shortcutsDialog`: the list of keys (Ctrl+Shift+/), made from `actions.js` |
 | `startscreen.js` | done | `createStartScreen`: the workspaces used last and what to do next, while no tab is open |
 | `sidebarwidth.js` | done | `initSidebarWidth`: the sidebar's edge, to drag or to move with the arrow keys |
-| `dialogs.js` | agent A | menus, confirm, the workspace form |
-| `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see dialogs.js) |
-| `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
-| `app.js` | agent C | state, sidebar, tabs, status bar, shortcuts, wiring |
+| `dialogs.js` | done | menus, confirm, and what every dialog needs: the stack of overlays, the focus rules, fields |
+| `forms.js` | done | the bigger forms: a workspace, a sidebar folder, a worktree, Settings |
+| `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see forms.js) |
+| `terminals.js` | done | `TerminalSession`: one xterm + one backend session |
+| `app.js` | done | state, sidebar, tabs, status bar, shortcuts, wiring |
 | `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
 | `history.js` | done | its History view: the commit graph (SVG) and one commit's changes |
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
@@ -287,7 +288,7 @@ Every color, size and radius is a custom property in `theme.css`, once for `:roo
 - `theme.js` sets `data-theme` before the first paint, from localStorage `cliws.theme` (`dark`, `light` or `system`;
   nothing: dark).
 
-## dialogs.js (agent A)
+## dialogs.js
 
 ```js
 export function showMenu({ anchor, title, subtitle, details, items }) // → Promise<value | null>
@@ -303,7 +304,11 @@ export function confirmDialog({ title, message, confirmLabel = 'OK', cancelLabel
 // → Promise<boolean>. Enter confirms, Esc cancels. danger: red confirm button, Cancel focused.
 
 // prompts.js has the other questions: pickDialog, promptDialog, choiceDialog.
+```
 
+## forms.js
+
+```js
 export function workspaceDialog({ overview, existing = null, defaultDir = '', pickFolder, checkCommands, save })
 // → Promise<boolean> (true when saved).
 //   pickFolder(start) → Promise<string | null>
@@ -368,7 +373,7 @@ All of them render into `#overlay-root`, trap focus while open, and give focus b
 before (often a terminal) when they close. The key that opened or closed one does nothing more while it's held
 down: its repeats would pick something in a menu that just opened, or answer the program in the terminal.
 
-## terminals.js (agent B)
+## terminals.js
 
 ```js
 export class TerminalSession {
@@ -497,7 +502,7 @@ files, and going to one. What is listed, in which order and what matches is deci
 - One more kind of place: add it to `places()`, with a `heading` and a `go()`. The top of the file says what a place
   is. One that comes in later calls `redraw()`, which adds rows without moving the selected one.
 
-## app.js (agent C)
+## app.js
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
   panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, before, programTitle, error }`),
