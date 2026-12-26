@@ -12,7 +12,6 @@
 // focus can't leave it.
 
 import { keyCaps } from './actions.js';
-import { icon } from './icons.js';
 import { clamp, el } from './parts.js';
 
 const EDGE = 8; // keep menus this far from the window edges

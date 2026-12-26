@@ -34,6 +34,38 @@ export function clamp(value, low, high) {
   return Math.max(low, Math.min(value, high));
 }
 
+/** Only well-formed #RRGGBB values reach a style property. */
+export function cssColor(hex) {
+  return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : null;
+}
+
+/** Last component of a folder path ("D:\code\api" -> "api", "C:\" -> "C:"). */
+export function folderName(dir) {
+  const parts = String(dir).split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(dir);
+}
+
+export function readStorage(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage can be unavailable; the setting then just isn't remembered.
+  }
+}
+
+/** Sets a node's text only when it changed (titles can change many times a second). */
+export function setText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
 /** A name for a workspace on `dir`: "D:\code\my app" → "my-app". */
 export function suggestWorkspaceName(dir) {
   const last = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';

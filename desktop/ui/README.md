@@ -42,12 +42,14 @@ These come from the project's CLAUDE.md and are not optional.
 | `forms.js` | done | the bigger forms: a workspace, a sidebar folder, a worktree, Settings |
 | `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see forms.js) |
 | `terminals.js` | done | `TerminalSession`: one xterm + one backend session |
-| `app.js` | done | state, sidebar, tabs, status bar, shortcuts, wiring |
+| `app.js` | done | the window's state, tabs and panes, the menus of what to run, shortcuts, and the wiring between the others |
+| `sidebar.js` | done | `createSidebar`: the tree of workspaces and folders with the open tabs in it, its search, the recent folders, and the menus and forms that change them (see below) |
+| `statusbar.js` | done | `createStatusBar`: how many sessions there are and wait, messages, the git status (see below) |
 | `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
 | `history.js` | done | its History view: the commit graph (SVG) and one commit's changes |
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
-| `parts.js` | done | what the modules share, so look here before writing a helper: `el`, `button`, `iconButton`, `errorText` (what went wrong, to show), `suggestWorkspaceName`, `plural`, `sizeText`, `fileRow`, `listKeys`, `steady`. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
+| `parts.js` | done | what the modules share, so look here before writing a helper: `el`, `button`, `iconButton`, `errorText` (what went wrong, to show), `suggestWorkspaceName`, `folderName`, `cssColor` (only a well-formed color), `setText` (only when it changed), `readStorage` / `writeStorage`, `plural`, `sizeText`, `fileRow`, `listKeys`, `steady`. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing: `items` it filters by label, `find` for one that answers at once and can change while it's open, `search` for one that is asked elsewhere, with `toggle` for a switch), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons, or only Close) |
@@ -506,44 +508,12 @@ files, and going to one. What is listed, in which order and what matches is deci
 
 - State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
   panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, before, programTitle, error }`),
-  active index, selected workspace name, font size (localStorage `cliws.fontSize`, default 14, 9-28),
+  active index, font size (localStorage `cliws.fontSize`, default 14, 9-28),
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
   Welcome (`#welcome`) visible only with no tabs; `#welcome-text` says to create a workspace when there are none.
 - Actions: `RUN` says what each id of `actions.js` does. The shortcuts, the jump box, the start screen and the list of keys
   all go through `runAction(id)`. A new one: a line in `ACTIONS`, and what it does in `RUN`. No action writes to a session.
-- Sidebar: renders `overview.tree` as specified above, skipping what's inside closed folders (closed paths in
-  localStorage `cliws.collapsedFolders`), count of workspaces in `#ws-count`. Click a folder → select and open /
-  close it; its `⋯` or right-click → New workspace here…, New folder inside…, Expand/Collapse, Edit…, Remove…
-  (confirm: what's inside moves up). Right-click on empty space → New workspace…, New folder…, Open a folder….
-  Drag a workspace or folder onto a folder (or onto a workspace: its folder; or empty space: the top level) →
-  `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
-  steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
-  edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
-  **Search** (`#ws-search`, Ctrl+Shift+F or Ctrl+F outside a terminal, or just type a letter in the list):
-  filters as you type, `#sidebar.searching` while it does. Words are matched case- and accent-insensitively
-  ("da nang" finds "Đà Nẵng"); every word must be in the workspace's name, its sidebar folder's path, or the
-  name of its folder on disk (not the whole path: "d" would match everything on D:). A folder matches by its
-  path, so everything inside a matching folder shows. The tree shows the matches plus the folders above them,
-  all open (closing one lasts until the search changes; the saved closed folders are untouched); matches are
-  marked with `mark.search-hit` in `.ws-name` / `.folder-name` / `.recent-name`; `#ws-count` says `3/12`.
-  Recent folders are filtered by name too (all of them, not only the first 5). In the box: ↓ → the first
-  result, Enter → its Open menu (first workspace; opening something there clears the search), Esc clears, Esc again → back to the terminal. In the list:
-  Backspace edits the search, Esc ends it; ending it opens the folders above the selected item. Saving,
-  creating or moving an item the search would hide ends the search.
-  Workspaces: Click a workspace → select it and
-  open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
-  "not installed" when missing), then each profile ("Claude Code · profile work"),
-  then the workspace's saved commands, then Resume…. Picking opens a tab there.
-  A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
-  Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
-  "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
-  F2 edit, Delete remove.
-  Rows of open tabs (`placeSessionRows`): click → that tab; × or middle-click → close; right-click → the tab's menu; on the
-  keyboard Enter, F2 (rename) and Delete (close). A row that stays is never replaced, and only its text changes.
-- "New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
-  `overview.startDir` and `defaultFolder` = the selected folder. After saving: reload the overview, open its
-  folder, select the new workspace, status message.
 - Open folder (`#open-folder`, Ctrl+Shift+O) → `api.pickFolder`, then the Open menu for that folder (no
   workspace). Recent folders (`overview.recentDirs`, first 5) in `#recent-list`: click → Open menu; `⋯` /
   right-click → Open…, Save as workspace…, Remove from this list. Right-click a tab → "Save folder as workspace…"
@@ -603,11 +573,6 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Focus: one focused pane per tab (focusin / click on its header); Alt+Arrow moves between panes of a split tab.
   Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
   (in its header, and on the tab).
-- Status bar left: how many sessions there are and how many wait (a click: `goToWaiting`), then a message for 6 s. What went
-  wrong is a card above the bar for 12 s, longer while the pointer is on it, and has a ×.
-  Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
-  one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
-  (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
 - The version: in the tooltip of "CLI Workspaces" and on the start screen, from `api.about()`.
 - Every 500 ms: re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
   active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
@@ -629,6 +594,58 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Session exits: `api.onSessionExit` → the pane's `session.handleExit(code)`.
 - Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
 - Disable the browser's context menu everywhere except text inputs.
+
+## sidebar.js
+
+`createSidebar({ api, host })`; what `host` has to provide is listed above it. It keeps what is chosen, which folders are
+closed, and the search. `setSelection` is the only code that changes what is chosen, so there is never more than one.
+
+- app.js tells it: `update()` after a new overview, `placeTabs()` when tabs came, went or moved, `paintTab(tab)` for one
+  with another title, `paintBadges(time)`, `tabShown(tab)`, `tabClosed(tab)`. `listen()` comes last at the start.
+- app.js asks it: `selectedWorkspace()`, `isSearchBox(node)`, `focus()`, `focusSearch()`, `newWorkspace()`,
+  `newFolder()`, `saveFolderAsWorkspace(dir)`, `openRecent(dir, anchor)`.
+- The tree: renders `overview.tree` as specified above, skipping what's inside closed folders (closed paths in
+  localStorage `cliws.collapsedFolders`), count of workspaces in `#ws-count`. Click a folder → select and open /
+  close it; its `⋯` or right-click → New workspace here…, New folder inside…, Expand/Collapse, Edit…, Remove…
+  (confirm: what's inside moves up). Right-click on empty space → New workspace…, New folder…, Open a folder….
+  Drag a workspace or folder onto a folder (or onto a workspace: its folder; or empty space: the top level) →
+  `moveWorkspace` / `saveFolder`; `.drop-target` / `.drop-top` mark where it goes. Keys: → opens a folder (or
+  steps into it), ← closes it (or goes to the parent folder), Enter/Space on a folder toggles it, F2 / Delete
+  edit / remove folders too. "New folder" (button) and "+ New workspace" use the selected folder.
+  **Search** (`#ws-search`, Ctrl+Shift+F or Ctrl+F outside a terminal, or just type a letter in the list):
+  filters as you type, `#sidebar.searching` while it does. Words are matched case- and accent-insensitively
+  ("da nang" finds "Đà Nẵng"); every word must be in the workspace's name, its sidebar folder's path, or the
+  name of its folder on disk (not the whole path: "d" would match everything on D:). A folder matches by its
+  path, so everything inside a matching folder shows. The tree shows the matches plus the folders above them,
+  all open (closing one lasts until the search changes; the saved closed folders are untouched); matches are
+  marked with `mark.search-hit` in `.ws-name` / `.folder-name` / `.recent-name`; `#ws-count` says `3/12`.
+  Recent folders are filtered by name too (all of them, not only the first 5). In the box: ↓ → the first
+  result, Enter → its Open menu (first workspace; opening something there clears the search), Esc clears, Esc again → back to the terminal. In the list:
+  Backspace edits the search, Esc ends it; ending it opens the folders above the selected item. Saving,
+  creating or moving an item the search would hide ends the search.
+  Workspaces: Click a workspace → select it and
+  open the **Open menu** anchored to it: "Shell" (detail = `overview.shell`), each tool (disabled with detail
+  "not installed" when missing), then each profile ("Claude Code · profile work"),
+  then the workspace's saved commands, then Resume…. Picking opens a tab there.
+  A workspace with a saved layout gets "Saved layout" first in that menu, and a layout mark in its row.
+  Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
+  "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
+  F2 edit, Delete remove.
+  Rows of open tabs (`placeSessionRows`): click → that tab; × or middle-click → close; right-click → the tab's menu; on the
+  keyboard Enter, F2 (rename) and Delete (close). A row that stays is never replaced, and only its text changes.
+- "New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
+  `overview.startDir` and `defaultFolder` = the selected folder. After saving: reload the overview, open its
+  folder, select the new workspace, status message.
+
+## statusbar.js
+
+`createStatusBar({ api, host })` → `showMessage(text, tone, ms)`, `countSessions(kinds)`, `refreshGit()`, `branch()`.
+
+- Left: how many sessions there are and how many wait (a click: `host.goToWaiting`), then a message for 6 s. What went
+  wrong is a card above the bar for 12 s, longer while the pointer is on it, and has a ×.
+- Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
+  one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
+  (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
 
 ## The Files view
 

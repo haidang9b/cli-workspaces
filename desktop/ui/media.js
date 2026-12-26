@@ -5,7 +5,6 @@
 // loaded into memory first. File names, the backend's errors and above all what's in an HTML
 // file are untrusted: DOM calls and textContent only.
 
-import { icon } from './icons.js';
 import { resolvePath } from './links.js';
 import { button, el, errorText, iconButton } from './parts.js';
 

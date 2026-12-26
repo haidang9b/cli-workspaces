@@ -1,6 +1,6 @@
-// The CLI Workspaces window: state, the workspace sidebar, session tabs, the status
-// bar, keyboard shortcuts, and the wiring between them. See README.md
-// ("app.js (agent C)") for the contract with the other modules.
+// The CLI Workspaces window: its state, the session tabs and their panes, menus of what
+// to run, keyboard shortcuts, and the wiring between the modules: the sidebar, the
+// status bar, the panel on the right. See README.md for the contract between them.
 //
 // Hard rules (CLAUDE.md):
 // - This module never writes to a session. Only TerminalSession forwards what
@@ -14,22 +14,23 @@ import { api } from './api.js';
 import { createAttention, nextWaiting } from './attention.js';
 import { showMenu, confirmDialog, isDialogOpen } from './dialogs.js';
 import { askFocus } from './focus.js';
-import { folderDialog, settingsDialog, workspaceDialog } from './forms.js';
+import { settingsDialog } from './forms.js';
 import { TerminalSession, setSeeThrough, setTerminalTheme } from './terminals.js';
 import { onTheme, setTheme, theme, themeChoice } from './theme.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
 import { createJump } from './jump.js';
-import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
-import { el, errorText, plural, suggestWorkspaceName } from './parts.js';
+import { cssColor, el, errorText, folderName, plural, readStorage, setText, writeStorage } from './parts.js';
 import { choiceDialog } from './prompts.js';
 import { pickSavedSession } from './resume.js';
 import { configSyncDialog } from './sync.js';
 import { shortcutsDialog } from './shortcuts.js';
+import { RECENT_SHOWN, createSidebar } from './sidebar.js';
 import { initSidebarWidth } from './sidebarwidth.js';
 import { createStartScreen } from './startscreen.js';
+import { createStatusBar } from './statusbar.js';
 import { initTooltips, setTip } from './tooltip.js';
 import { showWebAddress } from './webaddress.js';
 
@@ -40,24 +41,16 @@ const FONT_SIZE = { initial: 14, min: 9, max: 28 };
 const STORAGE = {
   fontSize: 'cliws.fontSize',
   sidebarHidden: 'cliws.sidebarHidden',
-  collapsed: 'cliws.collapsedFolders',
-  recentHidden: 'cliws.recentHidden',
   flashTaskbar: 'cliws.flashTaskbar',
 };
-const RECENT_SHOWN = 5; // recently opened folders listed in the sidebar
 
-const MESSAGE_MS = 6000; // how long a status message stays
-const PROBLEM_MS = 12000; // and one about something that went wrong
 const BADGE_MS = 500; // tab badges and "seen" marking
 const GIT_POLL_MS = 3000; // git status in the corner
 const OVERVIEW_MS = 30000; // workspaces, tools, profiles
 const FIT_DELAY_MS = 60; // debounce for re-fitting after the terminal area resizes
-const DOUBLE_CLICK_MS = 250; // a click on a workspace waits this long for a second click
 const PENDING_EXIT_MS = 10000; // keep an exit for a not-yet-known session id this long
 const SHOWN_SEEN_MS = 4000; // after a tab is shown (or opened), all its panes count as seen this long
 const LEFT_SEEN_MS = 500; // after the user leaves the window: a program may draw its screen anew when it loses the focus
-
-const TONES = new Set(['good', 'warn', 'bad', 'info']);
 
 /** Tab badge per TerminalSession activity (plus 'exited'). */
 const BADGES = {
@@ -82,33 +75,17 @@ const byId = (id) => document.getElementById(id);
 
 const dom = {
   sidebar: byId('sidebar'),
-  wsCount: byId('ws-count'),
-  newWorkspace: byId('new-workspace'),
-  sidebarSearch: byId('sidebar-search'),
-  search: byId('ws-search'),
-  searchClear: byId('ws-search-clear'),
-  searchEmpty: byId('ws-search-empty'),
-  newFolder: byId('new-folder'),
   openFolder: byId('open-folder'),
   openSettings: byId('open-settings'),
   review: byId('review'),
   toggleReview: byId('toggle-review'),
   toggleFiles: byId('toggle-files'),
-  reviewCount: byId('review-count'),
-  workspaceList: byId('workspace-list'),
-  recentSection: byId('recent-section'),
-  recentToggle: byId('recent-toggle'),
-  recentList: byId('recent-list'),
   tabs: byId('tabs'),
   newTab: byId('new-tab'),
   tabLayout: byId('tab-layout'),
   terminalHost: byId('terminal-host'),
   welcome: byId('welcome'),
   welcomeText: byId('welcome-text'),
-  statusSessions: byId('status-sessions'),
-  statusWaiting: byId('status-waiting'),
-  statusLeft: byId('status-left'),
-  statusRight: byId('status-right'),
   showShortcuts: byId('show-shortcuts'),
   commandCenter: byId('command-center'),
 };
@@ -118,8 +95,6 @@ const WELCOME_TEXT = dom.welcomeText.textContent;
 const state = {
   /** Last answer of api.overview(), normalized; null until the first one arrives. */
   overview: null,
-  /** The workspaces as JSON, without `used`: when unchanged, the sidebar is updated in place. */
-  sidebarKey: null,
   overviewSeq: 0,
   configErrorShown: null,
 
@@ -135,25 +110,6 @@ const state = {
   /** The tab or pane being renamed: { kind: 'tab' | 'pane', target, input, initial, moving }, or null. */
   renaming: null,
 
-  // What is selected in the sidebar. At most one of the three is set, so only `setSelection` changes them.
-  /** Name of the selected workspace, or null. */
-  selected: null,
-  /** Path of the selected folder, or null. */
-  selectedFolder: null,
-  /** The selected open tab (its tabId), or null. */
-  selectedSession: null,
-  /** The rows of the open tabs in the sidebar: tabId -> its <li>. */
-  sessionRows: new Map(),
-  /** Folders shown closed in the sidebar (paths). */
-  collapsed: loadCollapsed(),
-  /** The sidebar search as typed, and its words folded for matching (see matching.js); no words: no search. */
-  search: { text: '', words: [] },
-  /** Folders closed while searching (every folder starts open); forgotten when the search changes. */
-  searchCollapsed: new Set(),
-  recentHidden: readStorage(STORAGE.recentHidden) === 'true',
-  recentKey: null,
-  /** What's being dragged in the sidebar: { kind: 'workspace', name } or { kind: 'folder', path }. */
-  drag: null,
   /** True while the settings dialog previews a look; overview refreshes then leave it alone. */
   previewing: false,
   fontSize: loadFontSize(),
@@ -161,15 +117,75 @@ const state = {
   flashTaskbar: readStorage(STORAGE.flashTaskbar) !== 'false',
   sidebarHidden: readStorage(STORAGE.sidebarHidden) === 'true',
 
-  message: null, // { text, tone }
-  messageTimer: 0,
-  git: { busy: false, again: false, shownDir: null, shownKey: null },
   /** Session exits that arrived before their tab knew its session id: id -> { code, at }. */
   pendingExits: new Map(),
-  clickTimer: 0,
   fitTimer: 0,
   quitAsking: false,
 };
+
+/** The status bar: sessions, messages, git (statusbar.js). */
+const statusBar = createStatusBar({
+  api,
+  host: {
+    dir: gitDir,
+    goToWaiting: () => run(goToWaiting),
+    showBranches: () => review.checkout(),
+    showChanges: () => review.show('changes'),
+  },
+});
+const { showMessage } = statusBar;
+
+/** The workspaces, folders and open tabs on the left (sidebar.js). */
+const sidebar = createSidebar({
+  api,
+  host: {
+    overview: () => state.overview,
+    ensureOverview,
+    refreshOverview,
+    findWorkspace,
+    samePath,
+    tabs: () => state.tabs,
+    activeTab,
+    tabText(tab) {
+      const pane = tab.panes[tab.focus] ?? tab.panes[0];
+      return { name: tab.name || (pane ? paneText(pane) : 'empty'), tooltip: tabTooltip(tab).replace(/\nDouble-click to rename$/, '') };
+    },
+    layoutText(ws) {
+      const { info, panes } = savedLayout(ws);
+      return `${info.name} (${panes.map(launchLabel).join(', ')})`;
+    },
+    clock,
+    waitingTabs,
+    paintBadge,
+    paintDot: (badge, waiting) => paintBadgeSpan(badge, waiting ? 'waiting' : 'seen'),
+    openMenu: (ws, anchor) => openLaunchMenu(workspaceTarget(ws), anchor),
+    openFolderMenu: (dir, anchor) => openLaunchMenu(folderTarget(dir), anchor),
+    openWorkspace,
+    openFolder,
+    showTab: (tab) => activateTab(state.tabs.indexOf(tab)),
+    renameTab(tab) {
+      activateTab(state.tabs.indexOf(tab));
+      startRename('tab', tab);
+    },
+    closeTab,
+    tabMenu,
+    renameWorkspace(from, to, commands) {
+      renameTabCommands(from, commands);
+      if (to !== from) renameTabTargets(from, to);
+    },
+    adoptTabs,
+    renderTabs,
+    selectionChanged() {
+      if (!activeTab()) refreshGit();
+    },
+    focusTerminal,
+    showSidebar() {
+      if (state.sidebarHidden) toggleSidebar();
+    },
+    run,
+    message: showMessage,
+  },
+});
 
 /** The panel on the right: files, changes, history, worktrees (review.js, files.js). */
 const review = createReview({
@@ -180,12 +196,12 @@ const review = createReview({
     message: (text, tone) => showMessage(text, tone),
     resized: () => fitActiveSoon(),
     focusTerminal,
-    workspaceAt: () => activeTab()?.target.workspace ?? (activeTab() ? null : state.selected),
+    workspaceAt: () => (activeTab() ? activeTab().target.workspace : sidebar.selectedWorkspace()),
     openMenu: (dir, anchor) => openLaunchMenu(targetForDir(dir), anchor),
     sessionsIn: (dir) => state.tabs.filter((tab) => isInside(tab.target.dir, dir)).length,
     workspacesChanged: () => refreshOverview(),
     gitChanged: () => refreshGit(),
-    branchAt: () => dom.statusRight.querySelector('.git-branch') ?? dom.statusRight,
+    branchAt: () => statusBar.branch(),
     opened(view) {
       dom.toggleFiles.setAttribute('aria-expanded', String(view === 'files'));
       dom.toggleReview.setAttribute('aria-expanded', String(view !== null && view !== 'files'));
@@ -234,7 +250,7 @@ const jump = createJump({
       if (!ws) throw new Error(`The workspace ${name} is gone.`);
       return openLaunchMenu(workspaceTarget(ws), null);
     },
-    openRecent: (dir) => openRecent(dir, null),
+    openRecent: (dir) => sidebar.openRecent(dir, null),
     actions: () => ACTIONS.filter((one) => !one.hidden && (one.needs !== 'tab' || activeTab())),
     runAction: (id) => runAction(id),
     findFiles: (dir, text) => api.fileFind(dir, text),
@@ -265,46 +281,6 @@ const attention = createAttention({
 
 // ---------------------------------------------------------------------------
 // Small helpers
-
-/** Only well-formed #RRGGBB values reach a style property. */
-function cssColor(hex) {
-  return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : null;
-}
-
-/** Last component of a folder path ("D:\code\api" -> "api", "C:\" -> "C:"). */
-function folderName(dir) {
-  const parts = String(dir).split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : String(dir);
-}
-
-function readStorage(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage can be unavailable; the setting then just isn't remembered.
-  }
-}
-
-function loadCollapsed() {
-  try {
-    const list = JSON.parse(readStorage(STORAGE.collapsed) ?? '[]');
-    return new Set(Array.isArray(list) ? list.filter((path) => typeof path === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveCollapsed() {
-  writeStorage(STORAGE.collapsed, JSON.stringify([...state.collapsed]));
-}
 
 function clampFontSize(px) {
   return Math.min(FONT_SIZE.max, Math.max(FONT_SIZE.min, Math.round(px)));
@@ -385,31 +361,8 @@ async function refreshOverview() {
 
 function applyOverview(overview) {
   state.overview = overview;
-  if (state.selected !== null && !findWorkspace(state.selected)) setSelection();
-  if (state.selectedFolder !== null && !findFolder(state.selectedFolder)) setSelection();
-  // Forget closed folders that are gone, so the list doesn't grow forever.
-  const known = new Set(overview.folders.map((folder) => folder.path));
-  if ([...state.collapsed].some((path) => !known.has(path))) {
-    state.collapsed = new Set([...state.collapsed].filter((path) => known.has(path)));
-    saveCollapsed();
-  }
   if (!state.previewing) applyAppearance(overview.appearance);
-
-  // Rebuilding the list under the mouse can swallow a click, so only rebuild it
-  // when something other than the "used" times changed.
-  const key = JSON.stringify({
-    workspaces: overview.workspaces.map(({ used: _used, ...rest }) => rest),
-    folders: overview.folders,
-    tree: overview.tree,
-  });
-  renderRecent();
-  if (key !== state.sidebarKey) {
-    state.sidebarKey = key;
-    renderSidebar();
-  } else {
-    updateUsedTimes();
-    updateSelection();
-  }
+  sidebar.update();
   if (syncTabTargets()) renderTabs();
   renderWelcome();
 
@@ -430,10 +383,6 @@ function findWorkspace(name) {
   return state.overview?.workspaces.find((ws) => ws.name === name) ?? null;
 }
 
-function findFolder(path) {
-  return state.overview?.folders.find((folder) => folder.path === path) ?? null;
-}
-
 function toolName(id) {
   return state.overview?.tools.find((tool) => tool.id === id)?.name ?? id;
 }
@@ -447,10 +396,10 @@ function folderTarget(dir) {
 }
 
 /** A folder path to compare: Windows ignores case and takes both slashes. */
-const samePath = (dir) => {
+function samePath(dir) {
   const path = String(dir).replace(/[\\/]+$/, '');
   return state.overview?.windowsBuild ? path.replaceAll('/', '\\').toLowerCase() : path;
-};
+}
 
 /** Whether `dir` is the folder `parent`, or somewhere in it. */
 function isInside(dir, parent) {
@@ -504,6 +453,17 @@ function renameTabCommands(workspace, renamed) {
       if (pane.launch) pane.session?.setLaunch(pane.launch);
     }
   }
+}
+
+/** The folder `dir` was saved as the workspace `name`: tabs that are open in it belong to that now. */
+function adoptTabs(dir, name) {
+  for (const tab of state.tabs) {
+    if (tab.target.workspace || tab.target.dir !== dir) continue;
+    tab.target.workspace = name;
+    tab.target.name = name;
+  }
+  syncTabTargets();
+  renderTabs();
 }
 
 /** A workspace whose folder is gone can't start anything: say so instead. */
@@ -679,7 +639,7 @@ async function newSessionMenu(anchor) {
 
 /** Where the user is: the tab in front, else the selected workspace, else where the window started. */
 function hereTarget(overview) {
-  const ws = state.selected !== null ? findWorkspace(state.selected) : null;
+  const ws = findWorkspace(sidebar.selectedWorkspace());
   return activeTab()?.target ?? (ws ? workspaceTarget(ws) : folderTarget(overview.startDir));
 }
 
@@ -698,318 +658,8 @@ async function resumeSaved(target, pane = null, only = null) {
   return true;
 }
 
-/** ⋯ / right-click on a workspace: Open…, Edit…, Remove…. */
-async function manageWorkspace(name, anchor) {
-  const ws = findWorkspace(name);
-  if (!ws) return;
-  const choice = await showMenu({
-    anchor,
-    title: ws.name,
-    subtitle: ws.dir,
-    items: [
-      menuItem({ label: 'Open…', value: 'open', keys: 'Enter' }),
-      menuItem({ label: 'Edit…', value: 'edit', keys: 'F2' }),
-      menuItem({ label: 'Remove…', value: 'remove', keys: 'Del', danger: true, separatorBefore: true }),
-    ],
-  });
-  if (choice === 'open') {
-    const current = findWorkspace(name);
-    if (current) await openLaunchMenu(workspaceTarget(current), workspaceItemByName(name) ?? anchor);
-  } else if (choice === 'edit') {
-    await editWorkspace(name);
-  } else if (choice === 'remove') {
-    await removeWorkspace(name);
-  }
-}
-
 // ---------------------------------------------------------------------------
-// Workspace actions
-
-function folderPicker(overview) {
-  return (start) => api.pickFolder(start || overview.startDir || null);
-}
-
-/**
- * The new-workspace form. `folder`: the sidebar folder to put it in (default: the selected
- * folder); `dir` / `name`: what to fill in (default: the active tab's folder, no name).
- * Resolves to the saved name, or null.
- */
-async function newWorkspace({ folder, dir, name } = {}) {
-  const overview = await ensureOverview();
-  const defaultDir = dir ?? activeTab()?.target.dir ?? overview.startDir ?? '';
-  let savedName = null;
-  let savedFolder = null;
-  const saved = await workspaceDialog({
-    overview,
-    existing: null,
-    defaultDir,
-    defaultName: name ?? '',
-    defaultFolder: folder !== undefined ? folder : state.selectedFolder,
-    pickFolder: folderPicker(overview),
-    checkCommands: api.checkCommands,
-    save: async (values) => {
-      // Rejects with the backend's error string, which the dialog shows.
-      await api.saveWorkspace({ ...values, original: null });
-      savedName = String(values.name).trim();
-      savedFolder = values.folder ?? null;
-    },
-  });
-  if (!saved || !savedName) return null;
-  if (savedFolder) expandTo(savedFolder);
-  setSelection({ workspace: savedName });
-  await refreshOverview();
-  revealSelection();
-  if (!activeTab()) refreshGit();
-  showMessage(`Saved workspace ${savedName}. Click it to open a shell or a CLI there.`, 'good');
-  return savedName;
-}
-
-/** Save a folder opened without a workspace (a tab or a recent folder) as a workspace. */
-async function saveFolderAsWorkspace(dir) {
-  const name = await newWorkspace({ dir, name: suggestWorkspaceName(dir), folder: state.selectedFolder });
-  if (!name) return;
-  // Tabs open in that folder now belong to the workspace.
-  for (const tab of state.tabs) {
-    if (tab.target.workspace || tab.target.dir !== dir) continue;
-    tab.target.workspace = name;
-    tab.target.name = name;
-  }
-  syncTabTargets();
-  renderTabs();
-  renderContextTitle();
-  try {
-    await api.forgetDir(dir);
-    await refreshOverview();
-  } catch (err) {
-    console.warn('forget recent folder', err);
-  }
-}
-
-/** A workspace name from a folder: "D:\code\my app" -> "my-app". */
-async function editWorkspace(name) {
-  const overview = await ensureOverview();
-  const existing = findWorkspace(name);
-  if (!existing) return;
-  let savedName = null;
-  let renamed = [];
-  const saved = await workspaceDialog({
-    overview,
-    existing,
-    defaultDir: existing.dir,
-    pickFolder: folderPicker(overview),
-    checkCommands: api.checkCommands,
-    save: async (values) => {
-      await api.saveWorkspace({ ...values, original: existing.name });
-      savedName = String(values.name).trim();
-      renamed = values.renamedCommands;
-    },
-  });
-  if (!saved || !savedName) return;
-  renameTabCommands(name, renamed);
-  if (savedName !== name) renameTabTargets(name, savedName);
-  await refreshOverview();
-  const moved = findWorkspace(savedName)?.folder;
-  if (moved) expandTo(moved);
-  setSelection({ workspace: savedName });
-  await refreshOverview();
-  renderTabs();
-  revealSelection();
-  if (!activeTab()) refreshGit();
-  showMessage(`Saved workspace ${savedName}.`, 'good');
-}
-
-async function removeWorkspace(name) {
-  const ok = await confirmDialog({
-    title: 'Remove workspace',
-    message: `Remove workspace ${name}? The folder itself is not touched.`,
-    confirmLabel: 'Remove',
-    danger: true,
-  });
-  if (!ok) return;
-  const before = state.overview?.workspaces ?? [];
-  const index = before.findIndex((ws) => ws.name === name);
-  try {
-    await api.removeWorkspace(name);
-  } catch (err) {
-    showMessage(`Couldn't remove ${name}: ${errorText(err)}`, 'bad');
-    return;
-  }
-  if (state.selected === name) {
-    const neighbor = before[index + 1] ?? before[index - 1] ?? null;
-    setSelection({ workspace: neighbor?.name });
-  }
-  await refreshOverview();
-  updateSelection({ scroll: true });
-  if (!activeTab()) refreshGit();
-  showMessage(`Removed workspace ${name}. The folder itself was not touched.`, 'good');
-}
-
-// ---------------------------------------------------------------------------
-// Folders (sidebar only: they group workspaces; nothing on disk changes)
-
-/** Open `path` and every folder above it, so it shows in the sidebar. */
-function expandTo(path) {
-  let changed = false;
-  const parts = String(path).split('/');
-  for (let i = 1; i <= parts.length; i += 1) {
-    const folder = parts.slice(0, i).join('/');
-    if (state.collapsed.delete(folder)) changed = true;
-    state.searchCollapsed.delete(folder);
-  }
-  if (changed) saveCollapsed();
-}
-
-/** After a folder is renamed or moved, keep its (and its subfolders') open/closed state. */
-function renameCollapsed(oldPath, newPath) {
-  const next = new Set();
-  for (const path of state.collapsed) {
-    if (path === oldPath) {
-      if (newPath) next.add(newPath);
-    } else if (path.startsWith(`${oldPath}/`)) {
-      const rest = path.slice(oldPath.length + 1);
-      next.add(newPath ? `${newPath}/${rest}` : rest);
-    } else {
-      next.add(path);
-    }
-  }
-  state.collapsed = next;
-  saveCollapsed();
-}
-
-function toggleFolder(path, open = isCollapsed(path)) {
-  // While searching, closing a folder lasts only until the search changes.
-  const closed = searching() ? state.searchCollapsed : state.collapsed;
-  if (open) closed.delete(path);
-  else closed.add(path);
-  if (!searching()) saveCollapsed();
-  renderSidebar();
-}
-
-/** ⋯ / right-click on a folder. */
-async function manageFolder(path, anchor) {
-  const folder = findFolder(path);
-  if (!folder) return;
-  const open = !isCollapsed(path);
-  const choice = await showMenu({
-    anchor,
-    title: folder.name,
-    subtitle: folder.count === 1 ? '1 workspace' : `${folder.count} workspaces`,
-    items: [
-      menuItem({ label: 'New workspace here…', value: 'new-workspace' }),
-      menuItem({ label: 'New folder inside…', value: 'new-folder' }),
-      menuItem({ label: open ? 'Collapse' : 'Expand', value: 'toggle', detail: open ? '←' : '→', separatorBefore: true }),
-      menuItem({ label: 'Edit…', value: 'edit', keys: 'F2' }),
-      menuItem({ label: 'Remove…', value: 'remove', keys: 'Del', danger: true, separatorBefore: true }),
-    ],
-  });
-  if (choice === 'new-workspace') await newWorkspace({ folder: path });
-  else if (choice === 'new-folder') await newFolder(path);
-  else if (choice === 'toggle') toggleFolder(path);
-  else if (choice === 'edit') await editFolder(path);
-  else if (choice === 'remove') await removeFolder(path);
-}
-
-/** The new-folder form; `parent` is where it goes (default: the selected folder). */
-async function newFolder(parent = state.selectedFolder) {
-  const overview = await ensureOverview();
-  let savedPath = null;
-  const saved = await folderDialog({
-    overview,
-    existing: null,
-    parent,
-    save: async (values) => {
-      savedPath = await api.saveFolder({ ...values, original: null });
-    },
-  });
-  if (!saved || !savedPath) return;
-  expandTo(savedPath);
-  setSelection({ folder: savedPath });
-  await refreshOverview();
-  revealSelection();
-  showMessage(`Created folder ${savedPath}. Drag workspaces onto it, or right-click it for New workspace here.`, 'good');
-}
-
-async function editFolder(path) {
-  const overview = await ensureOverview();
-  const existing = findFolder(path);
-  if (!existing) return;
-  let savedPath = null;
-  const saved = await folderDialog({
-    overview,
-    existing,
-    save: async (values) => {
-      savedPath = await api.saveFolder(values);
-    },
-  });
-  if (!saved || !savedPath) return;
-  if (savedPath !== path) renameCollapsed(path, savedPath);
-  const parent = savedPath.includes('/') ? savedPath.slice(0, savedPath.lastIndexOf('/')) : null;
-  if (parent) expandTo(parent);
-  setSelection({ folder: savedPath });
-  await refreshOverview();
-  revealSelection();
-  showMessage(savedPath === path ? `Saved folder ${path}.` : `Moved folder ${path} to ${savedPath}.`, 'good');
-}
-
-async function removeFolder(path) {
-  const folder = findFolder(path);
-  if (!folder) return;
-  const inside = state.overview.folders.filter((other) => other.parent === path).length;
-  const direct = state.overview.workspaces.filter((ws) => ws.folder === path).length;
-  const parts = [];
-  if (direct) parts.push(direct === 1 ? '1 workspace' : `${direct} workspaces`);
-  if (inside) parts.push(inside === 1 ? '1 folder' : `${inside} folders`);
-  const into = folder.parent ? `folder ${folder.parent}` : 'the top level';
-  const ok = await confirmDialog({
-    title: 'Remove folder',
-    message: parts.length
-      ? `Remove folder ${path}? Its ${parts.join(' and ')} move up to ${into}. No workspace is removed.`
-      : `Remove folder ${path}? It's empty.`,
-    confirmLabel: 'Remove',
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    await api.removeFolder(path);
-  } catch (err) {
-    showMessage(`Couldn't remove folder ${path}: ${errorText(err)}`, 'bad');
-    return;
-  }
-  renameCollapsed(path, folder.parent ?? '');
-  if (state.selectedFolder === path) setSelection({ folder: folder.parent });
-  await refreshOverview();
-  updateSelection({ scroll: true });
-  showMessage(parts.length ? `Removed folder ${path}. What was in it moved to ${into}.` : `Removed folder ${path}.`, 'good');
-}
-
-/** Move a workspace or a folder into `folder` (null: the top level), from a drag in the sidebar. */
-async function moveInto(drag, folder) {
-  if (drag.kind === 'workspace') {
-    const ws = findWorkspace(drag.name);
-    if (!ws || (ws.folder ?? null) === folder) return;
-    await api.moveWorkspace(drag.name, folder);
-    if (folder) expandTo(folder);
-    setSelection({ workspace: drag.name });
-    await refreshOverview();
-    revealSelection();
-    showMessage(folder ? `Moved ${drag.name} to ${folder}.` : `Moved ${drag.name} to the top level.`, 'good');
-    return;
-  }
-  const source = findFolder(drag.path);
-  if (!source) return;
-  const path = folder ? `${folder}/${source.name}` : source.name;
-  if (path === source.path) return;
-  const saved = await api.saveFolder({ original: source.path, path, color: source.color ?? null });
-  renameCollapsed(source.path, saved);
-  if (folder) expandTo(folder);
-  setSelection({ folder: saved });
-  await refreshOverview();
-  revealSelection();
-  showMessage(`Moved folder ${source.path} to ${saved}.`, 'good');
-}
-
-// ---------------------------------------------------------------------------
-// Opening any folder (without saving it as a workspace) and recent folders
+// Opening any folder (without saving it as a workspace)
 
 /** "Open folder" / Ctrl+Shift+O: pick a folder on disk, then what to run there. */
 async function openFolder(anchor = null) {
@@ -1018,114 +668,6 @@ async function openFolder(anchor = null) {
   if (!dir) return;
   const at = anchor ?? (state.sidebarHidden ? dom.newTab : dom.openFolder);
   await openLaunchMenu(folderTarget(dir), at);
-}
-
-function recentItem(recent) {
-  const item = el('li', recent.exists === false ? 'recent-item missing' : 'recent-item');
-  item.dataset.dir = recent.dir;
-  item.tabIndex = 0;
-  item.title = recent.exists === false ? `${recent.dir}\nThis folder doesn't exist anymore.` : recent.dir;
-  const glyph = el('span', 'recent-icon');
-  const svg = icon('folder', 'folder-svg');
-  if (svg) glyph.append(svg);
-  const more = el('button', 'ws-more icon-button', '⋯');
-  more.type = 'button';
-  more.tabIndex = -1;
-  more.title = 'Open, save as a workspace, or remove from this list';
-  item.append(glyph, nameSpan('recent-name', recent.name || recent.dir), el('span', 'ws-used', recent.used || ''), more);
-  return item;
-}
-
-function renderRecent() {
-  const all = state.overview?.recentDirs ?? [];
-  // A search looks through all of them, not only the few shown without one.
-  const recent = searching() ? all.filter(recentMatches) : all.slice(0, RECENT_SHOWN);
-  dom.recentSection.hidden = recent.length === 0;
-  dom.recentSection.classList.toggle('closed', state.recentHidden);
-  dom.recentToggle.setAttribute('aria-expanded', String(!state.recentHidden));
-  const key = JSON.stringify([state.search.words, recent]);
-  if (key === state.recentKey) return;
-  state.recentKey = key;
-  dom.recentList.replaceChildren(...recent.map(recentItem));
-  placeSessionRows();
-}
-
-function toggleRecent() {
-  state.recentHidden = !state.recentHidden;
-  writeStorage(STORAGE.recentHidden, String(state.recentHidden));
-  renderRecent();
-}
-
-async function manageRecent(dir, anchor) {
-  const recent = state.overview?.recentDirs.find((r) => r.dir === dir);
-  if (!recent) return;
-  const choice = await showMenu({
-    anchor,
-    title: recent.name || dir,
-    subtitle: dir,
-    items: [
-      menuItem({ label: 'Open…', value: 'open', disabled: recent.exists === false }),
-      menuItem({ label: 'Save as workspace…', value: 'save', disabled: recent.exists === false }),
-      menuItem({ label: 'Remove from this list', value: 'forget', separatorBefore: true }),
-    ],
-  });
-  if (choice === 'open') await openLaunchMenu(folderTarget(dir), anchor);
-  else if (choice === 'save') await saveFolderAsWorkspace(dir);
-  else if (choice === 'forget') {
-    await api.forgetDir(dir);
-    await refreshOverview();
-  }
-}
-
-function onRecentClick(event) {
-  if (onSessionRowClick(event)) return;
-  const item = event.target.closest('.recent-item');
-  if (!item) return;
-  const dir = item.dataset.dir;
-  const more = event.target.closest('.ws-more');
-  if (more) {
-    run(() => manageRecent(dir, more));
-    return;
-  }
-  run(() => openRecent(dir, item));
-}
-
-/** The Open menu for a recent folder, or why there is none. */
-async function openRecent(dir, anchor) {
-  const recent = state.overview?.recentDirs.find((r) => r.dir === dir);
-  if (recent?.exists === false) showMessage(`${dir} doesn't exist anymore.`, 'warn');
-  else await openLaunchMenu(folderTarget(dir), anchor);
-}
-
-function onRecentKeyDown(event) {
-  const item = event.target.closest('.recent-item, .session-item');
-  if (!item || event.ctrlKey || event.altKey || event.metaKey) return;
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    item.click();
-  } else if (event.key === 'Delete' && item.dataset.kind === 'session') {
-    event.preventDefault();
-    const tab = tabFor(item);
-    if (tab) run(() => closeTab(tab));
-  } else if (event.key === 'Delete') {
-    event.preventDefault();
-    run(async () => {
-      await api.forgetDir(item.dataset.dir);
-      await refreshOverview();
-    });
-  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    const next = event.key === 'ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
-    next?.focus();
-  }
-}
-
-function onRecentContextMenu(event) {
-  if (onSessionRowMenu(event)) return;
-  const item = event.target.closest('.recent-item');
-  if (!item) return;
-  event.preventDefault();
-  run(() => manageRecent(item.dataset.dir, { x: event.clientX, y: event.clientY }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1221,765 +763,19 @@ async function editSharedFiles() {
 }
 
 // ---------------------------------------------------------------------------
-// Sidebar
-
-/** Whether a folder shows closed. While searching, every folder starts open. */
-function isCollapsed(path) {
-  return (searching() ? state.searchCollapsed : state.collapsed).has(path);
-}
-
-/** `rows` (in tree order) minus the contents of closed folders. */
-function openRows(rows) {
-  const open = [];
-  let hiddenBelow = Infinity; // depth of a closed folder whose contents are being skipped
-  for (const row of rows) {
-    const depth = Number(row?.depth) || 0;
-    if (depth > hiddenBelow) continue;
-    hiddenBelow = Infinity;
-    open.push(row);
-    if (row.kind === 'folder' && isCollapsed(row.path)) hiddenBelow = depth;
-  }
-  return open;
-}
-
-// Sidebar search: filters the workspace tree and the recent folders as you type.
-
-function searching() {
-  return state.search.words.length > 0;
-}
-
-/** Every searched word is in one of `texts` (null ones are skipped). */
-function matchesSearch(...texts) {
-  return matchesWords(state.search.words, ...texts);
-}
-
-/**
- * What the search looks at. A workspace's folder counts, so everything inside a matching
- * folder shows too, and "work api" finds api in work/. Its folder on disk counts by name only
- * ("bash-workspace"), not the whole path, or "d" would match everything on D:.
- */
-function workspaceMatches(ws) {
-  return matchesSearch(ws.folder, ws.name, folderName(ws.dir));
-}
-
-function recentMatches(recent) {
-  return matchesSearch(recent.name, folderName(recent.dir));
-}
-
-/** The tree rows that match the search, plus the folders they're in (for the path to them). */
-function searchRows(rows) {
-  const matched = new Set();
-  const parents = new Set();
-  const addParents = (path) => {
-    const parts = String(path).split('/');
-    for (let i = 1; i <= parts.length; i += 1) parents.add(parts.slice(0, i).join('/'));
-  };
-  for (const row of rows) {
-    if (row.kind === 'folder') {
-      if (!matchesSearch(row.path)) continue;
-      matched.add(row);
-      addParents(row.path);
-    } else {
-      const ws = findWorkspace(row.name);
-      if (!ws || !workspaceMatches(ws)) continue;
-      matched.add(row);
-      if (ws.folder) addParents(ws.folder);
-    }
-  }
-  return rows.filter((row) => matched.has(row) || (row.kind === 'folder' && parents.has(row.path)));
-}
-
-/** A span showing `text`, with what the search matched in it marked. */
-function nameSpan(className, text) {
-  return markedSpan(className, text, state.search.words);
-}
-
-/** Search for `text` (from the search box, or typed into the list). */
-function setSearch(text) {
-  const value = String(text ?? '');
-  if (dom.search.value !== value) dom.search.value = value;
-  dom.searchClear.hidden = value === '';
-  const words = searchWords(value);
-  const same = words.join(' ') === state.search.words.join(' ');
-  const wasSearching = searching();
-  // Ending a search on an item it found: open the folders above that item, so it still shows.
-  const revealSelected = wasSearching && words.length === 0 && selectedListItem() !== null;
-  state.search = { text: value, words };
-  if (same) return;
-  state.searchCollapsed = new Set();
-  if (revealSelected) {
-    const above = state.selected !== null ? findWorkspace(state.selected)?.folder : findFolder(state.selectedFolder)?.parent;
-    if (above) expandTo(above);
-  }
-  dom.sidebar.classList.toggle('searching', searching());
-  renderSidebar();
-  renderRecent();
-  const selected = selectedListItem();
-  if (selected) selected.scrollIntoView({ block: 'nearest' });
-  else dom.workspaceList.scrollTop = 0;
-}
+// Finding
 
 /** Ctrl+Shift+F: find in the output of the terminal that has the keyboard, or else search the sidebar. */
 function find(target) {
   const pane = activeTab()?.panes.find((pane) => pane.session && pane.content.contains(target));
   if (pane) pane.session.find();
-  else focusSearch();
-}
-
-/** To the search box (showing the sidebar if it's hidden). */
-function focusSearch({ selectAll = true } = {}) {
-  if (state.sidebarHidden) toggleSidebar();
-  dom.search.focus({ preventScroll: true });
-  if (selectAll) {
-    dom.search.select();
-  } else {
-    const end = dom.search.value.length;
-    dom.search.setSelectionRange(end, end);
-  }
-}
-
-/** Esc in an empty search box: back to the terminal, or to the list without tabs. */
-function leaveSearch() {
-  const tab = activeTab();
-  if (tab) focusPane(tab, tab.focus);
-  else dom.workspaceList.focus({ preventScroll: true });
-}
-
-/**
- * ↓ or Enter in the search box: to the first result. Enter also opens it (a workspace's Open menu),
- * and once something is opened from that menu the search is done, so it's cleared.
- */
-function goToFirstResult(open) {
-  const items = [...dom.workspaceList.children];
-  if (!searching()) {
-    // Nothing to search for: just into the list, keeping its selection.
-    if (!selectedListItem() && items[0]) selectItem(items[0], { scroll: true });
-    dom.workspaceList.focus({ preventScroll: true });
-    return;
-  }
-  const item = open ? (items.find((row) => row.dataset.kind === 'workspace') ?? items[0]) : items[0];
-  if (item) {
-    cancelPendingMenu();
-    selectItem(item, { scroll: true });
-    dom.workspaceList.focus({ preventScroll: true });
-    const ws = open && item.dataset.kind === 'workspace' ? findWorkspace(item.dataset.name) : null;
-    if (ws) {
-      run(async () => {
-        if (await openLaunchMenu(workspaceTarget(ws), item)) setSearch('');
-      });
-    }
-    return;
-  }
-  // Nothing in the tree: the recent folders that match, if they're showing.
-  const recent = dom.recentSection.hidden || state.recentHidden ? null : dom.recentList.firstElementChild;
-  if (!recent) return;
-  recent.focus();
-  if (open) recent.click();
-}
-
-function onSearchKeyDown(event) {
-  if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-  switch (event.key) {
-    case 'Escape':
-      if (dom.search.value) setSearch('');
-      else leaveSearch();
-      break;
-    case 'ArrowDown':
-      goToFirstResult(false);
-      break;
-    case 'Enter':
-      goToFirstResult(true);
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-}
-
-/** In the workspace list, typing a letter starts a search there; Backspace edits it and Esc ends it. */
-function typeToSearch(event) {
-  if (event.isComposing) return false;
-  if (event.key === 'Escape' && searching()) {
-    setSearch('');
-  } else if (event.key === 'Backspace' && dom.search.value) {
-    setSearch(dom.search.value.slice(0, -1));
-    focusSearch({ selectAll: false });
-  } else if (/^\S$/u.test(event.key)) {
-    setSearch(dom.search.value + event.key);
-    focusSearch({ selectAll: false });
-  } else {
-    return false;
-  }
-  event.preventDefault();
-  return true;
-}
-
-/** After saving or moving something: show the selected item (ending a search that hides it). */
-function revealSelection() {
-  if (searching() && !selectedListItem()) setSearch('');
-  updateSelection({ scroll: true });
-}
-
-function folderItem(folder, depth, index) {
-  const open = !isCollapsed(folder.path);
-  const item = el('li', open ? 'folder-item' : 'folder-item collapsed');
-  item.id = `workspace-item-${index}`;
-  item.dataset.kind = 'folder';
-  item.dataset.folder = folder.path;
-  item.draggable = true;
-  item.setAttribute('role', 'treeitem');
-  item.setAttribute('aria-level', String(depth + 1));
-  item.setAttribute('aria-expanded', String(open));
-  item.setAttribute('aria-selected', 'false');
-  item.style.setProperty('--depth', String(depth));
-  const hex = cssColor(folder.hex);
-  if (hex) item.style.setProperty('--folder-color', hex);
-  const count = folder.count === 1 ? '1 workspace' : `${folder.count} workspaces`;
-  item.title = `${folder.path}\n${count}. Drag workspaces or folders onto it.`;
-
-  const chevron = el('span', 'folder-chevron');
-  const chevronSvg = icon('chevron', 'chevron-svg');
-  if (chevronSvg) chevron.append(chevronSvg);
-  const glyph = el('span', 'folder-icon');
-  const svg = icon(open ? 'folderOpen' : 'folder', 'folder-svg');
-  if (svg) glyph.append(svg);
-  const more = el('button', 'ws-more icon-button', '⋯');
-  more.type = 'button';
-  more.tabIndex = -1;
-  more.title = 'New workspace or folder here, edit or remove';
-  const badge = el('span', 'tab-badge');
-  item.append(chevron, glyph, nameSpan('folder-name', folder.name), badge, el('span', 'folder-count', folder.count || ''), more);
-  return item;
-}
-
-function workspaceItem(ws, index, depth = 0) {
-  const item = el('li', ws.exists === false ? 'workspace-item missing' : 'workspace-item');
-  item.id = `workspace-item-${index}`;
-  item.dataset.kind = 'workspace';
-  item.dataset.name = ws.name;
-  item.draggable = true;
-  item.setAttribute('role', 'treeitem');
-  item.setAttribute('aria-level', String(depth + 1));
-  item.setAttribute('aria-selected', 'false');
-  item.style.setProperty('--depth', String(depth));
-  const hex = cssColor(ws.hex);
-  if (hex) item.style.setProperty('--ws-color', hex);
-  item.title = ws.exists === false ? `${ws.dir}\nThis folder doesn't exist anymore.` : ws.dir;
-
-  const more = el('button', 'ws-more icon-button', '⋯');
-  more.type = 'button';
-  more.tabIndex = -1;
-  more.title = 'Edit or remove';
-
-  item.append(el('span', 'ws-icon', ws.symbol || ''), nameSpan('ws-name', ws.name));
-  if (ws.hasLayout) {
-    const { info, panes } = savedLayout(ws);
-    const mark = el('span', 'ws-layout');
-    mark.title = `Saved layout: ${info.name} (${panes.map(launchLabel).join(', ')}). Double-click to open it.`;
-    const svg = icon('layout', 'ws-layout-icon');
-    if (svg) mark.append(svg);
-    item.append(mark);
-  }
-  item.append(el('span', 'tab-badge'), el('span', 'ws-used', ws.used || ''), more);
-  return item;
-}
-
-function renderSidebar() {
-  const workspaces = state.overview?.workspaces ?? [];
-  // Without a tree (shouldn't happen), the plain recent list.
-  const tree = state.overview?.tree?.length
-    ? state.overview.tree
-    : workspaces.map((ws) => ({ kind: 'workspace', name: ws.name, depth: 0 }));
-  const found = searching() ? searchRows(tree) : tree;
-  const rows = openRows(found);
-
-  if (searching()) {
-    const matches = found.filter((row) => row.kind === 'workspace').length;
-    dom.wsCount.textContent = `${matches}/${workspaces.length}`;
-    dom.wsCount.title = `${matches} of ${workspaces.length} workspaces match the search`;
-  } else {
-    dom.wsCount.textContent = String(workspaces.length);
-    dom.wsCount.title = '';
-  }
-  dom.searchEmpty.hidden = !searching() || found.length > 0;
-  if (!dom.searchEmpty.hidden) {
-    dom.searchEmpty.textContent = `No workspace or folder matches “${state.search.text.trim()}”.`;
-  }
-
-  const items = [];
-  for (const row of rows) {
-    const depth = Number(row.depth) || 0;
-    if (row.kind === 'folder') {
-      const folder = findFolder(row.path);
-      if (folder) items.push(folderItem(folder, depth, items.length));
-    } else {
-      const ws = findWorkspace(row.name);
-      if (ws) items.push(workspaceItem(ws, items.length, depth));
-    }
-  }
-  dom.workspaceList.replaceChildren(...items);
-  placeSessionRows();
-  updateSelection();
-  paintSidebarBadges(clock());
+  else sidebar.focusSearch();
 }
 
 // The open tabs, each as a row under its workspace (or under its recent folder): what runs there and how it stands,
 // one click away. Not while searching: that list is what the search found.
 
-function sessionRow(tab) {
-  const row = el('li', 'session-item');
-  row.id = `session-item-${tab.tabId}`;
-  row.dataset.kind = 'session';
-  row.dataset.id = String(tab.tabId);
-  row.setAttribute('role', 'treeitem');
-  row.setAttribute('aria-selected', 'false');
-  const panes = el('span', 'session-panes');
-  const close = el('button', 'session-close icon-button', '×');
-  close.type = 'button';
-  close.tabIndex = -1;
-  close.title = 'Close';
-  row.append(el('span', 'tab-badge'), el('span', 'session-name'), panes, close);
-  return row;
-}
-
-/** The open tabs that belong under a sidebar row. */
-function tabsUnder(row) {
-  const { kind, name, dir } = row.dataset;
-  if (kind === 'workspace') return state.tabs.filter((tab) => tab.target.workspace === name);
-  if (dir) return state.tabs.filter((tab) => !tab.target.workspace && samePath(tab.target.dir) === samePath(dir));
-  return [];
-}
-
-/** Puts the rows of the open tabs where they belong. A row that stays isn't replaced, so no click gets lost. */
-function placeSessionRows() {
-  const open = new Set(state.tabs.map((tab) => tab.tabId));
-  for (const id of state.sessionRows.keys()) if (!open.has(id)) state.sessionRows.delete(id);
-  for (const list of [dom.workspaceList, dom.recentList]) {
-    const rows = [];
-    for (const row of list.children) {
-      if (row.dataset.kind === 'session') continue;
-      rows.push(row);
-      if (searching()) continue;
-      const depth = Number(row.style.getPropertyValue('--depth')) || 0;
-      for (const tab of tabsUnder(row)) {
-        const session = state.sessionRows.get(tab.tabId) ?? sessionRow(tab);
-        state.sessionRows.set(tab.tabId, session);
-        session.dataset.workspace = tab.target.workspace ?? '';
-        session.style.setProperty('--depth', String(depth));
-        session.setAttribute('aria-level', String(depth + 2));
-        if (tab.target.hex) session.style.setProperty('--ws-color', tab.target.hex);
-        else session.style.removeProperty('--ws-color');
-        if (list === dom.recentList) session.tabIndex = 0;
-        else session.removeAttribute('tabindex');
-        rows.push(session);
-        paintSessionRow(tab);
-      }
-    }
-    const stays = new Set(rows);
-    for (const node of [...list.children]) if (!stays.has(node)) node.remove();
-    rows.forEach((node, at) => {
-      if (list.children[at] !== node) list.insertBefore(node, list.children[at] ?? null);
-    });
-  }
-}
-
-/** The row's text, tooltip and whether its tab is the one in front, in place. */
-function paintSessionRow(tab) {
-  const row = state.sessionRows.get(tab.tabId);
-  if (!row) return;
-  const pane = tab.panes[tab.focus] ?? tab.panes[0];
-  setText(row.querySelector('.session-name'), tab.name || (pane ? paneText(pane) : 'empty'));
-  setText(row.querySelector('.session-panes'), tab.panes.length > 1 ? `${tab.panes.length} panes` : '');
-  setTip(row, tabTooltip(tab).replace(/\nDouble-click to rename$/, ''));
-  if (tab === activeTab()) row.setAttribute('aria-current', 'true');
-  else row.removeAttribute('aria-current');
-}
-
-/** A click on an open tab's row goes to it; its × closes it. True when that's what was clicked. */
-function onSessionRowClick(event) {
-  const row = event.target.closest('.session-item');
-  if (!row) return false;
-  cancelPendingMenu();
-  const tab = tabFor(row);
-  if (tab && event.target.closest('.session-close')) run(() => closeTab(tab));
-  else if (tab) {
-    selectSession(tab.tabId); // where the arrow keys go on from
-    activateTab(state.tabs.indexOf(tab));
-  }
-  return true;
-}
-
-function onSessionRowMenu(event) {
-  const row = event.target.closest('.session-item');
-  if (!row) return false;
-  event.preventDefault();
-  const tab = tabFor(row);
-  if (tab) run(() => tabMenu(tab, { x: event.clientX, y: event.clientY }));
-  return true;
-}
-
-/** Only the "used" times changed: update them without rebuilding the list. */
-function updateUsedTimes() {
-  for (const item of dom.workspaceList.children) {
-    if (item.dataset.kind !== 'workspace') continue;
-    const ws = findWorkspace(item.dataset.name);
-    const span = item.querySelector('.ws-used');
-    const used = ws?.used || '';
-    if (span && span.textContent !== used) span.textContent = used;
-  }
-}
-
-function workspaceItemByName(name) {
-  for (const item of dom.workspaceList.children) {
-    if (item.dataset.kind === 'workspace' && item.dataset.name === name) return item;
-  }
-  return null;
-}
-
-function folderItemByPath(path) {
-  for (const item of dom.workspaceList.children) {
-    if (item.dataset.kind === 'folder' && item.dataset.folder === path) return item;
-  }
-  return null;
-}
-
-function isSelectedItem(item) {
-  if (item.dataset.kind === 'session') return item.dataset.id === String(state.selectedSession);
-  return item.dataset.kind === 'folder'
-    ? item.dataset.folder === state.selectedFolder
-    : item.dataset.name === state.selected;
-}
-
-/** The selected item's row, or null when it isn't showing (in a closed folder, or not found by the search). */
-function selectedListItem() {
-  return [...dom.workspaceList.children].find(isSelectedItem) ?? null;
-}
-
-/** Applies the selection to the existing items (no rebuild, so clicks aren't disturbed). */
-function updateSelection({ scroll = false } = {}) {
-  let selectedItem = null;
-  for (const item of dom.workspaceList.children) {
-    const on = isSelectedItem(item);
-    item.classList.toggle('selected', on);
-    item.setAttribute('aria-selected', String(on));
-    if (on) selectedItem = item;
-  }
-  if (selectedItem) {
-    dom.workspaceList.setAttribute('aria-activedescendant', selectedItem.id);
-    if (scroll) selectedItem.scrollIntoView({ block: 'nearest' });
-  } else {
-    dom.workspaceList.removeAttribute('aria-activedescendant');
-  }
-}
-
-/** What is selected from now on: one of these, or nothing. The list shows it with `updateSelection`. */
-function setSelection({ workspace, folder, session } = {}) {
-  state.selected = workspace ?? null;
-  state.selectedFolder = folder ?? null;
-  state.selectedSession = session ?? null;
-}
-
-function selectWorkspace(name, { scroll = false } = {}) {
-  const changed = state.selected !== name;
-  setSelection({ workspace: name });
-  updateSelection({ scroll });
-  if (changed && !activeTab()) refreshGit();
-}
-
-function selectFolder(path, { scroll = false } = {}) {
-  const changed = state.selected !== null;
-  setSelection({ folder: path });
-  updateSelection({ scroll });
-  if (changed && !activeTab()) refreshGit();
-}
-
-function selectSession(id, { scroll = false } = {}) {
-  setSelection({ session: id });
-  updateSelection({ scroll });
-}
-
-/** Select a sidebar item, whatever it is. */
-function selectItem(item, options) {
-  if (item.dataset.kind === 'folder') selectFolder(item.dataset.folder, options);
-  else if (item.dataset.kind === 'session') selectSession(Number(item.dataset.id), options);
-  else selectWorkspace(item.dataset.name, options);
-}
-
-function cancelPendingMenu() {
-  clearTimeout(state.clickTimer);
-  state.clickTimer = 0;
-}
-
-function onWorkspaceClick(event) {
-  if (onSessionRowClick(event)) return;
-  const folderRow = event.target.closest('.folder-item');
-  if (folderRow && dom.workspaceList.contains(folderRow)) {
-    const path = folderRow.dataset.folder;
-    cancelPendingMenu();
-    selectFolder(path);
-    const more = event.target.closest('.ws-more');
-    if (more) run(() => manageFolder(path, more));
-    else toggleFolder(path);
-    return;
-  }
-  const item = event.target.closest('.workspace-item');
-  if (!item || !dom.workspaceList.contains(item)) return;
-  const name = item.dataset.name;
-  cancelPendingMenu();
-  selectWorkspace(name);
-
-  const more = event.target.closest('.ws-more');
-  if (more) {
-    run(() => manageWorkspace(name, more));
-    return;
-  }
-  if (event.detail === 2) {
-    // Double-click: open it right away, as its saved layout or a shell
-    // (the Open menu of the first click never opened).
-    run(() => openWorkspace(name));
-    return;
-  }
-  if (event.detail > 2) return;
-  // Wait briefly for a second click before opening the Open menu, so a
-  // double-click doesn't open a menu over the item it is aimed at.
-  state.clickTimer = setTimeout(() => {
-    state.clickTimer = 0;
-    if (isDialogOpen()) return;
-    const current = workspaceItemByName(name);
-    const ws = findWorkspace(name);
-    if (current && ws) run(() => openLaunchMenu(workspaceTarget(ws), current));
-  }, DOUBLE_CLICK_MS);
-}
-
-function onWorkspaceMouseDown(event) {
-  // Closing a tab or going to one from its row: the keyboard isn't meant for the list.
-  if (event.target.closest('.session-item')) {
-    event.preventDefault();
-    return;
-  }
-  // The ⋯ button shouldn't take focus; keep it on the list for ↑/↓/F2/Delete.
-  if (event.target.closest('.ws-more')) {
-    event.preventDefault();
-    dom.workspaceList.focus({ preventScroll: true });
-  }
-}
-
-function onWorkspaceContextMenu(event) {
-  event.preventDefault();
-  cancelPendingMenu();
-  if (onSessionRowMenu(event)) return;
-  const folderRow = event.target.closest('.folder-item');
-  if (folderRow && dom.workspaceList.contains(folderRow)) {
-    const path = folderRow.dataset.folder;
-    selectFolder(path);
-    run(() => manageFolder(path, { x: event.clientX, y: event.clientY }));
-    return;
-  }
-  // Right-click on empty space: make something.
-  if (event.target === dom.workspaceList && event.button === 2) {
-    const at = { x: event.clientX, y: event.clientY };
-    run(async () => {
-      const choice = await showMenu({
-        anchor: at,
-        title: 'Workspaces',
-        items: [
-          menuItem({ label: 'New workspace…', value: 'workspace', keys: action('new-workspace').keys }),
-          menuItem({ label: 'New folder…', value: 'folder' }),
-          menuItem({ label: 'Open a folder…', value: 'open', keys: action('open-folder').keys, separatorBefore: true }),
-        ],
-      });
-      if (choice === 'workspace') await newWorkspace({ folder: null });
-      else if (choice === 'folder') await newFolder(null);
-      else if (choice === 'open') await openFolder(at);
-    });
-    return;
-  }
-  const item = event.target.closest('.workspace-item');
-  if (item && dom.workspaceList.contains(item)) {
-    const name = item.dataset.name;
-    selectWorkspace(name);
-    run(() => manageWorkspace(name, { x: event.clientX, y: event.clientY }));
-    return;
-  }
-  // Menu key or Shift+F10 on the list: the selected item.
-  if (state.selectedSession !== null) {
-    const row = selectedListItem();
-    const tab = row ? tabFor(row) : null;
-    if (tab) run(() => tabMenu(tab, row));
-    return;
-  }
-  if (state.selectedFolder !== null) {
-    const path = state.selectedFolder;
-    const row = folderItemByPath(path);
-    if (row) run(() => manageFolder(path, row));
-    return;
-  }
-  const selected = state.selected !== null ? workspaceItemByName(state.selected) : null;
-  if (selected) {
-    const name = state.selected;
-    run(() => manageWorkspace(name, selected));
-  }
-}
-
-function onWorkspaceKeyDown(event) {
-  if (event.target !== dom.workspaceList) return;
-  if (event.ctrlKey || event.altKey || event.metaKey) return;
-  if (typeToSearch(event)) return;
-  const items = [...dom.workspaceList.children];
-  if (!items.length) return;
-  const index = items.findIndex(isSelectedItem);
-  const current = index >= 0 ? items[index] : null;
-  const last = items.length - 1;
-  const select = (i) => selectItem(items[i], { scroll: true });
-  const depthOf = (item) => Number(item.style.getPropertyValue('--depth')) || 0;
-  const isFolder = current?.dataset.kind === 'folder';
-  const session = current?.dataset.kind === 'session' ? tabFor(current) : null;
-
-  switch (event.key) {
-    case 'ArrowDown':
-      select(index < 0 ? 0 : Math.min(index + 1, last));
-      break;
-    case 'ArrowUp':
-      select(index < 0 ? last : Math.max(index - 1, 0));
-      break;
-    case 'Home':
-      select(0);
-      break;
-    case 'End':
-      select(last);
-      break;
-    case 'ArrowRight':
-      if (current?.dataset.kind === 'workspace' && items[index + 1]?.dataset.kind === 'session') {
-        select(index + 1);
-        break;
-      }
-      if (!isFolder) return;
-      if (isCollapsed(current.dataset.folder)) toggleFolder(current.dataset.folder, true);
-      else if (items[index + 1] && depthOf(items[index + 1]) > depthOf(current)) select(index + 1);
-      break;
-    case 'ArrowLeft': {
-      if (!current) return;
-      if (session) {
-        selectWorkspace(current.dataset.workspace, { scroll: true });
-        break;
-      }
-      if (isFolder && !isCollapsed(current.dataset.folder)) {
-        toggleFolder(current.dataset.folder, false);
-        break;
-      }
-      // Up to the folder it's in.
-      const parent = isFolder ? findFolder(current.dataset.folder)?.parent : findWorkspace(current.dataset.name)?.folder;
-      if (parent) selectFolder(parent, { scroll: true });
-      break;
-    }
-    case 'Enter':
-    case ' ':
-      if (!current) return;
-      if (session) {
-        activateTab(state.tabs.indexOf(session));
-      } else if (isFolder) {
-        toggleFolder(current.dataset.folder);
-      } else if (event.key === 'Enter') {
-        cancelPendingMenu();
-        const ws = findWorkspace(current.dataset.name);
-        if (ws) run(() => openLaunchMenu(workspaceTarget(ws), current));
-      } else {
-        return;
-      }
-      break;
-    case 'F2':
-      if (!current) return;
-      if (session) {
-        activateTab(state.tabs.indexOf(session));
-        startRename('tab', session);
-      } else if (isFolder) run(() => editFolder(current.dataset.folder));
-      else run(() => editWorkspace(current.dataset.name));
-      break;
-    case 'Delete':
-      if (!current) return;
-      if (session) run(() => closeTab(session));
-      else if (isFolder) run(() => removeFolder(current.dataset.folder));
-      else run(() => removeWorkspace(current.dataset.name));
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-}
-
 // Dragging workspaces and folders onto folders (or onto empty space: the top level).
-
-function onDragStart(event) {
-  const item = event.target.closest?.('.workspace-item, .folder-item');
-  if (!item || !dom.workspaceList.contains(item)) return;
-  cancelPendingMenu();
-  state.drag =
-    item.dataset.kind === 'folder'
-      ? { kind: 'folder', path: item.dataset.folder }
-      : { kind: 'workspace', name: item.dataset.name };
-  event.dataTransfer.effectAllowed = 'move';
-  event.dataTransfer.setData('text/plain', item.dataset.folder ?? item.dataset.name ?? '');
-  item.classList.add('dragging');
-}
-
-/** Where a drop at `event` would put what's dragged: { folder, mark }, or null if it can't go there. */
-function dropTarget(event) {
-  const drag = state.drag;
-  if (!drag) return null;
-  const folderRow = event.target.closest?.('.folder-item');
-  // An open tab's row counts as its workspace.
-  const wsName = event.target.closest?.('.workspace-item')?.dataset.name ?? event.target.closest?.('.session-item')?.dataset.workspace;
-  let folder = null;
-  let mark = dom.workspaceList;
-  if (folderRow) {
-    folder = folderRow.dataset.folder;
-    mark = folderRow;
-  } else if (wsName) {
-    // Onto a workspace: next to it, in its folder.
-    folder = findWorkspace(wsName)?.folder ?? null;
-    mark = folder ? (folderItemByPath(folder) ?? dom.workspaceList) : dom.workspaceList;
-  }
-  if (drag.kind === 'workspace') {
-    const ws = findWorkspace(drag.name);
-    if (!ws || (ws.folder ?? null) === folder) return null;
-  } else {
-    const source = findFolder(drag.path);
-    if (!source) return null;
-    if (folder !== null && (folder === drag.path || folder.startsWith(`${drag.path}/`))) return null;
-    if ((source.parent ?? null) === folder) return null;
-  }
-  return { folder, mark };
-}
-
-function clearDropMarks() {
-  for (const node of dom.workspaceList.querySelectorAll('.drop-target')) node.classList.remove('drop-target');
-  dom.workspaceList.classList.remove('drop-top');
-}
-
-function onDragOver(event) {
-  const target = dropTarget(event);
-  clearDropMarks();
-  if (!target) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'move';
-  if (target.mark === dom.workspaceList) dom.workspaceList.classList.add('drop-top');
-  else target.mark.classList.add('drop-target');
-}
-
-function onDrop(event) {
-  const target = dropTarget(event);
-  const drag = state.drag;
-  clearDropMarks();
-  if (!target || !drag) return;
-  event.preventDefault();
-  run(() => moveInto(drag, target.folder));
-}
-
-function onDragEnd() {
-  clearDropMarks();
-  for (const node of dom.workspaceList.querySelectorAll('.dragging')) node.classList.remove('dragging');
-  state.drag = null;
-}
 
 // ---------------------------------------------------------------------------
 // Tabs and panes
@@ -2288,11 +1084,6 @@ function paintPaneHeader(pane) {
   lines.push('Double-click to rename');
   setTip(pane.header, lines.join('\n'));
   if (pane.pickerTitle) pane.pickerTitle.textContent = pane.tab.panes.length > 1 ? `Pane ${index + 1}` : 'Empty';
-}
-
-/** Sets a node's text only when it changed (titles can change many times a second). */
-function setText(node, text) {
-  if (node && node.textContent !== text) node.textContent = text;
 }
 
 /** Around a split tab there is no card: each of its panes is one. */
@@ -2820,8 +1611,7 @@ function renderTabs() {
     else tab.view.style.removeProperty('--ws-color');
   }
   paintHost();
-  placeSessionRows();
-  updateSelection();
+  sidebar.placeTabs();
   updateBadges();
   renderContextTitle();
   showActiveTab();
@@ -2886,24 +1676,6 @@ function paintBadge(element, tab, time) {
   paintBadgeSpan(span, kind, title);
 }
 
-/** The dot on a workspace with a waiting tab, and on a closed folder for what is inside. In place, as in the tab bar. */
-function paintSidebarBadges(time) {
-  const names = new Set(waitingTabs(time).map((tab) => tab.target.workspace));
-  const workspaces = (state.overview?.workspaces ?? []).filter((ws) => names.has(ws.name));
-  const waitsIn = (folder) => workspaces.some((ws) => `${ws.folder ?? ''}/`.startsWith(`${folder}/`));
-  for (const item of dom.workspaceList.children) {
-    const { kind, name, folder } = item.dataset;
-    if (kind === 'session') continue;
-    // With its tabs listed under it, the dot is on the one that waits.
-    const dot = kind === 'folder' ? isCollapsed(folder) && waitsIn(folder) : searching() && names.has(name);
-    paintBadgeSpan(item.querySelector('.tab-badge'), dot ? 'waiting' : 'seen');
-  }
-  for (const tab of state.tabs) {
-    const row = state.sessionRows.get(tab.tabId);
-    if (row) paintBadge(row, tab, time);
-  }
-}
-
 function paintPaneBadge(pane, time) {
   const span = pane.header.querySelector('.pane-badge');
   if (!span) return;
@@ -2942,8 +1714,8 @@ function updateBadges() {
   if (active && active.panes.length > 1) {
     for (const pane of active.panes) paintPaneBadge(pane, time);
   }
-  paintSidebarBadges(time);
-  paintSessionCount(time);
+  sidebar.paintBadges(time);
+  statusBar.countSessions(state.tabs.map((tab) => tabActivity(tab, time)));
   const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);
   attention.update({
     tabs: waitingTabs(time).length,
@@ -2961,7 +1733,7 @@ function renderWelcome() {
 
 /** With no tabs, focus goes to the workspace list (or the "+" button when the sidebar is hidden). */
 function focusHome() {
-  if (!state.sidebarHidden) dom.workspaceList.focus({ preventScroll: true });
+  if (!state.sidebarHidden) sidebar.focus();
   else dom.newTab.focus({ preventScroll: true });
 }
 
@@ -2981,7 +1753,7 @@ function activateTab(index) {
   next.view.hidden = false;
   next.shownAt = clock();
   next.lastUsed = ++state.uses;
-  if (state.selectedSession !== null) setSelection({ session: next.tabId });
+  sidebar.tabShown(next);
   // show() focuses each terminal, which would make the last pane the focused one.
   const focus = next.focus;
   for (const pane of next.panes) {
@@ -3189,7 +1961,7 @@ function removeTab(tab) {
   for (const pane of tab.panes) dropPaneContent(pane);
   tab.view.remove();
   state.tabs.splice(index, 1);
-  if (state.selectedSession === tab.tabId) selectWorkspace(tab.target.workspace);
+  sidebar.tabClosed(tab);
   jump.refresh();
 
   if (index < state.active) {
@@ -3261,7 +2033,7 @@ function paintTabTitle(tab) {
     // Updates a showing tooltip in place (a native one would blink with every change).
     setTip(element, tabTooltip(tab));
   }
-  paintSessionRow(tab);
+  sidebar.paintTab(tab);
   if (tab === activeTab()) renderContextTitle();
 }
 
@@ -3417,14 +2189,14 @@ async function tabMenu(tab, anchor) {
     if (tab !== activeTab()) activateTab(state.tabs.indexOf(tab));
     startRename('tab', tab);
   } else if (choice === 'auto') clearName('tab', tab);
-  else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
+  else if (choice === 'save') await sidebar.saveFolderAsWorkspace(tab.target.dir);
   else if (choice === 'close') await closeTab(tab);
   else if (choice === 'reopen') await lastTabs.reopenClosed();
 }
 
 function onTabsAuxClick(event) {
   if (event.button !== 1) return;
-  const element = event.target.closest('.tab, .session-item');
+  const element = event.target.closest('.tab');
   const tab = element ? tabFor(element) : null;
   if (!tab) return;
   event.preventDefault();
@@ -3460,176 +2232,20 @@ function deliverPendingExits() {
 }
 
 // ---------------------------------------------------------------------------
-// Status bar
-
-/**
- * Tell the user something. What went well is a quiet line in the status bar; what went wrong floats over the corner
- * until it's closed or its time is over, which waits while the pointer is on it.
- */
-function showMessage(text, tone = 'info', ms = null) {
-  const problem = tone === 'bad' || tone === 'warn';
-  state.message = { text: String(text), tone: TONES.has(tone) ? tone : 'info', problem, ms: ms ?? (problem ? PROBLEM_MS : MESSAGE_MS) };
-  renderMessage();
-  endMessageLater();
-}
-
-function endMessageLater() {
-  clearTimeout(state.messageTimer);
-  if (state.message) state.messageTimer = setTimeout(endMessage, state.message.ms);
-}
-
-function endMessage() {
-  clearTimeout(state.messageTimer);
-  state.message = null;
-  renderMessage();
-}
-
-function renderMessage() {
-  if (!state.message) {
-    dom.statusLeft.replaceChildren();
-    return;
-  }
-  const { text, tone, problem } = state.message;
-  const box = el('span', `status-message tone-${tone}`, problem ? null : text);
-  if (problem) {
-    const close = el('button', 'status-close icon-button');
-    close.type = 'button';
-    close.title = 'Close';
-    close.setAttribute('aria-label', 'Close');
-    close.append(icon('close', 'button-svg'));
-    close.addEventListener('mousedown', (event) => event.preventDefault()); // the keyboard stays where it is
-    close.addEventListener('click', endMessage);
-    box.append(el('span', 'status-text', text), close);
-    box.addEventListener('pointerenter', () => clearTimeout(state.messageTimer));
-    box.addEventListener('pointerleave', endMessageLater);
-  } else {
-    box.title = text;
-  }
-  dom.statusLeft.replaceChildren(box);
-}
-
-/** At the left of the status bar: how many tabs are open and working, and the ones waiting, to go to with a click. */
-function paintSessionCount(time) {
-  const kinds = state.tabs.map((tab) => tabActivity(tab, time));
-  const count = (kind) => kinds.filter((one) => one === kind).length;
-  const busy = count('busy');
-  const waiting = count('waiting');
-  setText(dom.statusSessions, [plural(kinds.length, 'session'), busy ? `${busy} working` : ''].filter(Boolean).join(', '));
-  dom.statusSessions.hidden = !kinds.length;
-  setText(dom.statusWaiting, `${waiting} waiting for you`);
-  dom.statusWaiting.hidden = !waiting;
-}
+// The directory that the status bar and the panel on the right are about
 
 /** The folder whose git status the corner shows: the active tab's, else the selected workspace's. */
 function gitDir() {
   const tab = activeTab();
   if (tab) return tab.target.dir;
-  const ws = state.selected !== null ? findWorkspace(state.selected) : null;
+  const ws = findWorkspace(sidebar.selectedWorkspace());
   return ws ? ws.dir : null;
 }
 
-/** result: undefined = nothing to show (yet), null = not a repository, else the git view. */
-function renderGit(dir, result, error = null) {
-  const key = JSON.stringify([dir, result ?? null, result === undefined, error]);
-  state.git.shownDir = dir;
-  if (key === state.git.shownKey) return;
-  state.git.shownKey = key;
-  dom.statusRight.title = dir ?? '';
-  const changed = result ? result.staged + result.modified + result.untracked + result.conflicted : 0;
-  dom.reviewCount.textContent = changed > 99 ? '99+' : String(changed);
-  dom.reviewCount.hidden = !changed;
-
-  if (!dir || result === undefined) {
-    dom.statusRight.replaceChildren();
-  } else if (error !== null) {
-    const span = el('span', 'git-none', 'git status unavailable');
-    span.title = error;
-    dom.statusRight.replaceChildren(span);
-  } else if (result === null) {
-    dom.statusRight.replaceChildren(el('span', 'git-none', 'not a git repository'));
-  } else {
-    dom.statusRight.replaceChildren(...gitParts(result));
-  }
-}
-
-/** One status bar item: an optional icon and a text, with its own tooltip. */
-function gitItem(className, iconName, text, title) {
-  const item = el('button', `git-item ${className}`);
-  item.type = 'button';
-  const svg = iconName ? icon(iconName, 'git-icon') : null;
-  if (svg) item.append(svg);
-  item.append(el('span', 'git-text', text));
-  item.title = title;
-  return item;
-}
-
-/** VS Code-style git items: repository, branch, sync (behind/ahead), changes. */
-function gitParts(git) {
-  const tone = TONES.has(git.tone) ? git.tone : 'warn';
-  const parts = [gitItem('git-repo', 'repo', git.repo ?? '', `Repository ${git.repo ?? ''}`)];
-
-  if (git.branch) {
-    parts.push(gitItem('git-branch', 'branch', git.branch, `Branch ${git.branch}\nClick to switch to another one, or make one`));
-  } else if (git.commit) {
-    parts.push(gitItem('git-branch', 'commit', git.commit, `No branch is checked out: this is commit ${git.commit}\nClick to switch to a branch`));
-  } else {
-    parts.push(gitItem('git-branch', 'branch', 'no commits', 'No commits yet'));
-  }
-
-  if (git.behind || git.ahead) {
-    const pull = git.behind ? plural(git.behind, 'commit') + ' to pull' : '';
-    const push = git.ahead ? plural(git.ahead, 'commit') + ' to push' : '';
-    parts.push(gitItem('git-sync', null, `${git.behind}↓ ${git.ahead}↑`, [pull, push].filter(Boolean).join(', ')));
-  }
-
-  const counts = [
-    ['+', git.staged, 'staged'],
-    ['~', git.modified, 'modified'],
-    ['?', git.untracked, 'untracked'],
-    ['!', git.conflicted, 'conflicted'],
-  ].filter(([, n]) => n > 0);
-  if (counts.length) {
-    const text = counts.map(([mark, n]) => `${mark}${n}`).join(' ');
-    const title = `${counts.map(([, n, what]) => `${plural(n, 'file')} ${what}`).join(', ')}\nClick to review them`;
-    parts.push(gitItem(`git-changes tone-${tone}`, null, text, title));
-  } else {
-    parts.push(gitItem(`git-changes tone-${tone}`, null, '✓', 'No changes'));
-  }
-  return parts;
-}
-
-/** The status bar's git items: the branch opens the list of branches, the rest the changes. */
-function onGitClick(event) {
-  const item = event.target instanceof Element ? event.target.closest('.git-item') : null;
-  if (item?.matches('.git-branch')) review.checkout();
-  else if (item) review.show('changes');
-}
-
-/** Asks for the git status of gitDir(). One request at a time; stale answers are dropped. */
-async function refreshGit() {
-  const dir = gitDir();
-  review.setDir(dir);
-  // Another folder now: clear the old folder's status right away.
-  if (dir !== state.git.shownDir) renderGit(dir, undefined);
-  if (state.git.busy) {
-    state.git.again = true;
-    return;
-  }
-  if (!dir) return;
-
-  state.git.busy = true;
-  try {
-    const result = await api.gitStatus(dir);
-    if (gitDir() === dir) renderGit(dir, result ?? null);
-  } catch (err) {
-    if (gitDir() === dir) renderGit(dir, null, errorText(err));
-  } finally {
-    state.git.busy = false;
-    if (state.git.again) {
-      state.git.again = false;
-      refreshGit();
-    }
-  }
+/** Ask for its git status. */
+function refreshGit() {
+  review.setDir(gitDir());
+  statusBar.refreshGit();
 }
 
 // ---------------------------------------------------------------------------
@@ -3670,7 +2286,7 @@ function toggleSidebar() {
     if (tab) focusPane(tab, tab.focus);
     else focusHome();
   } else if (!state.sidebarHidden && !tab) {
-    dom.workspaceList.focus({ preventScroll: true });
+    sidebar.focus();
   }
 }
 
@@ -3724,9 +2340,9 @@ const RUN = {
   'reopen-tab': () => lastTabs.reopenClosed(),
   jump: () => jump.open(),
   find: (target) => find(target),
-  'new-workspace': () => newWorkspace(),
+  'new-workspace': () => sidebar.newWorkspace(),
   'open-folder': () => openFolder(),
-  'new-folder': () => newFolder(),
+  'new-folder': () => sidebar.newFolder(),
   files: () => review.toggle('files', { focus: true }),
   review: () => review.toggle('review', { focus: true }),
   sidebar: toggleSidebar,
@@ -3763,7 +2379,7 @@ function shortcutFor(event) {
     // Ctrl+F searches the sidebar too, except where it belongs to someone else: a terminal's
     // program, or another text field.
     if (letterOf(event) === 'F' && !inTerminal(event.target) && !inFiles(event.target) && !isOtherTextField(event.target)) {
-      return { once: true, run: () => focusSearch() };
+      return { once: true, run: () => sidebar.focusSearch() };
     }
     const digit = /^Digit([1-9])$/.exec(code);
     if (digit) return { run: () => activateTab(Number(digit[1]) - 1) };
@@ -3812,13 +2428,13 @@ function inFiles(target) {
 }
 
 function isOtherTextField(target) {
-  return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target !== dom.search;
+  return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && !sidebar.isSearchBox(target);
 }
 
 /** Where Ctrl+Shift+Z is redo: a text field, or a document. */
 function canRedo(target) {
   if (inTerminal(target)) return false; // xterm.js reads the keys in a text field
-  return target === dom.search || isOtherTextField(target) || (target instanceof Element && target.closest('.doc-body') !== null);
+  return sidebar.isSearchBox(target) || isOtherTextField(target) || (target instanceof Element && target.closest('.doc-body') !== null);
 }
 
 function onShortcut(event) {
@@ -3916,50 +2532,19 @@ function wireEvents() {
   window.addEventListener('blur', onWindowBlur);
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
-  dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));
+  sidebar.listen();
   dom.commandCenter.addEventListener('mousedown', (event) => event.preventDefault()); // Esc goes back to where it was
   dom.commandCenter.addEventListener('click', () => run(() => jump.open()));
-  dom.statusWaiting.addEventListener('mousedown', (event) => event.preventDefault());
-  dom.statusWaiting.addEventListener('click', () => run(goToWaiting));
   dom.showShortcuts.addEventListener('mousedown', (event) => event.preventDefault());
   dom.showShortcuts.addEventListener('click', () => run(RUN.shortcuts));
-  dom.search.addEventListener('input', () => setSearch(dom.search.value));
-  dom.search.addEventListener('keydown', onSearchKeyDown);
-  // The clear button keeps the focus in the search box.
-  dom.searchClear.addEventListener('mousedown', (event) => event.preventDefault());
-  dom.searchClear.addEventListener('click', () => {
-    setSearch('');
-    dom.search.focus({ preventScroll: true });
-  });
-  dom.newFolder.addEventListener('click', () => run(() => newFolder()));
-  dom.openFolder.addEventListener('click', () => run(() => openFolder(dom.openFolder)));
   dom.openSettings.addEventListener('click', () => run(openSettings));
   dom.toggleReview.addEventListener('mousedown', (event) => event.preventDefault());
   dom.toggleReview.addEventListener('click', () => review.toggle('review'));
   dom.toggleFiles.addEventListener('mousedown', (event) => event.preventDefault());
   dom.toggleFiles.addEventListener('click', () => review.toggle('files'));
-  dom.statusRight.addEventListener('click', onGitClick);
-  dom.recentToggle.addEventListener('click', toggleRecent);
-  dom.recentList.addEventListener('click', onRecentClick);
-  dom.recentList.addEventListener('auxclick', onTabsAuxClick);
-  dom.recentList.addEventListener('keydown', onRecentKeyDown);
-  dom.recentList.addEventListener('contextmenu', onRecentContextMenu);
   dom.newTab.addEventListener('click', () => run(() => newSessionMenu(dom.newTab)));
   dom.tabLayout.addEventListener('mousedown', (event) => event.preventDefault());
   dom.tabLayout.addEventListener('click', () => run(() => layoutMenu(dom.tabLayout)));
-
-  dom.workspaceList.addEventListener('click', onWorkspaceClick);
-  dom.workspaceList.addEventListener('auxclick', onTabsAuxClick);
-  dom.workspaceList.addEventListener('mousedown', onWorkspaceMouseDown);
-  dom.workspaceList.addEventListener('contextmenu', onWorkspaceContextMenu);
-  dom.workspaceList.addEventListener('keydown', onWorkspaceKeyDown);
-  dom.workspaceList.addEventListener('dragstart', onDragStart);
-  dom.workspaceList.addEventListener('dragover', onDragOver);
-  dom.workspaceList.addEventListener('dragleave', (event) => {
-    if (!dom.workspaceList.contains(event.relatedTarget)) clearDropMarks();
-  });
-  dom.workspaceList.addEventListener('drop', onDrop);
-  dom.workspaceList.addEventListener('dragend', onDragEnd);
 
   dom.tabs.addEventListener('mousedown', onTabsMouseDown);
   dom.tabs.addEventListener('click', onTabsClick);
@@ -3995,27 +2580,19 @@ function startTimers() {
 
 async function start() {
   initTooltips();
-  dom.statusLeft.setAttribute('aria-live', 'polite');
   const layoutIcon = icon('layout', 'tab-layout-icon');
   if (layoutIcon) dom.tabLayout.append(layoutIcon);
   for (const [button, name] of [
-    [dom.newFolder, 'folderPlus'],
-    [dom.openFolder, 'folderOpen'],
     [dom.openSettings, 'settings'],
-    [dom.newWorkspace, 'plus'],
     [dom.newTab, 'plus'],
     [dom.commandCenter, 'search'],
     [dom.showShortcuts, 'keyboard'],
     [dom.toggleFiles, 'files'],
     [dom.toggleReview, 'review'],
-    [dom.recentToggle.querySelector('.recent-chevron'), 'chevron'],
   ]) {
     const svg = button ? icon(name, 'button-svg') : null;
     if (svg) button.prepend(svg);
   }
-  const searchSvg = icon('search', 'search-svg');
-  if (searchSvg) dom.sidebarSearch.prepend(searchSvg);
-  dom.newWorkspace.append(keyCaps(action('new-workspace').keys));
   dom.commandCenter.append(keyCaps(action('jump').keys));
   initSidebarWidth({ sidebar: dom.sidebar, resized: fitActiveSoon });
   onTheme(followTheme);
@@ -4032,15 +2609,7 @@ async function start() {
   initTitlebar({ onToggleSidebar: toggleSidebar });
   api.about().then(renderVersion, (err) => console.warn('version', err));
   await refreshOverview();
-  // Start on the most recently used workspace, so its git status shows right away.
-  // (Only if it's showing: it may be in a closed folder.)
-  if (state.selected === null && state.overview?.workspaces.length) {
-    const name = state.overview.workspaces[0].name;
-    if (workspaceItemByName(name)) {
-      setSelection({ workspace: name });
-      updateSelection();
-    }
-  }
+  sidebar.selectFirst(); // so its git status shows right away
   await lastTabs.load();
   wireEvents();
   startTimers();
