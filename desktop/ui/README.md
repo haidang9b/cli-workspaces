@@ -42,7 +42,9 @@ These come from the project's CLAUDE.md and are not optional.
 | `forms.js` | done | the bigger forms: a workspace, a sidebar folder, a worktree, Settings |
 | `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see forms.js) |
 | `terminals.js` | done | `TerminalSession`: one xterm + one backend session |
-| `app.js` | done | the window's state, tabs and panes, the menus of what to run, shortcuts, and the wiring between the others |
+| `app.js` | done | the overview, the menus of what to run, Settings, shortcuts, and the wiring between the others |
+| `tabs.js` | done | `createTabs`: the session tabs and their panes: layouts, names, badges, opening, closing and bringing back (see below) |
+| `launches.js` | done | what can run in a pane and where: `launchItems` (the Open menu), `launchLabel`, `workspaceTarget`, `folderTarget`, … No state |
 | `sidebar.js` | done | `createSidebar`: the tree of workspaces and folders with the open tabs in it, its search, the recent folders, and the menus and forms that change them (see below) |
 | `statusbar.js` | done | `createStatusBar`: how many sessions there are and wait, messages, the git status (see below) |
 | `review.js`, `review.css` | done | the review panel: frame, Changes view, commit box, worktrees (see below) |
@@ -159,7 +161,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
                       .window-controls > button#win-min, button#win-max, button#win-close (.window-control)
     aside#sidebar        its .sidebar-divider (sidebarwidth.js) is the edge to drag
       button#new-workspace.new-workspace "New workspace"
-      #sidebar-search.sidebar-search (role=search) > svg.search-svg (added by app.js),
+      #sidebar-search.sidebar-search (role=search) > svg.search-svg (added by sidebar.js),
                       input#ws-search.ws-search (type=search), button#ws-search-clear.ws-search-clear [hidden]
       .sidebar-head > .sidebar-title "Workspaces", #ws-count.count,
                       .sidebar-tools > button#new-folder, button#open-folder (.icon-button.sidebar-tool)
@@ -173,7 +175,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
         #welcome.welcome (h1, p#welcome-text, section#last-tabs.last-tabs [hidden], #welcome-columns (startscreen.js),
                           p.welcome-note with #welcome-version)
-        …one .terminal-pane per tab, appended by app.js
+        …one .terminal-pane per tab, appended by tabs.js
     aside#review.review [hidden] [.wide]   filled by review.js; body.review-open gives it a grid column
     footer#statusbar.statusbar > #status-sessions "4 sessions, 1 working", button#status-waiting.status-waiting [hidden],
                        #status-left.status-left (messages), #status-right.status-right (git), button#show-shortcuts
@@ -181,7 +183,7 @@ body                     .sidebar-hidden hides the sidebar; titlebar.js sets .ma
   div#tooltip.tooltip    tooltip.js adds it: the tooltip of the hovered item (role=tooltip, above everything)
 ```
 
-### Elements app.js builds (style.css must style them)
+### Elements the modules build (style.css must style them)
 
 Sidebar items (a flat list in tree order, indented by `--depth`; both are draggable):
 
@@ -383,7 +385,7 @@ export class TerminalSession {
                 onOpenFile, onWebAddress, closeLabel = 'Close tab' })
   setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
-                         // The pane must be visible (app.js calls show() first).
+                         // The pane must be visible (tabs.js calls show() first).
   show(); hide()         // pane.hidden = false/true; show() fits and focuses
   focus()                // leaves the keyboard in the find bar if it's there
   find()                 // opens the find bar, or gives the open one the keyboard
@@ -394,7 +396,7 @@ export class TerminalSession {
   // a clear theme background); live ones switch too. setTerminalTheme('dark' | 'light') likewise.
   async restart()        // after exit: clear the screen, start the same launch again
   close()                // api.close(id) and dispose xterm; safe to call twice
-  handleExit(code)       // app.js calls this on the session-exit event
+  handleExit(code)       // tabs.js calls this on the session-exit event
   get sessionId()        // backend id, null before start
   get exitCode()         // null while running
   get running()
@@ -419,11 +421,11 @@ export class TerminalSession {
 - Right-click in the pane: preventDefault; with a selection, copy and clear it.
 - Links (outputlinks.js): with Ctrl held, and only then, the line under the pointer goes to `api.outputLinks(dir, text)`,
   which says what in it names a file (`src/files/output.rs`; the page never decides). One lookup at a time, for a line
-  that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; app.js opens it with `review.openFile`.
+  that stayed 60 ms. Ctrl+click calls `onOpenFile({ path, line, column })`; tabs.js opens it with `review.openFile`.
   The press on a link is kept from the program and from the selection.
 - Web addresses: `api.webLinks(text)` finds them in the same line (`src/web.rs`). Links a program makes itself (OSC 8)
   come from xterm.js through `linkHandler`, which it asks for `http` and `https` only. Ctrl+click on either calls
-  `onWebAddress(address, at)` with the program's own text; app.js gives it to `showWebAddress`, and only what
+  `onWebAddress(address, at)` with the program's own text; tabs.js gives it to `showWebAddress`, and only what
   `api.webAddress` makes of it is ever shown, copied or opened.
 - Finding (findbar.js): one `FindBar` per terminal, made by `find()` and gone when it closes; nothing of it is kept.
   It lies over `.xterm-mount`, so the terminal keeps its size and no program draws anew, and goes to the bottom when
@@ -472,11 +474,11 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
   `quitting()` before `api.quit()`. `changed` saves only what differs from `state.json`, one save at a time.
 - What is saved is what the next start should offer: the open tabs, or with none open, what is still on offer.
 - The offer is drawn when it changes, never on a timer. **Reopen** asks `api.returningTabs`, then calls
-  `host.open` (`reopenTabs` in app.js); tabs whose directory is gone stay on offer. **Forget** drops it.
-- Only `rememberedTab` in app.js says what is remembered of a tab. Never a program's title: it can quote a
+  `host.open` (`reopenTabs` in tabs.js); tabs whose directory is gone stay on offer. **Forget** drops it.
+- Only `rememberedTab` in tabs.js says what is remembered of a tab. Never a program's title: it can quote a
   conversation.
 - Closed tabs (Ctrl+Shift+Z): `closeTab` calls `closing(tab, place)` before the tab goes, and `reopenClosed()` brings
-  back the last one, one at a time. The last ten are kept, only in memory. `place` (`placeOf` in app.js) has the
+  back the last one, one at a time. The last ten are kept, only in memory. `place` (`placeOf` in tabs.js) has the
   tab's id, which it gets back, and the ids left of it: it goes right of the nearest one that is still open. One
   whose directory is gone goes behind the others, and is tried again after them.
 
@@ -506,9 +508,7 @@ files, and going to one. What is listed, in which order and what matches is deci
 
 ## app.js
 
-- State: `overview`, `tabs` (`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y },
-  panes, dividers, focus, view }`; each pane `{ tab, box, header, content, session, launch, before, programTitle, error }`),
-  active index, font size (localStorage `cliws.fontSize`, default 14, 9-28),
+- State: `overview`, font size (localStorage `cliws.fontSize`, default 14, 9-28),
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
   Welcome (`#welcome`) visible only with no tabs; `#welcome-text` says to create a workspace when there are none.
@@ -527,6 +527,44 @@ files, and going to one. What is listed, in which order and what matches is deci
   commands on the clipboard; nothing runs them or types them. Those shown before are in a `details`, which starts open
   when they were new in this dialog. It resolves to true for **Edit shared files**: then
   `editSharedFiles` in app.js makes them and shows Files in a tab in their directory.
+- "+" in the tab bar (and Ctrl+Shift+T) → menu: what can run where the user is (`hereTarget`), so Enter alone gives another
+  shell there. Below, under "Somewhere else": "Choose a folder…" (→ `api.pickFolder(startDir)`), recent folders and each
+  workspace → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
+- **Resume…** (`resumeSaved(target, pane = null, only = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
+  It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
+  directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
+  that empty pane moves along. `only`, `{ id, name }` of a CLI: the list starts with that one's, and the switch shows
+  every CLI's in every directory.
+- The version: in the tooltip of "CLI Workspaces" and on the start screen, from `api.about()`.
+- Every 500 ms (`updateBadges`): re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
+  active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
+  Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
+  window doesn't have the focus (`cliws.flashTaskbar` in localStorage turns the flash off). On `blur` the focused
+  pane counts as seen for another 500 ms, because a program may draw its screen anew when it loses the focus.
+- Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
+  Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
+  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
+  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+/ (the list of keys), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
+  find bar: `session.find()`; elsewhere search the sidebar; Ctrl+F too, outside terminals and other text fields),
+  Alt+Arrow (pane focus, split tabs only),
+  Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
+  outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.
+- Refresh the overview on window focus and every 30 s.
+- Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
+- Disable the browser's context menu everywhere except text inputs.
+
+## tabs.js
+
+`createTabs({ api, host, fontSize })`; what `host` has to provide is listed above it. It keeps the open tabs:
+`{ tabId, target: { dir, workspace, name, symbol, hex }, layout, split: { x, y }, panes, dividers, focus, view }`, each pane
+`{ tab, box, header, content, session, launch, before, programTitle, error }`. Others read a tab, and only tabs.js changes one.
+
+- It tells app.js: `tabShown(tab)`, `frontChanged()`, `tabsChanged()` when the tab bar was drawn anew, `tabRetitled(tab)`,
+  `tabClosing(remembered, place)` and `tabClosed(tab)`. app.js passes it on to the sidebar, the status bar and the others.
+- app.js asks it: `list()`, `active()`, `show(tab)`, `open(target, launch)`, `openWorkspace(name)`, `close(tab)`, `focus()`, …:
+  all of it is in the object at the end of the file.
+- What can run in a pane (a *launch*) and where (a *target*) is in launches.js, for the menus in app.js too.
 - Tabs: render the tab bar; click → activate; middle-click or × → close (`confirmDialog` "End api: claude? It's
   still running." when running). Title (`tabTitle`): the name the user gave the tab, else
   `<target.name>: <focused pane>`, where a pane is its user name, else its program's title (OSC 0/2 from xterm.js
@@ -541,14 +579,6 @@ files, and going to one. What is listed, in which order and what matches is deci
   caret, across rebuilds). Enter or blur keeps (unchanged text keeps the tab automatic), Esc cancels, empty = the
   automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live on the tab or
   pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
-- "+" in the tab bar (and Ctrl+Shift+T) → menu: what can run where the user is (`hereTarget`), so Enter alone gives another
-  shell there. Below, under "Somewhere else": "Choose a folder…" (→ `api.pickFolder(startDir)`), recent folders and each
-  workspace → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
-- **Resume…** (`resumeSaved(target, pane = null, only = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
-  It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
-  directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
-  that empty pane moves along. `only`, `{ id, name }` of a CLI: the list starts with that one's, and the switch shows
-  every CLI's in every directory.
 - Tabs hold 1-4 **panes** in a preset layout (`single`, `columns`, `rows`, `main-side`, `grid`; panes numbered
   left to right, top to bottom, `main-side` pane 1 = the big one). Each tab has a `.tab-view` in
   `#terminal-host` (hidden unless active) with absolutely positioned `.split-pane` boxes (`placeRect`: fractions of
@@ -573,27 +603,9 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Focus: one focused pane per tab (focusin / click on its header); Alt+Arrow moves between panes of a split tab.
   Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
   (in its header, and on the tab).
-- The version: in the tooltip of "CLI Workspaces" and on the start screen, from `api.about()`.
-- Every 500 ms: re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
-  active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
-  Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
-  window doesn't have the focus (`cliws.flashTaskbar` in localStorage turns the flash off). On `blur` the focused
-  pane counts as seen for another 500 ms, because a program may draw its screen anew when it loses the focus.
-- Shortcuts (window `keydown`, **capture** phase; skipped while `isDialogOpen()`): Ctrl+Shift+T, Ctrl+Shift+W,
-  Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
-  Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
-  Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
-  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+/ (the list of keys), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
-  find bar: `session.find()`; elsewhere search the sidebar; Ctrl+F too, outside terminals and other text fields),
-  Alt+Arrow (pane focus, split tabs only),
-  Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
-  outside a terminal → preventDefault (no page reload). Handled keys: preventDefault + stopPropagation.
 - Re-fit the active terminal on window resize (ResizeObserver on `#terminal-host`, debounced) and when the
   sidebar is toggled.
-- Refresh the overview on window focus and every 30 s.
 - Session exits: `api.onSessionExit` → the pane's `session.handleExit(code)`.
-- Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
-- Disable the browser's context menu everywhere except text inputs.
 
 ## sidebar.js
 

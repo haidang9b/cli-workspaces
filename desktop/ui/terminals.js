@@ -127,7 +127,7 @@ export class TerminalSession {
   /**
    * @param {object} options
    * @param {object} options.api            the `api` object from api.js
-   * @param {HTMLElement} options.pane      the tab's `.terminal-pane` (in the DOM, owned by app.js)
+   * @param {HTMLElement} options.pane      the tab's `.terminal-pane` (in the DOM, owned by tabs.js)
    * @param {string} options.dir            folder to start in
    * @param {string|null} options.workspace workspace name, or null
    * @param {object} options.launch         { kind: 'shell' }, { kind: 'tool', tool, profile } or { kind: 'command', name }
@@ -435,7 +435,7 @@ export class TerminalSession {
     this._fitAddon = null;
   }
 
-  /** app.js calls this on the session-exit event for this session's id. */
+  /** tabs.js calls this on the session-exit event for this session's id. */
   handleExit(code) {
     if (this._state !== 'running') return;
     this._state = 'exited';

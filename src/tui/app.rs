@@ -129,7 +129,7 @@ impl Tab {
     }
 
     /// What the program says it's doing: its title, tidied, or "". Same rules
-    /// as `paneProgramTitle` in desktop/ui/app.js.
+    /// as `paneProgramTitle` in desktop/ui/tabs.js.
     pub fn program(&self) -> String {
         let title = self.session.title();
         // The name of a command says more than the path of the shell it runs in.
@@ -1587,7 +1587,7 @@ pub const NAME_MAX: usize = 80;
 
 /// A program's own title, shortened for a tab: paths to programs become their
 /// names and runs of spaces one space, so `C:\WINDOWS\system32\cmd.exe - ping  x`
-/// reads `cmd - ping x`. Same rules as `tidyTitle` in desktop/ui/app.js.
+/// reads `cmd - ping x`. Same rules as `tidyTitle` in desktop/ui/tabs.js.
 pub fn tidy_title(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     let mut rest = title;
