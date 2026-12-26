@@ -10,7 +10,7 @@ import { confirmDialog, showMenu } from './dialogs.js';
 import { askFocus } from './focus.js';
 import { Documents, recall, remember } from './documents.js';
 import { icon } from './icons.js';
-import { button, el, steady } from './reviewparts.js';
+import { button, el, errorText, iconButton, steady } from './parts.js';
 
 const FIND_DELAY = 120; // ms after the last key, for names
 const SEARCH_DELAY = 400; // the same for text, which takes longer
@@ -27,18 +27,6 @@ const MARKS = {
 const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const join = (dir, name) => (dir ? `${dir}/${name}` : name);
 const isUnder = (path, dir) => dir === '' || path === dir || path.startsWith(`${dir}/`);
-
-function errorText(err) {
-  if (typeof err === 'string') return err;
-  return err?.message || String(err ?? 'Something went wrong.');
-}
-
-function iconButton(name, title, onClick) {
-  const node = button('icon-button', null, title, onClick);
-  node.setAttribute('aria-label', title.replace(/\s*\(.*\)$/, ''));
-  node.append(icon(name, 'button-svg'));
-  return node;
-}
 
 /**
  * `host`: what review.js provides:

@@ -22,6 +22,7 @@ import { createJump } from './jump.js';
 import { markedSpan, matchesWords, searchWords } from './matching.js';
 import { createReview } from './review.js';
 import { createLastTabs } from './lasttabs.js';
+import { el, errorText, plural, suggestWorkspaceName } from './parts.js';
 import { choiceDialog } from './prompts.js';
 import { pickSavedSession } from './resume.js';
 import { configSyncDialog } from './sync.js';
@@ -263,21 +264,6 @@ const attention = createAttention({
 
 // ---------------------------------------------------------------------------
 // Small helpers
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
-
-/** Errors from `invoke` are plain strings; TerminalSession throws Error. */
-function errorText(err) {
-  if (typeof err === 'string') return err;
-  if (err instanceof Error) return err.message || String(err);
-  if (err && typeof err.message === 'string') return err.message;
-  return String(err ?? 'Something went wrong.');
-}
 
 /** Only well-formed #RRGGBB values reach a style property. */
 function cssColor(hex) {
@@ -799,11 +785,6 @@ async function saveFolderAsWorkspace(dir) {
 }
 
 /** A workspace name from a folder: "D:\code\my app" -> "my-app". */
-function suggestWorkspaceName(dir) {
-  const last = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
-  return last.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-}
-
 async function editWorkspace(name) {
   const overview = await ensureOverview();
   const existing = findWorkspace(name);
@@ -2007,25 +1988,16 @@ function onDragEnd() {
 // TerminalSession. Panes are numbered left to right, top to bottom; in
 // 'main-side' pane 1 is the big one on the left.
 
-const LAYOUTS = [
-  { id: 'single', name: '1 pane', panes: 1 },
-  { id: 'columns', name: '2 side by side', panes: 2 },
-  { id: 'rows', name: '2 stacked', panes: 2 },
-  { id: 'main-side', name: '3: 1 big + 2', panes: 3 },
-  { id: 'grid', name: '4: 2 × 2', panes: 4 },
-];
+const ONE_PANE = { id: 'single', name: '1 pane', panes: 1 };
 const SPLIT = { min: 0.15, max: 0.85, even: 0.5 };
 const PANE_GAP = 6; // px between panes (each pane is a rounded box)
 const SHELL = Object.freeze({ kind: 'shell' });
 
-/** A layout by id (unknown ids are 'single'), named as the backend names it. */
-function layoutInfo(id) {
-  const base = LAYOUTS.find((layout) => layout.id === id) ?? LAYOUTS[0];
-  const named = state.overview?.layouts.find((layout) => layout?.id === base.id);
-  return typeof named?.name === 'string' && named.name ? { ...base, name: named.name } : base;
-}
+/** The backend's layouts, in menu order: { id, name, panes }. `layoutGeometry` says where their panes go. */
+const allLayouts = () => state.overview?.layouts ?? [];
 
-const allLayouts = () => LAYOUTS.map((layout) => layoutInfo(layout.id));
+/** A layout by id. An unknown one is one pane. */
+const layoutInfo = (id) => allLayouts().find((layout) => layout.id === id) ?? ONE_PANE;
 
 function isLaunch(value) {
   if (value?.kind === 'command') return typeof value.name === 'string';
@@ -3589,8 +3561,6 @@ function gitItem(className, iconName, text, title) {
   item.title = title;
   return item;
 }
-
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** VS Code-style git items: repository, branch, sync (behind/ahead), changes. */
 function gitParts(git) {

@@ -7,26 +7,17 @@
 
 import { icon } from './icons.js';
 import { resolvePath } from './links.js';
-import { button, el } from './reviewparts.js';
+import { button, el, errorText, iconButton } from './parts.js';
 
-const reason = (err) => String(err?.message ?? err);
 
 /** Says why there's nothing to see, and offers the file to other programs. */
 function problem(text, { doc, api, host }) {
   const box = el('div', 'media-problem');
   const reveal = button('', 'Show in File Explorer', '', () =>
-    Promise.resolve(api.fileReveal(doc.dir, doc.path)).catch((err) => host.message(reason(err), 'bad')),
+    Promise.resolve(api.fileReveal(doc.dir, doc.path)).catch((err) => host.message(errorText(err), 'bad')),
   );
   box.append(el('p', '', text), reveal);
   return box;
-}
-
-function iconButton(name, title, onClick) {
-  const node = button('icon-button', '', title, onClick);
-  node.setAttribute('aria-label', title);
-  const svg = icon(name, 'button-svg');
-  if (svg) node.append(svg);
-  return node;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +153,7 @@ export function createImage({ doc, api, host }) {
     try {
       next = await loadPicture(await api.fileUrl(doc.dir, doc.path, doc.stamp), doc.path);
     } catch (err) {
-      failure = reason(err);
+      failure = errorText(err);
     }
     if (mine !== turn) return;
     const { scrollLeft, scrollTop } = element;
@@ -277,7 +268,7 @@ export function createImageCompare({ doc, api, host }) {
         next = el('p', 'image-missing', missing);
       }
     } catch (err) {
-      next = el('p', 'image-missing', reason(err));
+      next = el('p', 'image-missing', errorText(err));
     }
     if (mine !== turn) return;
     size.textContent = label;
@@ -338,7 +329,7 @@ export function createPdf({ doc, api, host }) {
       frame.src = `${url}#view=FitH`;
       element.replaceChildren(frame);
     } catch (err) {
-      if (mine === turn) element.replaceChildren(problem(reason(err), { doc, api, host }));
+      if (mine === turn) element.replaceChildren(problem(errorText(err), { doc, api, host }));
     }
   }
   load();
@@ -398,7 +389,7 @@ export function createMedia({ doc, api, host }) {
     try {
       url = await api.fileUrl(doc.dir, doc.path, stamp);
     } catch (err) {
-      if (mine === turn) fail(reason(err));
+      if (mine === turn) fail(errorText(err));
       return;
     }
     // Pressed play meanwhile: the next stop loads it.
@@ -674,7 +665,7 @@ export function createHtmlPage({ doc, api, host }) {
       html = null;
       frame = null;
       note.hidden = true;
-      frames.replaceChildren(problem(reason(err), { doc, api, host }));
+      frames.replaceChildren(problem(errorText(err), { doc, api, host }));
       return;
     }
     if (mine !== turn || page.html === html) return;

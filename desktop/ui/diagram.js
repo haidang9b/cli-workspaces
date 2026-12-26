@@ -7,7 +7,7 @@
 // picture (an <img> with a data: URL), in which nothing can run or load.
 
 import { icon } from './icons.js';
-import { button, el } from './reviewparts.js';
+import { button, el } from './parts.js';
 import { onTheme, theme } from './theme.js';
 
 const LIBRARY = new URL('./vendor/mermaid/mermaid.min.js', import.meta.url).href;

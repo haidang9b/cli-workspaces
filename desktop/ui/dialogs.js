@@ -13,7 +13,7 @@
 import { keyCaps } from './actions.js';
 import { createCommandList } from './commands.js';
 import { icon } from './icons.js';
-import { plural, sizeText } from './reviewparts.js';
+import { el as make, errorText, plural, sizeText, suggestWorkspaceName } from './parts.js';
 
 const EDGE = 8; // keep menus this far from the window edges
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -25,15 +25,6 @@ const TOP_LEVEL = 'None (top level)';
 const FALLBACK_ERROR = 'Something went wrong.';
 const COMMANDS_HINT = "Pick them in the workspace's menu, or in a pane of the layout below. Saving starts nothing.";
 const LAYOUT_HINT = 'Opening this workspace starts these panes. With 1 pane and Shell, it just opens a shell.';
-const MAX_PANES = 9; // sanity cap on a layout's pane count from the backend
-/** The backend's layout presets, used when overview.layouts is missing. */
-const DEFAULT_LAYOUTS = [
-  { id: 'single', name: '1 pane', panes: 1 },
-  { id: 'columns', name: '2 side by side', panes: 2 },
-  { id: 'rows', name: '2 stacked', panes: 2 },
-  { id: 'main-side', name: '3: 1 big + 2', panes: 3 },
-  { id: 'grid', name: '4: 2 × 2', panes: 4 },
-];
 /** Layouts style.css draws ([data-shape]), with their pane counts. Others get a row of boxes. */
 const LAYOUT_SHAPES = new Map([
   ['single', 1],
@@ -330,7 +321,7 @@ export function workspaceDialog({
   return new Promise((resolve) => {
     const icons = (Array.isArray(overview?.icons) ? overview.icons : []).filter((icon) => icon && icon.name);
     const colors = (Array.isArray(overview?.colors) ? overview.colors : []).filter((color) => color && color.name);
-    const layouts = layoutList(overview);
+    const { layouts } = overview;
     const launches = launchChoices(overview);
     const base = `td-ws-${++nextId}`;
     const editing = Boolean(existing);
@@ -640,7 +631,7 @@ export function workspaceDialog({
         if (closed) return;
         if (typeof picked === 'string' && picked.trim()) {
           dirInput.value = picked;
-          if (!nameInput.value.trim()) nameInput.value = suggestName(picked);
+          if (!nameInput.value.trim()) nameInput.value = suggestWorkspaceName(picked);
           hideError();
         }
       } catch (error) {
@@ -1708,22 +1699,6 @@ function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange,
   return api;
 }
 
-/** overview.layouts ({ id, name, panes }), or the built-in presets when it's missing. */
-function layoutList(overview) {
-  const list = [];
-  for (const layout of Array.isArray(overview?.layouts) ? overview.layouts : []) {
-    if (!layout || typeof layout.id !== 'string' || !layout.id) continue;
-    if (list.some((known) => known.id === layout.id)) continue;
-    const panes = Math.round(Number(layout.panes));
-    list.push({
-      id: layout.id,
-      name: String(layout.name || layout.id),
-      panes: Number.isFinite(panes) ? clamp(panes, 1, MAX_PANES) : 1,
-    });
-  }
-  return list.length ? list : DEFAULT_LAYOUTS.map((layout) => ({ ...layout }));
-}
-
 /** A small picture of a layout: CSS boxes numbered like the "Pane N" rows. */
 function layoutDiagram(layout) {
   const diagram = attrs(make('span', 'layout-diagram'), { 'aria-hidden': 'true' });
@@ -2048,13 +2023,6 @@ function focusables(container) {
 // ---------------------------------------------------------------------------
 // Small helpers
 
-function make(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null && text !== '') node.textContent = String(text);
-  return node;
-}
-
 function attrs(node, values) {
   for (const [key, value] of Object.entries(values)) {
     if (value == null || value === false) continue;
@@ -2203,17 +2171,5 @@ function normalizeHex(text) {
   return HEX_RE.test(withHash) ? withHash.toLowerCase() : null;
 }
 
-/** A workspace name from a folder's last part: "D:\code\my app" → "my-app". */
-function suggestName(path) {
-  const last = String(path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
-  return last.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-}
-
-function errorText(error) {
-  if (typeof error === 'string') return error || FALLBACK_ERROR;
-  if (error && typeof error.message === 'string' && error.message) return error.message;
-  return FALLBACK_ERROR;
-}
-
 // For prompts.js, whose dialogs share this stack, its focus rules and its look.
-export { attrs, errorText, field, finish as closeOverlay, hint, make, open as openOverlay, showHint, textInput, trapTab };
+export { attrs, field, finish as closeOverlay, hint, make, open as openOverlay, showHint, textInput, trapTab };

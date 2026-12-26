@@ -6,7 +6,7 @@
 
 import { spendKey } from './dialogs.js';
 import { icon } from './icons.js';
-import { button, el } from './reviewparts.js';
+import { button, el } from './parts.js';
 
 const MOST = 1000; // matches that are marked and counted
 const LOOK_AGAIN_MS = 250; // while output comes in: at most this often

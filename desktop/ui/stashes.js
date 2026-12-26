@@ -2,7 +2,7 @@
 
 import { icon } from './icons.js';
 import { shortAge } from './history.js';
-import { el, fileRow } from './reviewparts.js';
+import { el, fileRow } from './parts.js';
 
 /** What to call a stash. */
 export function stashName({ message, on }) {

@@ -14,7 +14,7 @@
 
 import { showMenu } from './dialogs.js';
 import { icon } from './icons.js';
-import { button, el, plural } from './reviewparts.js';
+import { button, el, errorText, plural } from './parts.js';
 import { setTip } from './tooltip.js';
 
 const ROW = 25; // px, as in tableview.css
@@ -42,7 +42,6 @@ const DELIMITERS = { ',': 'Comma', ';': 'Semicolon', '\t': 'Tab' };
 const NUMBER = /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d+)?(?:e[+-]?\d+)?\s?%?$/i;
 const NUMBER_COMMA = /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)?(?:,\d+)?(?:e[+-]?\d+)?\s?%?$/i;
 
-const reason = (err) => String(err?.message ?? err);
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const count = (n) => n.toLocaleString('en-US');
 const cells = (n) => `${count(n)} ${n === 1 ? 'cell' : 'cells'}`;
@@ -385,7 +384,7 @@ class TableView {
       try {
         answer = await this.#ask(page);
       } catch (err) {
-        if (!this.#gone) this.#fail(reason(err));
+        if (!this.#gone) this.#fail(errorText(err));
         return;
       }
       // Nobody waits for this one anymore.
@@ -469,7 +468,7 @@ class TableView {
         },
         (err) => {
           data.failed = true;
-          if (data === this.#data && !this.#gone) this.#host.message(reason(err), 'bad');
+          if (data === this.#data && !this.#gone) this.#host.message(errorText(err), 'bad');
         },
       )
       .finally(() => {
@@ -591,7 +590,7 @@ class TableView {
             problem = CHANGED;
           }
         } catch (err) {
-          problem = reason(err);
+          problem = errorText(err);
         }
       }
       if (problem !== null) this.#failures++;
@@ -957,7 +956,7 @@ class TableView {
         rows.push(Array.from({ length: right - left + 1 }, (_, i) => row[left + i] ?? ''));
       }
     } catch (err) {
-      this.#host.message(reason(err), 'bad');
+      this.#host.message(errorText(err), 'bad');
       return;
     }
     this.#host.copy(toTsv(rows), cells(total));

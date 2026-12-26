@@ -7,7 +7,7 @@
 
 import { confirmDialog, showMenu } from './dialogs.js';
 import { choiceDialog, pickDialog, promptDialog } from './prompts.js';
-import { plural } from './reviewparts.js';
+import { plural } from './parts.js';
 import { shortAge } from './history.js';
 import { stashName } from './stashes.js';
 

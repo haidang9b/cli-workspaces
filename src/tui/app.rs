@@ -71,6 +71,16 @@ pub enum Tone {
     Info,
 }
 
+impl From<git::Tone> for Tone {
+    fn from(tone: git::Tone) -> Self {
+        match tone {
+            git::Tone::Good => Self::Good,
+            git::Tone::Warn => Self::Warn,
+            git::Tone::Bad => Self::Bad,
+        }
+    }
+}
+
 /// Where a session runs.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -1692,20 +1702,10 @@ fn modified(path: &std::path::Path) -> Option<SystemTime> {
 fn git_line(git: &std::path::Path, dir: &std::path::Path) -> Option<GitLine> {
     let repo = git::repo_info(git, dir)?;
     let status = git::status(git, dir)?;
-    let tone = if status.conflicted > 0 {
-        Tone::Bad
-    } else if status.is_clean() && status.ahead == 0 && status.behind == 0 {
-        Tone::Good
-    } else {
-        Tone::Warn
-    };
     Some(GitLine {
-        repo: match repo.subdir {
-            Some(subdir) => format!("{} ({subdir})", repo.name),
-            None => repo.name,
-        },
+        repo: repo.label(),
         status: status.to_string(),
-        tone,
+        tone: status.tone().into(),
     })
 }
 

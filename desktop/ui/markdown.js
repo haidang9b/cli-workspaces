@@ -10,7 +10,7 @@ import { diagramNode } from './diagram.js';
 import { showMenu } from './dialogs.js';
 import { icon } from './icons.js';
 import { resolvePath } from './links.js';
-import { button, el } from './reviewparts.js';
+import { button, el, errorText } from './parts.js';
 import { setTip } from './tooltip.js';
 
 // ------------------------------------------------------------------------------------ the parser
@@ -672,7 +672,7 @@ class Renderer {
       try {
         node.src = await api.fileUrl(doc.dir, path, doc.stamp);
       } catch (err) {
-        instead(String(err?.message ?? err));
+        instead(errorText(err));
       }
     });
   }

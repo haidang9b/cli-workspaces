@@ -2,7 +2,7 @@
 // pick with its message, files and changes. Read-only.
 
 import { DiffView } from './diffview.js';
-import { button, el, fileRow, listKeys, plural, steady } from './reviewparts.js';
+import { button, el, fileRow, listKeys, plural, steady } from './parts.js';
 
 const PAGE = 200; // commits loaded at a time
 const ROW = 26; // px; the graph's rows and the list's rows are the same height

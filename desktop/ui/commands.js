@@ -4,7 +4,7 @@
 // dialogs.js imports this module too, so nothing of it may be used while loading.
 import { attrs, hint, make, showHint, textInput } from './dialogs.js';
 import { icon } from './icons.js';
-import { button } from './reviewparts.js';
+import { button } from './parts.js';
 import { setTip } from './tooltip.js';
 
 let nextId = 0;

@@ -237,12 +237,13 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # titlebar.js (drag region, sidebar toggle,
                  # min/max/close, window title), attention.js (when the taskbar button counts and flashes, and
                  # which waiting pane is next),
-                 # icons.js (line SVGs built with DOM calls),
+                 # icons.js (line SVGs built with DOM calls), parts.js (small helpers the modules share: el, button,
+                 # iconButton, errorText, ...),
                  # theme.css (every color and size, dark and light), theme.js (which one is on), actions.js (what the
                  # window can do, with its keys), shortcuts.js (the list of keys), startscreen.js, sidebarwidth.js,
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
                  # offers them on the start screen; brings back closed ones), resume.js (Resume…: pick a saved session), style.css, the review panel
-                 # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
+                 # (review.js + review.css, history.js, diffview.js, comments.js, gitmenu.js, stashes.js,
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
                  # typing, or run an action after `>`, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,

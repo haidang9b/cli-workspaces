@@ -16,10 +16,9 @@
 //   go()      go there
 
 import { keyCaps } from './actions.js';
-import { errorText } from './dialogs.js';
 import { markedSpan, matchesWords, searchWords, startsWords } from './matching.js';
 import { pickDialog } from './prompts.js';
-import { el } from './reviewparts.js';
+import { el, errorText } from './parts.js';
 
 const WAITING = 'Waiting for you';
 const FIND_DELAY = 150; // ms after the last key, for files

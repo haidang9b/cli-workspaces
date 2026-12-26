@@ -4,7 +4,7 @@
 // Also the tabs closed in this window, to bring back the last one with a key. Those are only in memory.
 
 import { askFocus } from './focus.js';
-import { button, el, plural } from './reviewparts.js';
+import { button, el, errorText, plural } from './parts.js';
 
 const PROBLEM_MS = 20000; // how long the message about what couldn't come back stays
 const CLOSED_MAX = 10; // how many closed tabs can be brought back
@@ -119,7 +119,7 @@ export function createLastTabs({ root, api, host }) {
       show();
       await openReturned(back, mayFocus);
     } catch (err) {
-      host.message(`Couldn't reopen the tabs: ${err?.message ?? err}`, 'bad');
+      host.message(`Couldn't reopen the tabs: ${errorText(err)}`, 'bad');
       show(); // its buttons work again
     }
   }
@@ -167,7 +167,7 @@ export function createLastTabs({ root, api, host }) {
   }
 
   function cantOpen(err) {
-    host.message(`Couldn't bring back the tab: ${err?.message ?? err}`, 'bad');
+    host.message(`Couldn't bring back the tab: ${errorText(err)}`, 'bad');
   }
 
   function missingText(missing) {

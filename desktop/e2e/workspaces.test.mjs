@@ -1,7 +1,7 @@
 // End to end in the real window. Run with `build.cmd e2e`.
 
 import assert from 'node:assert/strict';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
@@ -77,6 +77,33 @@ test('a workspace whose directory does not exist is refused, and the form stays 
     }, DIALOG);
     assert.ok(message);
     assert.equal(await home.config(), '');
+  } finally {
+    await window?.stop();
+    await home.remove();
+  }
+});
+
+test('a recent folder is saved as a workspace, with a name made of its own', async () => {
+  const home = await tempHome();
+  let window;
+  try {
+    const dir = path.join(home.projects, 'My app (v2)');
+    await mkdir(dir);
+    await mkdir(path.dirname(home.stateFile), { recursive: true });
+    await writeFile(home.stateFile, JSON.stringify({ dir_used: { [dir]: Math.floor(Date.now() / 1000) } }));
+    window = await openWindow(home);
+
+    await window.click('#recent-list .recent-item', 'My app (v2)', { button: 'right' });
+    await window.click('.menu-item', 'Save as workspace…');
+    const suggested = await window.waitFor('a name', (form) => document.querySelector(`${form} input[id$="-name"]`)?.value, DIALOG);
+    assert.equal(suggested, 'My-app-v2');
+    await window.click(`${DIALOG} button[type="submit"]`);
+    await window.waitFor('the workspace in place of the recent folder', () => {
+      const names = [...document.querySelectorAll('#workspace-list .ws-name')].map((name) => name.textContent);
+      return names.join() === 'My-app-v2' && !document.querySelector('.recent-item');
+    });
+    assert.match(await home.config(), /\[workspaces\.My-app-v2\]/);
+    assert.deepEqual(window.problems, []);
   } finally {
     await window?.stop();
     await home.remove();
