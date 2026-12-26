@@ -75,7 +75,7 @@ export function createStatusBar({ api, host }) {
 
   /**
    * At the left of the status bar: how many tabs are open and working, and the ones waiting, to go to with a click.
-   * `kinds`: how each of them stands, as `tabActivity` in app.js says it.
+   * `kinds`: how each of them stands, as `tabActivity` in tabs.js says it.
    */
   function countSessions(kinds) {
     const count = (kind) => kinds.filter((one) => one === kind).length;

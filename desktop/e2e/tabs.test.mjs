@@ -1,5 +1,5 @@
-// The tabs that were open come back, end to end. Run with `build.cmd e2e`.
-// What comes back of a tab, and what doesn't, is tested in src/tabs.rs.
+// The tabs and their panes, end to end: going through them, names, layouts, and that they come back. Run with
+// `build.cmd e2e`. What comes back of a tab, and what doesn't, is tested in src/tabs.rs.
 
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -115,6 +115,174 @@ async function closeTab(window) {
   await window.click(SAY_YES);
   await window.waitFor('the question to go away', () => !document.querySelector('.dialog-confirm'));
 }
+
+/** The tab in front: its place in the tab bar, from 0. */
+const inFront = (window) => window.look(() => window.cliws.tabs().findIndex((tab) => tab.active));
+
+/** Give the tab in front the layout `name`, with the button. */
+async function layout(window, name) {
+  await window.click('#tab-layout');
+  await window.click('.menu-item', name);
+}
+
+/** How wide each pane on show is, in percent of them all. */
+const widths = (window) =>
+  window.look(() => {
+    const panes = [...document.querySelectorAll('.tab-view:not([hidden]) .split-pane')].map((pane) => pane.getBoundingClientRect().width);
+    return panes.map((width) => Math.round((100 * width) / panes.reduce((sum, one) => sum + one, 0)));
+  });
+
+describe('The tabs', { concurrency: WINDOWS }, () => {
+  test('are gone through with the keys, and close with the mouse', async () => {
+    await withHome(async ({ open, dirs }) => {
+      const window = await open();
+      for (const [i, name] of Object.keys(dirs).entries()) {
+        await start(window, name, 'Shell');
+        await prompt(window, i);
+      }
+      const went = [];
+      for (const [key, held] of [
+        ['Tab', { ctrl: true }],
+        ['Tab', { ctrl: true, shift: true }],
+        ['1', { ctrl: true }],
+        ['3', { ctrl: true }],
+        ['PageUp', { ctrl: true }],
+        ['PageDown', { ctrl: true }],
+        ['2', { ctrl: true }],
+        ['9', { ctrl: true }],
+      ]) {
+        await window.press(key, held);
+        went.push(await inFront(window));
+      }
+      assert.deepEqual(went, [0, 2, 0, 2, 1, 2, 1, 1], 'around at both ends, and no ninth tab');
+      assert.equal(await window.look(() => document.querySelector('#titlebar-title').textContent), `api — ${dirs.api}`);
+
+      // The text size is that of every tab, and doesn't end or change anything in them.
+      const rows = async () => (await window.tabs())[1].panes[0].size.rows;
+      const usual = await rows();
+      for (let i = 0; i < 4; i += 1) await window.press('=', { ctrl: true });
+      await window.waitFor('fewer lines', (usual) => window.cliws.tabs()[1].panes[0].size.rows < usual, usual);
+      await window.press('0', { ctrl: true });
+      await window.waitFor('as many as before', (usual) => window.cliws.tabs()[1].panes[0].size.rows === usual, usual);
+
+      await window.hover('.tab', 'demo');
+      await window.click('.tab:first-child .tab-close');
+      await window.click(SAY_YES);
+      await window.waitFor('two tabs', () => window.cliws.tabs().length === 2);
+      assert.equal(await inFront(window), 0, 'api is still in front');
+      await window.click('.tab', 'docs', { button: 'middle' });
+      await window.click('.dialog-confirm .dialog-cancel');
+      assert.equal((await window.tabs()).length, 2);
+      await window.click('.tab', 'docs', { button: 'middle' });
+      await window.click(SAY_YES);
+      await window.waitFor('one tab', () => window.cliws.tabs().length === 1);
+      await closeTab(window);
+      await window.waitFor('the start screen, and the keyboard in the sidebar', () => document.querySelector('#welcome').getClientRects().length && document.activeElement.id === 'workspace-list');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('keep the name the user gives them, until that is taken away', async () => {
+    await withHome(async ({ open }) => {
+      const window = await open();
+      await start(window, 'demo', 'Claude Code');
+      await window.waitFor('the title the CLI set', (title) => window.cliws.tabs()[0]?.name === `demo: ${title}`, TITLE);
+      const name = async () => (await window.tabs())[0].name;
+
+      await window.click('.tab', 'demo', { count: 2 });
+      await window.type('nothing');
+      await window.press('Escape');
+      await window.waitFor('no text box', () => !document.querySelector('.rename-input'));
+      assert.equal(await name(), `demo: ${TITLE}`);
+
+      await window.press('r', { ctrl: true, shift: true });
+      await window.type('  login   work ');
+      await window.click('.terminal-pane'); // somewhere else: that keeps it too
+      await window.waitFor('the name', () => window.cliws.tabs()[0].name === 'login work');
+      assert.match(await window.look(() => document.querySelector('.tab').dataset.tip), new RegExp(TITLE), 'its tooltip still has what the program says');
+
+      await window.click('.tab', 'login work', { button: 'right' });
+      await window.click('.menu-item', 'Use the automatic name');
+      await window.waitFor('the automatic name', (title) => window.cliws.tabs()[0].name === `demo: ${title}`, TITLE);
+      assert.equal((await window.tabs())[0].running, true);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+});
+
+describe('The panes of a tab', { concurrency: WINDOWS }, () => {
+  test('are made wider with the mouse and even again, and gone through with Alt and an arrow', async () => {
+    await withHome(async ({ open }) => {
+      const window = await open();
+      await start(window, 'demo', 'Shell');
+      await prompt(window, 0);
+      await layout(window, '2 side by side');
+      // The keys of an empty pane: down and up again, then the first entry by its number.
+      await window.waitFor('the empty pane', () => document.activeElement.closest('.pane-picker'));
+      await window.press('ArrowDown');
+      await window.press('ArrowDown');
+      await window.press('ArrowUp');
+      assert.equal(await window.look(() => document.activeElement.querySelector('.pane-choice-label')?.textContent), 'Shell');
+      await window.press('1');
+      await prompt(window, 0, 1);
+      assert.deepEqual(await widths(window), [50, 50]);
+
+      const cols = async () => (await window.tabs())[0].panes.map((pane) => pane.size.cols);
+      const before = await cols();
+      await window.pull(['.pane-divider'], ['.split-pane']);
+      assert.deepEqual(await widths(window), [25, 75]);
+      await window.pull(['.pane-divider'], ['#ws-search']);
+      assert.deepEqual(await widths(window), [15, 85], 'a pane never goes away');
+      await window.waitFor('the terminals to follow', ([left, right]) => {
+        const [one, two] = window.cliws.tabs()[0].panes.map((pane) => pane.size.cols);
+        return one < left && two > right;
+      }, before);
+      await window.screenshot('panes-dragged');
+      await layout(window, 'Even sizes');
+      assert.deepEqual(await widths(window), [50, 50]);
+
+      const focused = async () => (await window.tabs())[0].focus;
+      const first = await focused();
+      await window.press('ArrowLeft', { alt: true });
+      const left = await focused();
+      await window.press('ArrowLeft', { alt: true });
+      const still = await focused();
+      await window.press('ArrowRight', { alt: true });
+      assert.deepEqual([first, left, still, await focused()], [1, 0, 0, 1]);
+      await window.type('echo in-the-right-one');
+      await window.waitFor('the keys in the pane on the right', () => window.cliws.tabs()[0].panes[1].screen.includes('in-the-right-one'));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('go when there is no room for them: the empty ones first, one that runs only after a question', async () => {
+    await withHome(async ({ open }) => {
+      const window = await open();
+      await start(window, 'demo', 'Shell');
+      await prompt(window, 0);
+      await layout(window, '4: 2 × 2');
+      await window.waitFor('four panes', () => window.cliws.tabs()[0].panes.length === 4);
+      await window.click('.split-pane:nth-of-type(3) .pane-choice', 'Shell');
+      await prompt(window, 0, 2);
+      const panes = async () => (await window.tabs())[0].panes.map((pane) => pane.running);
+      assert.deepEqual(await panes(), [true, false, true, false]);
+
+      await layout(window, '2 stacked');
+      await window.waitFor('two panes', () => window.cliws.tabs()[0].panes.length === 2);
+      assert.deepEqual(await panes(), [true, true]);
+
+      await layout(window, '1 pane');
+      await window.waitFor('the question', () => /has room for 1 pane, so this ends a running session/.test(document.querySelector('.dialog-confirm')?.textContent ?? ''));
+      await window.click('.dialog-confirm .dialog-cancel');
+      assert.deepEqual(await panes(), [true, true]);
+      await layout(window, '1 pane');
+      await window.click('.dialog-confirm button', 'End and change');
+      await window.waitFor('one pane', () => window.cliws.tabs()[0].panes.length === 1);
+      assert.deepEqual(await panes(), [true]);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+});
 
 describe('The tabs of last time', { concurrency: WINDOWS }, () => {
   test('come back on a click with their layouts and names, and a CLI waits for a choice', async () => {

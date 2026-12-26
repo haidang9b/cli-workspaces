@@ -10,7 +10,7 @@ import { choiceDialog, pickDialog } from './prompts.js';
 /**
  * Let the user pick a saved session of the directory `dir` (`name` on screen), or of any other. `only`: a CLI,
  * { id, name }, to start with just its own. Nothing is chosen for them, and nothing is started. Resolves to null, or to
- * { launch, dir }: the launch that resumes it, for `startPane` or `openTab` in app.js, and the directory it runs in.
+ * { launch, dir }: the launch that resumes it, for `startPane` or `openTab` in tabs.js, and the directory it runs in.
  * Rejects with what is missing.
  */
 export async function pickSavedSession({ api, dir, name, only = null }) {

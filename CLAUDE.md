@@ -230,7 +230,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   e2e/           # window.mjs opens the real window and drives it (mouse, keys), project.mjs one on a directory
                  #   with files; *.test.mjs are the tests
   ui/            # plain HTML/CSS/JS ES modules, no bundler. ui/README.md is the contract between them:
-                 # index.html, api.js (all backend calls), app.js (state, tabs and panes, shortcuts, wiring), sidebar.js
+                 # index.html, api.js (all backend calls), app.js (the overview, menus, shortcuts, wiring), tabs.js
+                 # (tabs and panes: layouts, names, badges, opening and closing), launches.js (what can run in a pane, and where), sidebar.js
                  # (workspaces, folders and open tabs, its search, recent folders), statusbar.js (messages, git),
                  # dialogs.js (menus, confirm, what every dialog needs), forms.js (the workspace, folder,
                  # worktree and settings forms), commands.js (a workspace's saved commands there), terminals.js (TerminalSession:
