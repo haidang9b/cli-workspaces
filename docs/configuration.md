@@ -50,7 +50,7 @@ opacity = 75           # the window's background over the backdrop, 20-100 perce
 
 `prefix` can be Ctrl plus a letter, `space`, or one of `\ ] ^ _`. Keys programs need (Ctrl+C, Ctrl+D, Enter, Tab, Backspace) aren't allowed.
 
-Saved [commands](workspaces.md#commands) are new in 0.2.5. Once a workspace has one, 0.2.4 and older can't read the file anymore; remove the commands (`cliws ws set <name> --no-command <command>`) to go back to such a version.
+Saved [commands](workspaces.md#commands) are new in 0.3.0. Once a workspace has one, 0.2.4 and older can't read the file anymore; remove the commands (`cliws ws set <name> --no-command <command>`) to go back to such a version.
 
 Environment variables:
 

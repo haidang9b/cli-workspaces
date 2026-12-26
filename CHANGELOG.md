@@ -13,7 +13,7 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
-## 0.2.5 (unreleased)
+## 0.3.0 (2026-12-26)
 
 - **Find a past conversation**: `cliws history` lists the sessions Claude Code
   saved, the most recently used first, with title, age and folder on disk.
