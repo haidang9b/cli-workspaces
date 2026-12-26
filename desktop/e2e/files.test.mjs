@@ -39,6 +39,20 @@ async function showsDot(window, edit) {
 
 // Each has its own window and directory, so they can run at the same time.
 describe('Files', { concurrency: WINDOWS }, () => {
+  test('open ones that have no room are reached with the mouse wheel', async () => {
+    const names = Array.from({ length: 8 }, (_, i) => `a file with a long name ${i + 1}.txt`);
+    await withProject({ files: Object.fromEntries(names.map((name) => [name, 'text\n'])) }, async (window) => {
+      await window.press('e', { ctrl: true, shift: true });
+      for (const name of names) await openText(window, name);
+      await window.inRow('.doc-strip', '.doc-tab:last-child');
+      for (let i = 0; i < 20; i += 1) await window.wheel('.doc-strip', -100);
+      await window.inRow('.doc-strip', '.doc-tab:first-child');
+      for (let i = 0; i < 20; i += 1) await window.wheel('.doc-strip', 100);
+      await window.inRow('.doc-strip', '.doc-tab:last-child');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test('the tree shows the directory, keeps up with it, and organizes it', async () => {
     await withProject({ files: FILES, uncommitted: { 'fresh.txt': 'new\n', 'notes.txt': 'one\r\n2\r\nthree\r\n' } }, async (window, project) => {
       await window.press('e', { ctrl: true, shift: true });

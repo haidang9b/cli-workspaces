@@ -12,7 +12,7 @@ import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
 import { createNotebook, isNotebook } from './notebook.js';
-import { button, el, errorText, sizeText, steady } from './parts.js';
+import { button, el, errorText, sizeText, steady, wheelSideways } from './parts.js';
 import { createTable } from './tableview.js';
 import { setTip } from './tooltip.js';
 
@@ -199,6 +199,7 @@ export class Documents {
     this.strip.setAttribute('role', 'tablist');
     this.strip.setAttribute('aria-label', 'Open documents');
     this.#paintStrip = steady(this.strip, () => this.#drawStrip());
+    wheelSideways(this.strip);
     this.bar = el('div', 'doc-bar');
     this.path = el('span', 'doc-path');
     this.tools = el('span', 'doc-tools');

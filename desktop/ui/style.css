@@ -764,7 +764,7 @@ body.sidebar-hidden .tabbar {
   overflow-y: hidden;
 }
 
-/* The wheel scrolls it (app.js); a bar this low would only cover the names. */
+/* The wheel scrolls it (wheelSideways); a bar this low would only cover the names. */
 .tabs::-webkit-scrollbar {
   display: none;
 }
