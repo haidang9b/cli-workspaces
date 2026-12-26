@@ -1,5 +1,6 @@
-// End to end in the real window: the frame around the terminals. The open tabs in the sidebar and its width, what the
-// jump box and the start screen can do, the list of keys, the theme, the status bar and its messages.
+// End to end in the real window: the frame around the terminals. The open tabs in the sidebar and its width, how much
+// room the panel on the right leaves, what the jump box and the start screen can do, the list of keys, the theme, the
+// status bar and its messages.
 
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -291,6 +292,64 @@ describe('The sidebar', { concurrency: WINDOWS }, () => {
       assert.equal(await width(window), usual + 64);
       await window.click('.sidebar-divider', '', { count: 2 });
       assert.equal(await width(window), usual);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+});
+
+describe('The panel on the right', { concurrency: WINDOWS }, () => {
+  /** Its width, and how many columns the terminal has next to it, once both stay the same. */
+  async function widths(window) {
+    const now = () =>
+      window.look(() => ({
+        panel: Math.round(document.querySelector('.review').getBoundingClientRect().width),
+        columns: window.cliws.tabs()[0].panes[0].size.cols,
+      }));
+    let last = await now();
+    for (let same = 0; same < 5; ) {
+      await sleep(100);
+      const next = await now();
+      same = next.panel === last.panel && next.columns === last.columns ? same + 1 : 0;
+      last = next;
+    }
+    return last;
+  }
+
+  /** Pull its edge to the left, over the sidebar: as wide as it gets. */
+  const pullWide = (window) => window.pull(['.review-divider'], ['#sidebar']);
+
+  test('leaves the terminal 80 columns when it is dragged wide, also with larger text', async () => {
+    await withProject({ files: FILES }, async (window) => {
+      await window.resize(1920, 1040);
+      const { columns: alone } = await widths(window);
+      await window.click('#toggle-files');
+      const usual = await widths(window);
+      await pullWide(window);
+      const wide = await widths(window);
+      assert.ok(wide.panel > usual.panel, `it got wider: ${usual.panel} -> ${wide.panel}`);
+      assert.ok(wide.columns >= 80 && wide.columns < 85, `${wide.columns} columns are left`);
+
+      for (let i = 0; i < 2; i += 1) await window.press('=', { ctrl: true });
+      const larger = await widths(window);
+      assert.ok(larger.columns >= 80 && larger.columns < 85, `${larger.columns} columns are left with larger text`);
+      await window.press('0', { ctrl: true });
+
+      await window.click('#toggle-files');
+      assert.deepEqual(await widths(window), { panel: 0, columns: alone });
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('opens as wide as ever in a window without room for that, and gets no wider', async () => {
+    await withProject({ files: FILES }, async (window) => {
+      await window.resize(1280, 800);
+      await window.click('#toggle-files');
+      const usual = await widths(window);
+      assert.equal(usual.panel, 589); // 46% of the window
+      await pullWide(window);
+      assert.deepEqual(await widths(window), usual);
+      await window.pull(['.review-divider'], ['#toggle-files']);
+      assert.equal((await widths(window)).panel, 340); // it still gets narrower, down to this
       assert.deepEqual(window.problems, []);
     });
   });
