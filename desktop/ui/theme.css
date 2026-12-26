@@ -1,0 +1,240 @@
+/* The design tokens: every color, size and radius the window uses, for the dark and the light theme.
+   The other style sheets name what they mean and never write a color of their own.
+
+   The idea: a quiet, neutral frame (title bar, sidebar, tab bar, status bar) around the work, which sits on a
+   surface of its own. Color is kept for what it says:
+     a workspace's own color   on its icon, nowhere else
+     --accent                  the keyboard's place, what is picked, and the one main button
+     --accent-2                a session is waiting for you
+     --good --warn --bad       git and results
+   theme.js sets data-theme before anything is drawn. */
+
+:root {
+  /* Background opacity over the window's backdrop (Settings): 1 is solid. Only the big surfaces use it (title
+     bar, sidebar, main area, status bar), each painted once, so it never stacks. What lies on them, such as a
+     terminal's card, is only a tint then (--card-tint, which style.css makes --bg). Menus and dialogs stay solid. */
+  --alpha: 1;
+
+  /* Type: five sizes. Body text is --fs-md; --fs-xs is for counters and key caps only. */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-title: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 22px;
+
+  /* Rounded corners: marks and small controls, rows and buttons, cards and menus, dialogs. */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+
+  /* Heights that have to agree: rows in every list, buttons and fields. */
+  --row: 28px;
+  --control-height: 30px;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces: the work, the frame around it, controls on it, what floats. */
+  --bg: rgb(15 16 19);
+  --card-tint: rgb(0 0 0 / 0.26);
+  --panel: rgb(24 25 29 / var(--alpha));
+  --panel-solid: #18191d;
+  --control: #24262c;
+  --control-hover: #2c2e35;
+  --control-press: #27292f;
+  --panel-2: #26282e;
+  --panel-3: #2f3138;
+  --elevated: #1f2126;
+  --tooltip: #2a2c33;
+  --field: #131417;
+  --well: rgba(0, 0, 0, 0.24);
+
+  --border: #282a30;
+  --border-strong: #383b43;
+  --border-hover: #4b4f59;
+
+  /* Text: 13:1, 9:1, 6.5:1 and 5:1 on the frame. Nothing to read is fainter than --text-faint. */
+  --text: #e7e8eb;
+  --text-2: #bfc2ca;
+  --text-dim: #9da1ab;
+  --text-faint: #868a95;
+
+  --accent: #34c8b6;
+  --accent-hover: #5fdccd;
+  --accent-press: #22a898;
+  --accent-ink: #4fd6c5;        /* the accent as text */
+  --on-accent: #04211d;
+  --accent-soft: rgba(52, 200, 182, 0.14);
+  --accent-softer: rgba(52, 200, 182, 0.06);
+  --accent-ring: rgba(52, 200, 182, 0.24);
+  --accent-line: rgba(52, 200, 182, 0.5);
+
+  --accent-2: #f5a524;
+  --attention-ink: #f5b04a;
+  --on-attention: #211402;
+  --attention-soft: rgba(245, 165, 36, 0.13);
+  --attention-line: rgba(245, 165, 36, 0.45);
+  --mark: rgba(245, 165, 36, 0.32);
+  --mark-line: rgba(245, 165, 36, 0.95);
+
+  --good: #4abd74;
+  --good-ink: #7ddb9d;
+  --warn: #e3b341;
+  --warn-ink: #ecc877;
+  --warn-soft: rgba(227, 179, 65, 0.1);
+  --warn-line: rgba(227, 179, 65, 0.35);
+  --bad: #f0616d;
+  --bad-ink: #fba5ab;
+  --bad-soft: rgba(240, 97, 109, 0.11);
+  --bad-line: rgba(240, 97, 109, 0.36);
+  --info: #5fb0f5;
+  --violet: #a78bfa;
+
+  /* The lines of the commit graph, and what else needs several colors next to each other. */
+  --graph-0: #34c8b6;
+  --graph-1: #5fb0f5;
+  --graph-2: #f5a524;
+  --graph-3: #a78bfa;
+  --graph-4: #f07ab8;
+  --graph-5: #8cc63f;
+  --graph-6: #f77f8c;
+  --graph-7: #e3c341;
+  --danger: #d63a47;            /* white text on it stays readable */
+  --danger-hover: #e34d59;
+  --danger-press: #b52e3a;
+
+  /* Diffs: the line, and the changed words in it. */
+  --added-line: rgba(74, 189, 116, 0.13);
+  --added-word: rgba(74, 189, 116, 0.34);
+  --removed-line: rgba(240, 97, 109, 0.13);
+  --removed-word: rgba(240, 97, 109, 0.36);
+
+  /* Tints, so they work on every surface and see-through. */
+  --tint-1: rgba(255, 255, 255, 0.028);
+  --tint-2: rgba(255, 255, 255, 0.048);
+  --tint-3: rgba(255, 255, 255, 0.078);
+  --hover-tint: rgba(255, 255, 255, 0.07);
+  --press-tint: rgba(255, 255, 255, 0.11);
+  --row-hover: rgba(255, 255, 255, 0.045);
+  --row-selected: rgba(255, 255, 255, 0.09);
+  --scroll-thumb: rgba(255, 255, 255, 0.12);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.2);
+  --scroll-thumb-press: rgba(255, 255, 255, 0.28);
+  --swatch-ring: rgba(255, 255, 255, 0.14);
+
+  /* How much of the text color goes into a workspace's own color, so that any of them can be read. */
+  --ink-mix: 14%;
+
+  --dim: rgba(5, 6, 8, 0.55);
+  --dim-light: rgba(5, 6, 8, 0.32);
+  --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.3);
+
+  --checker-1: #3a3d45;
+  --checker-2: #2c2f36;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: rgb(255 255 255);
+  --card-tint: rgb(255 255 255 / 0.5);
+  --panel: rgb(243 243 246 / var(--alpha));
+  --panel-solid: #f3f3f6;
+  --control: #ffffff;
+  --control-hover: #f4f5f7;
+  --control-press: #e9eaee;
+  --panel-2: #e8e9ed;
+  --panel-3: #dcdee4;
+  --elevated: #ffffff;
+  --tooltip: #ffffff;
+  --field: #ffffff;
+  --well: rgba(20, 24, 36, 0.04);
+
+  --border: #dfe0e6;
+  --border-strong: #cbcdd5;
+  --border-hover: #aeb1bc;
+
+  --text: #1c1d22;
+  --text-2: #3b3e47;
+  --text-dim: #565a65;
+  --text-faint: #686c78;
+
+  --accent: #0c7d70;
+  --accent-hover: #0a6b60;
+  --accent-press: #085a51;
+  --accent-ink: #0b6f63;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(12, 125, 112, 0.12);
+  --accent-softer: rgba(12, 125, 112, 0.05);
+  --accent-ring: rgba(12, 125, 112, 0.2);
+  --accent-line: rgba(12, 125, 112, 0.5);
+
+  --accent-2: #d97706;
+  --attention-ink: #9a4f03;
+  --on-attention: #ffffff;
+  --attention-soft: rgba(217, 119, 6, 0.12);
+  --attention-line: rgba(217, 119, 6, 0.5);
+  --mark: rgba(245, 165, 36, 0.36);
+  --mark-line: rgba(190, 100, 0, 0.85);
+
+  --good: #1a7f3c;
+  --good-ink: #17703a;
+  --warn: #8a6000;
+  --warn-ink: #7a5500;
+  --warn-soft: rgba(202, 138, 4, 0.12);
+  --warn-line: rgba(161, 98, 7, 0.4);
+  --bad: #c62f3c;
+  --bad-ink: #a8232f;
+  --bad-soft: rgba(198, 47, 60, 0.08);
+  --bad-line: rgba(198, 47, 60, 0.35);
+  --info: #1b62c4;
+  --violet: #6d47d9;
+
+  --graph-0: #0c8a7b;
+  --graph-1: #1b72d4;
+  --graph-2: #c96a00;
+  --graph-3: #6d47d9;
+  --graph-4: #c22f86;
+  --graph-5: #4d7c0f;
+  --graph-6: #cf3a4a;
+  --graph-7: #96700a;
+  --danger: #c62f3c;
+  --danger-hover: #ad2632;
+  --danger-press: #931f2a;
+
+  --added-line: rgba(26, 160, 70, 0.12);
+  --added-word: rgba(26, 160, 70, 0.3);
+  --removed-line: rgba(220, 50, 65, 0.1);
+  --removed-word: rgba(220, 50, 65, 0.26);
+
+  --tint-1: rgba(20, 24, 36, 0.025);
+  --tint-2: rgba(20, 24, 36, 0.045);
+  --tint-3: rgba(20, 24, 36, 0.07);
+  --hover-tint: rgba(20, 24, 36, 0.07);
+  --press-tint: rgba(20, 24, 36, 0.12);
+  --row-hover: rgba(20, 24, 36, 0.045);
+  --row-selected: rgba(20, 24, 36, 0.09);
+  --scroll-thumb: rgba(20, 24, 36, 0.18);
+  --scroll-thumb-hover: rgba(20, 24, 36, 0.3);
+  --scroll-thumb-press: rgba(20, 24, 36, 0.4);
+  --swatch-ring: rgba(20, 24, 36, 0.14);
+
+  --ink-mix: 38%;
+
+  --dim: rgba(28, 30, 40, 0.32);
+  --dim-light: rgba(28, 30, 40, 0.18);
+  --shadow-pop: 0 10px 28px rgba(24, 28, 44, 0.16), 0 2px 6px rgba(24, 28, 44, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(24, 28, 44, 0.22), 0 4px 16px rgba(24, 28, 44, 0.1);
+
+  --checker-1: #e2e4e9;
+  --checker-2: #f6f7f9;
+}

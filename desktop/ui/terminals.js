@@ -22,16 +22,18 @@ const DRAIN_TIMEOUT_MS = 1000;
 
 const FONT_FAMILY = '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace';
 
-const THEME = {
-  background: '#16181d',
-  foreground: '#d7dae0',
-  cursor: '#2dd4bf',
-  cursorAccent: '#16181d',
-  selectionBackground: 'rgba(45, 212, 191, 0.25)',
+/** The same background as --bg in theme.css. Light has darker colors, so that they can be read on white. */
+const DARK = {
+  background: '#0f1013',
+  foreground: '#dcdee3',
+  cursor: '#34c8b6',
+  cursorAccent: '#0f1013',
+  selectionBackground: 'rgba(52, 200, 182, 0.28)',
   selectionInactiveBackground: 'rgba(139, 145, 156, 0.25)',
   scrollbarSliderBackground: 'rgba(139, 145, 156, 0.22)',
   scrollbarSliderHoverBackground: 'rgba(139, 145, 156, 0.38)',
   scrollbarSliderActiveBackground: 'rgba(139, 145, 156, 0.5)',
+  overviewRulerBorder: 'rgba(0, 0, 0, 0)', // else a line down the right edge and along the bottom
   black: '#20232a',
   red: '#e06c75',
   green: '#98c379',
@@ -50,14 +52,57 @@ const THEME = {
   brightWhite: '#f3f4f6',
 };
 
-/** Sessions with an xterm, so a change of the window's opacity reaches all of them. */
+const LIGHT = {
+  background: '#ffffff',
+  foreground: '#24262d',
+  cursor: '#0c7d70',
+  cursorAccent: '#ffffff',
+  selectionBackground: 'rgba(12, 125, 112, 0.2)',
+  selectionInactiveBackground: 'rgba(90, 96, 110, 0.18)',
+  scrollbarSliderBackground: 'rgba(90, 96, 110, 0.22)',
+  scrollbarSliderHoverBackground: 'rgba(90, 96, 110, 0.36)',
+  scrollbarSliderActiveBackground: 'rgba(90, 96, 110, 0.48)',
+  overviewRulerBorder: 'rgba(0, 0, 0, 0)',
+  black: '#24262d',
+  red: '#c22f3b',
+  green: '#1c7c3a',
+  yellow: '#8a6100',
+  blue: '#1b62c4',
+  magenta: '#9333b8',
+  cyan: '#0b7285',
+  white: '#6b6f7a',
+  brightBlack: '#5d616c',
+  brightRed: '#d43c48',
+  brightGreen: '#23934a',
+  brightYellow: '#a37400',
+  brightBlue: '#2b78e0',
+  brightMagenta: '#a84ad0',
+  brightCyan: '#0e8a9f',
+  brightWhite: '#3d404a',
+};
+
+/**
+ * On white, xterm.js darkens what a program draws too light to read, as programs do that expect a dark terminal.
+ * On a dark background programs know what they do: 1 leaves every color as it is.
+ */
+const LIGHT_CONTRAST = 4.5;
+
+/** Sessions with an xterm, so a change of the window's opacity or theme reaches all of them. */
 const live = new Set();
 /** Whether the window is see-through (a backdrop with opacity below 100%). */
 let seeThrough = false;
+let light = false;
 
 /** The terminal theme: without a background of its own when see-through, so the pane's shows. */
 function themeFor(clear) {
-  return clear ? { ...THEME, background: '#16181d00' } : { ...THEME };
+  const colors = light ? LIGHT : DARK;
+  return clear ? { ...colors, background: `${colors.background}00` } : { ...colors };
+}
+
+/** Call when the window is drawn in another theme: 'dark' or 'light'. */
+export function setTerminalTheme(theme) {
+  light = theme === 'light';
+  for (const session of live) session._applyLook();
 }
 
 /**
@@ -67,7 +112,7 @@ function themeFor(clear) {
  */
 export function setSeeThrough(on) {
   seeThrough = Boolean(on);
-  for (const session of live) session._applySeeThrough();
+  for (const session of live) session._applyLook();
 }
 
 // Session states:
@@ -133,6 +178,7 @@ export class TerminalSession {
     this._term = null;
     this._fitAddon = null;
     this._webgl = null;
+    this._webglFailed = false; // it couldn't start, or lost its context: not tried again
     this._mount = null;
     this._exitBar = null;
     this._exitText = null;
@@ -301,15 +347,53 @@ export class TerminalSession {
     if (gen === this._gen && this._isVisible() && mayFocus()) this.focus();
   }
 
-  /** Follow the window's see-through setting (see setSeeThrough). */
-  _applySeeThrough() {
+  /** Follow the window's theme and see-through setting. */
+  _applyLook() {
     const term = this._term;
     if (!term || this._state === 'closed') return;
     try {
       term.options.allowTransparency = seeThrough;
+      term.options.minimumContrastRatio = light ? LIGHT_CONTRAST : 1;
       term.options.theme = themeFor(seeThrough);
     } catch (err) {
-      console.warn('see-through', err);
+      console.warn('look of a terminal', err);
+    }
+    this._chooseRenderer();
+  }
+
+  /**
+   * WebGL, except for dark text on a see-through background: it blends that so thin that dim text is gone.
+   * There xterm.js's own DOM renderer draws, which is slower but right.
+   */
+  _chooseRenderer() {
+    const wanted = !(light && seeThrough) && !this._webglFailed;
+    if (wanted === Boolean(this._webgl)) return;
+    if (!wanted) {
+      this._dropWebgl();
+      return;
+    }
+    try {
+      const webgl = new globalThis.WebglAddon.WebglAddon();
+      webgl.onContextLoss(() => {
+        this._webglFailed = true;
+        if (this._webgl === webgl) this._dropWebgl();
+      });
+      this._term.loadAddon(webgl);
+      this._webgl = webgl;
+    } catch (err) {
+      this._webglFailed = true;
+      console.warn('WebGL renderer unavailable, using the DOM renderer', err);
+    }
+  }
+
+  /** xterm.js goes on with its DOM renderer. */
+  _dropWebgl() {
+    const webgl = this._webgl;
+    this._webgl = null;
+    try {
+      webgl?.dispose();
+    } catch {
+      // already disposed
     }
   }
 
@@ -339,14 +423,7 @@ export class TerminalSession {
     this._domListeners = [];
 
     this._hideExitBar();
-    if (this._webgl) {
-      try {
-        this._webgl.dispose();
-      } catch {
-        // already disposed
-      }
-      this._webgl = null;
-    }
+    this._dropWebgl();
     if (this._term) {
       try {
         this._term.dispose();
@@ -441,6 +518,7 @@ export class TerminalSession {
       scrollback: 10000,
       allowProposedApi: true,
       allowTransparency: seeThrough,
+      minimumContrastRatio: light ? LIGHT_CONTRAST : 1,
       theme: themeFor(seeThrough),
       // OSC 8 hyperlinks: the default handler would open the URL in a browser window. A program's
       // output shouldn't open anything: OutputLinks sets one that asks for a Ctrl+click.
@@ -476,25 +554,7 @@ export class TerminalSession {
 
     term.open(mount);
 
-    try {
-      const webgl = new globalThis.WebglAddon.WebglAddon();
-      this._disposables.push(
-        webgl.onContextLoss(() => {
-          // xterm.js falls back to its DOM renderer.
-          try {
-            webgl.dispose();
-          } catch {
-            // already disposed
-          }
-          if (this._webgl === webgl) this._webgl = null;
-        }),
-      );
-      term.loadAddon(webgl);
-      this._webgl = webgl;
-    } catch (err) {
-      this._webgl = null;
-      console.warn('WebGL renderer unavailable, using the DOM renderer', err);
-    }
+    this._chooseRenderer();
 
     this._disposables.push(
       new OutputLinks({

@@ -76,6 +76,28 @@ const ICONS = {
     ['circle', { cx: 5.5, cy: 8, r: 1.8 }],
     ['circle', { cx: 10.5, cy: 12, r: 1.8 }],
   ],
+  // The jump box's actions and the start screen: a terminal, earlier sessions, a bell, the keys, the workspaces, a theme.
+  terminal: [
+    ['rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ['path', { d: 'M4.3 6 6.5 8l-2.2 2M8.2 10.4h3.3' }],
+  ],
+  history: [
+    ['path', { d: 'M2.6 5.6A5.8 5.8 0 1 1 2.2 8M2.3 2.6v3.1h3.1' }],
+    ['path', { d: 'M8 4.8V8l2.3 1.4' }],
+  ],
+  bell: [['path', { d: 'M8 2a4 4 0 0 0-4 4c0 3.4-1.5 4.8-1.5 4.8h11S12 9.4 12 6a4 4 0 0 0-4-4zM6.7 13.2a1.5 1.5 0 0 0 2.6 0' }]],
+  keyboard: [
+    ['rect', { x: 1, y: 4, width: 14, height: 8.5, rx: 1.5 }],
+    ['path', { d: 'M3.6 6.7h.1M6.2 6.7h.1M8.8 6.7h.1M11.4 6.7h.1M5 9.8h6' }],
+  ],
+  sidebar: [
+    ['rect', { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ['path', { d: 'M5.5 2.5v11' }],
+  ],
+  theme: [
+    ['circle', { cx: 8, cy: 8, r: 5.8 }],
+    ['path', { d: 'M8 2.2v11.6M8 5l3-1.9M8 8l5-3.2M8 11l5.4-3.4' }],
+  ],
   // Search: a magnifying glass.
   search: [
     ['circle', { cx: 7, cy: 7, r: 4.5 }],

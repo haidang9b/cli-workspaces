@@ -34,7 +34,7 @@ const MAX_REMEMBERED = 100; // files
 const SAMPLE = 200; // rows the widths come from
 const MIN_WIDTH = 48;
 const MAX_WIDTH = 340;
-const FONT = '12.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'; // as in tableview.css
+const FONT = '13px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'; // as in tableview.css
 
 const CHANGED = Symbol('the file changed on disk');
 const LOST = 'This cell changed on disk while you were editing it. Enter saves your text, Esc drops it.';
@@ -1273,7 +1273,7 @@ class TableView {
         this.#copy();
       });
     } else {
-      add('Copy', () => this.#copy(), { detail: 'Ctrl+C' });
+      add('Copy', () => this.#copy(), { keys: 'Ctrl+C' });
     }
     if (!locked) {
       if (!head) {

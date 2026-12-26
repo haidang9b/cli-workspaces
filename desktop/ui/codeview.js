@@ -3,9 +3,12 @@
 // no links to follow, nothing fetched (see specs/decisions/vendored-editor.md).
 
 import { el } from './reviewparts.js';
+import { onTheme, theme } from './theme.js';
 
 const BASE = new URL('vendor/monaco/vs', document.baseURI).href;
-const THEME = 'cliws';
+/** Monaco's name for each of the window's themes. One is on show at a time, for every editor. */
+const THEMES = { dark: 'cliws', light: 'cliws-light' };
+const themeName = () => THEMES[theme()];
 const COLORIZE_LIMIT = 100_000; // characters; longer code on a page stays plain
 
 /** Languages Monaco doesn't recognize by the file's name. */
@@ -82,38 +85,67 @@ function setUp(monaco) {
     comments: 'error',
     trailingCommas: 'error',
   });
-  monaco.editor.defineTheme(THEME, {
-    base: 'vs-dark',
+  // The colors of theme.css.
+  defineTheme(monaco, THEMES.dark, 'vs-dark', {
+    clear: '#0f101300',
+    text: '#dcdee3',
+    faint: '#6f737e',
+    accent: '#34c8b6',
+    widget: '#1f2126',
+    border: '#383b43',
+    field: '#131417',
+    line: '#ffffff08',
+    added: '#4abd74',
+    removed: '#f0616d',
+  });
+  defineTheme(monaco, THEMES.light, 'vs', {
+    clear: '#ffffff00',
+    text: '#24262d',
+    faint: '#868a95',
+    accent: '#0c7d70',
+    widget: '#ffffff',
+    border: '#cbcdd5',
+    field: '#ffffff',
+    line: '#14182408',
+    added: '#1aa046',
+    removed: '#dc3241',
+  });
+  monaco.editor.setTheme(themeName());
+  onTheme(() => monaco.editor.setTheme(themeName()));
+}
+
+function defineTheme(monaco, name, base, { clear, text, faint, accent, widget, border, field, line, added, removed }) {
+  monaco.editor.defineTheme(name, {
+    base,
     inherit: true,
     rules: [],
     colors: {
       // Nothing behind the text: the panel's own background shows, also see-through.
-      'editor.background': '#1b1e2400',
-      'editorGutter.background': '#1b1e2400',
-      'minimap.background': '#1b1e2400',
-      'editor.foreground': '#d7dae0',
-      'editorLineNumber.foreground': '#5d636e',
-      'editorLineNumber.activeForeground': '#d7dae0',
-      'editorCursor.foreground': '#2dd4bf',
-      'editor.selectionBackground': '#2dd4bf44',
-      'editor.inactiveSelectionBackground': '#2dd4bf22',
-      'editor.lineHighlightBackground': '#ffffff08',
+      'editor.background': clear,
+      'editorGutter.background': clear,
+      'minimap.background': clear,
+      'editor.foreground': text,
+      'editorLineNumber.foreground': faint,
+      'editorLineNumber.activeForeground': text,
+      'editorCursor.foreground': accent,
+      'editor.selectionBackground': `${accent}44`,
+      'editor.inactiveSelectionBackground': `${accent}22`,
+      'editor.lineHighlightBackground': line,
       'editor.lineHighlightBorder': '#00000000',
-      'editorWidget.background': '#1f2229',
-      'editorWidget.border': '#363c47',
-      'editorHoverWidget.background': '#1f2229',
-      'editorSuggestWidget.background': '#1f2229',
-      'input.background': '#16181d',
-      focusBorder: '#2dd4bf',
+      'editorWidget.background': widget,
+      'editorWidget.border': border,
+      'editorHoverWidget.background': widget,
+      'editorSuggestWidget.background': widget,
+      'input.background': field,
+      focusBorder: accent,
       // As in the review panel.
-      'diffEditor.insertedLineBackground': '#22c55e1c',
-      'diffEditor.insertedTextBackground': '#22c55e40',
-      'diffEditor.removedLineBackground': '#ef44441c',
-      'diffEditor.removedTextBackground': '#ef444440',
-      'quickInput.background': '#1f2229',
+      'diffEditor.insertedLineBackground': `${added}1c`,
+      'diffEditor.insertedTextBackground': `${added}40`,
+      'diffEditor.removedLineBackground': `${removed}1c`,
+      'diffEditor.removedTextBackground': `${removed}40`,
+      'quickInput.background': widget,
     },
   });
-  monaco.editor.setTheme(THEME);
 }
 
 /** The language of a file by its name, or undefined to let Monaco decide. */
@@ -143,7 +175,7 @@ export async function colorize(node, language) {
     const monaco = await loadMonaco();
     const id = languageNamed(monaco, language);
     if (!id || node.textContent !== text) return;
-    await monaco.editor.colorizeElement(node, { theme: THEME, mimeType: id });
+    await monaco.editor.colorizeElement(node, { theme: themeName(), mimeType: id });
     // Monaco draws spaces as no-break spaces, which would end up in what people copy.
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) walker.currentNode.data = walker.currentNode.data.replaceAll('\u00a0', ' ');
@@ -202,7 +234,7 @@ export class CodeView {
   #common() {
     return {
       ...this.#settings(),
-      theme: THEME,
+      theme: themeName(),
       automaticLayout: true,
       contextmenu: false, // ours, see documents.js
       links: false,

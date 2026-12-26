@@ -1,5 +1,5 @@
 /* Markdown pages (markdown.js), diagrams (diagram.js) and notebooks (notebook.js).
-   Theme variables are in style.css. */
+   Theme variables are in theme.css. */
 
 /* ------------------------------------------------------------------- frame */
 
@@ -51,7 +51,7 @@
 /* -------------------------------------------------------------------- text */
 
 .md-body {
-  font-size: 14px;
+  font-size: var(--fs-md);
   line-height: 1.6;
   overflow-wrap: break-word;
   cursor: auto;
@@ -104,17 +104,17 @@
 }
 
 .md-body h4 {
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 
 .md-body :is(h5, h6) {
-  font-size: 13px;
+  font-size: var(--fs-md);
   color: var(--text-dim);
 }
 
 .md-body a[data-href] {
   color: var(--accent);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
@@ -179,8 +179,8 @@
 
 .md-body mark {
   color: inherit;
-  background: rgba(234, 179, 8, 0.3);
-  border-radius: 3px;
+  background: var(--mark);
+  border-radius: var(--radius-sm);
 }
 
 .md-body kbd {
@@ -195,18 +195,18 @@
   padding: 1.5px 5px;
   font-family: var(--font-mono);
   font-size: 0.88em;
-  background: rgba(255, 255, 255, 0.075);
-  border-radius: 4px;
+  background: var(--tint-3);
+  border-radius: var(--radius-sm);
 }
 
 .md-body pre {
   padding: 10px 12px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   line-height: 1.5;
   tab-size: 4;
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--well);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -244,7 +244,7 @@
 
 .md-body th {
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--tint-2);
 }
 
 .md-body caption {
@@ -289,11 +289,11 @@
   gap: 8px;
   max-width: 100%;
   padding: 1px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 20px;
   vertical-align: middle;
   color: var(--text-dim);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--tint-1);
   border: 1px dashed var(--border-hover);
   border-radius: var(--radius-sm);
 }
@@ -340,7 +340,7 @@ a[data-href] .md-missing {
 }
 
 .md-callout.important {
-  --tone: #a78bfa;
+  --tone: var(--violet);
 }
 
 .md-callout.warning {
@@ -353,7 +353,7 @@ a[data-href] .md-missing {
 
 .md-callout-title {
   margin-bottom: 2px;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: color-mix(in srgb, var(--tone) 82%, white);
 }
@@ -365,7 +365,7 @@ a[data-href] .md-missing {
 /* Front matter: there, but not in the way. */
 .md-body .md-front pre {
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   white-space: pre-wrap;
   background: none;
@@ -389,7 +389,7 @@ a[data-href] .md-missing {
 .md-grip .icon-button {
   width: 22px;
   height: 20px;
-  font-size: 13px;
+  font-size: var(--fs-md);
   border-radius: var(--radius-sm);
 }
 
@@ -411,7 +411,7 @@ a[data-href] .md-missing {
   max-height: 62vh;
   padding: 7px 8px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   line-height: 1.5;
   tab-size: 4;
   resize: none;
@@ -430,12 +430,12 @@ a[data-href] .md-missing {
 .md-editor-foot button {
   height: 24px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .md-editor-note {
   flex: 1 1 200px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--warn);
 }
 
@@ -508,7 +508,7 @@ a[data-href] .md-missing {
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   color: var(--text-dim);
   background: none;
   border: 0;
@@ -522,7 +522,7 @@ a[data-href] .md-missing {
 
 .md-contents-none {
   margin: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -570,14 +570,14 @@ a[data-href] .md-missing {
   flex: none;
   min-width: 72px;
   padding: 0 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   text-align: center;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
 
 .md-find.none .md-find-count {
-  color: #fca5a5;
+  color: var(--bad-ink);
 }
 
 .md-find svg {
@@ -594,11 +594,11 @@ a[data-href] .md-missing {
 }
 
 ::highlight(md-find) {
-  background-color: rgba(245, 158, 11, 0.32);
+  background-color: var(--mark);
 }
 
 ::highlight(md-find-current) {
-  color: #1b1206;
+  color: var(--on-attention);
   background-color: var(--accent-2);
 }
 
@@ -611,7 +611,7 @@ a[data-href] .md-missing {
 .md-diagram-wait {
   padding: 40px 12px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -623,15 +623,15 @@ a[data-href] .md-missing {
 .diagram-error {
   padding: 8px 12px 10px;
   text-align: left;
-  font-size: 12.5px;
-  background: rgba(239, 68, 68, 0.07);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  font-size: var(--fs-md);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   border-radius: var(--radius);
 }
 
 .diagram-error-title {
   font-weight: 600;
-  color: #fca5a5;
+  color: var(--bad-ink);
 }
 
 .diagram-error pre {
@@ -639,7 +639,7 @@ a[data-href] .md-missing {
   padding: 0;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
   background: none;
   border: 0;
@@ -649,13 +649,13 @@ a[data-href] .md-missing {
 }
 
 .diagram-error-text {
-  color: #fca5a5;
+  color: var(--bad-ink);
 }
 
 .diagram-error pre.diagram-error-source {
   padding-top: 8px;
   color: var(--text-dim);
-  border-top: 1px solid rgba(239, 68, 68, 0.25);
+  border-top: 1px solid var(--bad-line);
 }
 
 /* A .mmd file. */
@@ -723,7 +723,7 @@ a[data-href] .md-missing {
   padding: 10px 8px 0 0;
   text-align: right;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 19px;
   white-space: pre;
   color: var(--text-faint);
@@ -734,7 +734,7 @@ a[data-href] .md-missing {
 .nb-cell pre {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   line-height: 1.5;
   tab-size: 4;
 }
@@ -743,7 +743,7 @@ a[data-href] .md-missing {
   min-height: 40px;
   padding: 10px 12px;
   overflow-x: auto;
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--well);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -767,30 +767,30 @@ a[data-href] .md-missing {
 
 .nb-text {
   overflow-x: auto;
-  color: #b9bec8;
+  color: var(--text-2);
 }
 
 .nb-text.stderr {
   padding: 6px 10px;
-  color: #f0c9a4;
-  background: rgba(245, 158, 11, 0.08);
+  color: var(--warn-ink);
+  background: var(--attention-soft);
   border-radius: var(--radius-sm);
 }
 
 .nb-error {
   padding: 8px 12px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   border-radius: var(--radius);
 }
 
 .nb-error-title {
   margin-bottom: 4px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   overflow-wrap: anywhere;
-  color: #fca5a5;
+  color: var(--bad-ink);
 }
 
 .nb-picture {
@@ -803,12 +803,12 @@ a[data-href] .md-missing {
 }
 
 .nb-rich .md-body {
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 
 .nb-rich :is(th, td) {
   padding: 3px 9px;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
   font-variant-numeric: tabular-nums;
 }
 
@@ -829,7 +829,7 @@ a[data-href] .md-missing {
 }
 
 .nb-note {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -844,7 +844,7 @@ a[data-href] .md-missing {
 
   .nb-number {
     padding-right: 5px;
-    font-size: 10px;
+    font-size: var(--fs-xs);
   }
 
   .nb-cell.markdown {

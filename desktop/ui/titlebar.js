@@ -1,6 +1,6 @@
 // The window's own title bar (the native one is turned off in tauri.conf.json),
-// styled like VS Code's: icon and name on the left, what you're looking at in
-// the middle, a sidebar toggle, and minimize / maximize / close on the right.
+// styled like VS Code's: icon, name and the sidebar toggle on the left, where you are in
+// the middle (a button that opens the jump box; app.js), and minimize / maximize / close on the right.
 // Dragging the empty parts moves the window and double-clicking maximizes it
 // (Tauri's data-tauri-drag-region). Close goes through the normal close
 // request, so CLI Workspaces still asks before ending running sessions.
@@ -54,15 +54,18 @@ let nativeTitle = null;
 let nativeTimer = 0;
 let nativeAt = 0;
 
+const NOWHERE = 'Go to a tab, workspace or file';
+
 /**
- * Show what the user is looking at, e.g. "api: claude — D:\code\api", in the
- * title bar and as the window title (taskbar, Alt+Tab).
+ * Say what the user is looking at: `text`, such as "api: claude — D:\code\api", as the window title (taskbar,
+ * Alt+Tab), and `place`, such as "api — D:\code\api", in the title bar. Both '' without a tab.
  */
-export function setContextTitle(text) {
+export function setContextTitle(text, place) {
+  const shown = place || NOWHERE;
+  if ($('titlebar-title').textContent !== shown) $('titlebar-title').textContent = shown;
+  setTip($('command-center'), [text, 'Go to a tab, workspace or file, or run an action (Ctrl+Shift+P)'].filter(Boolean).join('\n'));
   if (text === shownTitle) return;
   shownTitle = text;
-  $('titlebar-title').textContent = text;
-  setTip($('titlebar-title'), text);
   if (nativeTimer) return; // the pending update will pick up the latest text
   const wait = Math.max(0, nativeAt + NATIVE_TITLE_MS - Date.now());
   nativeTimer = setTimeout(syncNativeTitle, wait);

@@ -661,8 +661,8 @@ export function createFiles({ api, host, fontSize }) {
       { label: 'New file…', value: 'file' },
       { label: 'New folder…', value: 'dir' },
       dir && { label: 'Find in this folder…', value: 'find' },
-      row && { label: 'Rename…', detail: 'F2', value: 'rename', separatorBefore: true },
-      row && { label: 'Delete…', detail: 'Del', value: 'delete' },
+      row && { label: 'Rename…', keys: 'F2', value: 'rename', separatorBefore: true },
+      row && { label: 'Delete…', keys: 'Del', danger: true, value: 'delete' },
       mark?.unstaged && { label: 'Stage', value: 'stage', separatorBefore: true },
       mark?.staged && { label: 'Unstage', value: 'unstage', separatorBefore: !mark.unstaged },
       mark?.unstaged && mark.mark !== 'conflicted' && {

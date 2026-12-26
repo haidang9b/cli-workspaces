@@ -21,6 +21,7 @@ mod taskbar;
 mod web;
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -59,6 +60,10 @@ fn main() {
         .unwrap_or_else(|| paths.home.clone());
     paths.cwd.clone_from(&start_dir);
 
+    let look = api::Look {
+        backdrop: api::saved_backdrop(&paths),
+        light: false, // the page says so if it is
+    };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Desktop {
@@ -67,6 +72,7 @@ fn main() {
             start_dir,
             quitting: AtomicBool::new(false),
             unsaved: AtomicUsize::new(0),
+            look: Mutex::new(look),
         })
         .manage(saved::Listed::default())
         .manage(sync::Shown::default())
@@ -84,6 +90,7 @@ fn main() {
             api::remember_tabs,
             api::returning_tabs,
             api::preview_backdrop,
+            api::window_theme,
             api::save_appearance,
             api::show_waiting,
             api::pick_folder,
@@ -172,13 +179,12 @@ fn main() {
             web::web_address,
             web::open_web_address,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             // The saved backdrop (Mica, Acrylic) shows through the page's background.
-            if let Some(window) = app.get_webview_window("main") {
-                let backdrop = api::saved_backdrop(&app.state::<Desktop>().paths);
-                if let Err(err) = api::apply_backdrop(&window, backdrop) {
-                    tracing::warn!(%err, "couldn't set the window backdrop");
-                }
+            if let Some(window) = app.get_webview_window("main")
+                && let Err(err) = look.show(&window)
+            {
+                tracing::warn!(%err, "couldn't set the window backdrop");
             }
             let handle = app.handle().clone();
             thread::Builder::new()

@@ -9,11 +9,13 @@
 //   are untrusted text: they go into the DOM through textContent only.
 // - No network, no secrets, no inline handlers (CSP).
 
+import { ACTIONS, action, actionFor, keyCaps } from './actions.js';
 import { api } from './api.js';
 import { createAttention, nextWaiting } from './attention.js';
 import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
 import { askFocus } from './focus.js';
-import { TerminalSession, setSeeThrough } from './terminals.js';
+import { TerminalSession, setSeeThrough, setTerminalTheme } from './terminals.js';
+import { onTheme, setTheme, theme, themeChoice } from './theme.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';
 import { icon } from './icons.js';
 import { createJump } from './jump.js';
@@ -23,6 +25,9 @@ import { createLastTabs } from './lasttabs.js';
 import { choiceDialog } from './prompts.js';
 import { pickSavedSession } from './resume.js';
 import { configSyncDialog } from './sync.js';
+import { shortcutsDialog } from './shortcuts.js';
+import { initSidebarWidth } from './sidebarwidth.js';
+import { createStartScreen } from './startscreen.js';
 import { initTooltips, setTip } from './tooltip.js';
 import { showWebAddress } from './webaddress.js';
 
@@ -40,6 +45,7 @@ const STORAGE = {
 const RECENT_SHOWN = 5; // recently opened folders listed in the sidebar
 
 const MESSAGE_MS = 6000; // how long a status message stays
+const PROBLEM_MS = 12000; // and one about something that went wrong
 const BADGE_MS = 500; // tab badges and "seen" marking
 const GIT_POLL_MS = 3000; // git status in the corner
 const OVERVIEW_MS = 30000; // workspaces, tools, profiles
@@ -51,29 +57,16 @@ const LEFT_SEEN_MS = 500; // after the user leaves the window: a program may dra
 
 const TONES = new Set(['good', 'warn', 'bad', 'info']);
 
-/** Status bar hints: each entry is one or more key combos and what they do. */
-const HINTS = [
-  { combos: [['Ctrl', 'Shift', 'T']], text: 'new session' },
-  { combos: [['Ctrl', 'Tab']], text: 'next tab' },
-  { combos: [['Ctrl', 'Shift', 'W']], text: 'close' },
-  { combos: [['Ctrl', 'Shift', 'N']], text: 'new workspace' },
-  { combos: [['Ctrl', 'Shift', 'O']], text: 'open folder' },
-  { combos: [['Ctrl', 'Shift', 'L']], text: 'layout' },
-  { combos: [['Ctrl', 'Shift', 'G']], text: 'review' },
-  { combos: [['Ctrl', '='], ['Ctrl', '-']], text: 'text size' },
-];
-
 /** Tab badge per TerminalSession activity (plus 'exited'). */
 const BADGES = {
   seen: { className: '', text: '', title: '' },
-  busy: { className: 'busy', text: '…', title: 'Working' },
+  busy: { className: 'busy', text: '○', title: 'Working' },
   waiting: { className: 'waiting', text: '●', title: 'Waiting for you' },
   exited: { className: 'exited', text: '✕', title: 'Exited' },
 };
 
 const NO_WORKSPACES_TEXT =
-  'No workspaces yet. Click "+ New workspace" (Ctrl+Shift+N) to save a folder you work in, ' +
-  'or press Ctrl+Shift+O to open any folder without saving it.';
+  'No workspaces yet. Make one for a folder you work in, or open any folder without saving it.';
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', 'number', 'password']);
 
@@ -110,8 +103,12 @@ const dom = {
   terminalHost: byId('terminal-host'),
   welcome: byId('welcome'),
   welcomeText: byId('welcome-text'),
+  statusSessions: byId('status-sessions'),
+  statusWaiting: byId('status-waiting'),
   statusLeft: byId('status-left'),
   statusRight: byId('status-right'),
+  showShortcuts: byId('show-shortcuts'),
+  commandCenter: byId('command-center'),
 };
 
 const WELCOME_TEXT = dom.welcomeText.textContent;
@@ -138,8 +135,12 @@ const state = {
 
   /** Name of the selected workspace in the sidebar, or null. */
   selected: null,
-  /** Path of the selected folder in the sidebar, or null. Only one of the two is set. */
+  /** Path of the selected folder in the sidebar, or null. */
   selectedFolder: null,
+  /** The selected open tab in the sidebar (its tabId), or null. Only one of the three is set. */
+  selectedSession: null,
+  /** The rows of the open tabs in the sidebar: tabId -> its <li>. */
+  sessionRows: new Map(),
   /** Folders shown closed in the sidebar (paths). */
   collapsed: loadCollapsed(),
   /** The sidebar search as typed, and its words folded for matching (see matching.js); no words: no search. */
@@ -231,6 +232,8 @@ const jump = createJump({
       return openLaunchMenu(workspaceTarget(ws), null);
     },
     openRecent: (dir) => openRecent(dir, null),
+    actions: () => ACTIONS.filter((one) => !one.hidden && (one.needs !== 'tab' || activeTab())),
+    runAction: (id) => runAction(id),
     findFiles: (dir, text) => api.fileFind(dir, text),
     openFile: (dir, path) => review.openFile(dir, path),
     dismissed() {
@@ -238,6 +241,17 @@ const jump = createJump({
       if (document.activeElement === document.body) focusTerminal();
     },
   },
+});
+
+/** The start screen's workspaces and actions (startscreen.js). */
+const drawStartScreen = createStartScreen({
+  root: byId('welcome-columns'),
+  run: (id) => run(() => runAction(id)),
+  open: (name, node) =>
+    run(() => {
+      const ws = findWorkspace(name);
+      if (ws) return openLaunchMenu(workspaceTarget(ws), node);
+    }),
 });
 
 /** The taskbar button: how many tabs are waiting, also while the user is in another program. */
@@ -518,8 +532,11 @@ function folderMissing(target) {
 // ---------------------------------------------------------------------------
 // Menus
 
-function menuItem({ label, value, detail, disabled, icon, separatorBefore }) {
+function menuItem({ label, value, detail, keys, disabled, danger, icon, separatorBefore, heading }) {
   const item = { label, value };
+  if (keys) item.keys = keys;
+  if (danger) item.danger = true;
+  if (heading) item.heading = heading;
   if (detail) item.detail = detail;
   if (disabled) item.disabled = true;
   if (icon) item.icon = icon;
@@ -607,10 +624,23 @@ async function openLaunchMenu(target, anchor) {
   return true;
 }
 
-/** "+" in the tab bar: a folder (picked or a workspace), then the Open menu. */
+/**
+ * "+" in the tab bar: what to run right here, where the user is, in one step. Or somewhere else, a workspace or a
+ * folder, and then its Open menu.
+ */
 async function newSessionMenu(anchor) {
   const overview = await ensureOverview();
-  const items = [menuItem({ label: 'Choose a folder…', value: { pick: true }, detail: 'Ctrl+Shift+O' }), resumeItem()];
+  const here = hereTarget(overview);
+  const ws = here.workspace ? findWorkspace(here.workspace) : null;
+  const items =
+    ws?.exists === false
+      ? [resumeItem()]
+      : launchItems(overview, ws)
+          .filter((item) => !item.disabled) // what isn't installed only makes this list longer
+          .map((item) => ({ ...item, value: item.value === RESUME ? RESUME : { here: item.value } }));
+  items.push(
+    menuItem({ label: 'Choose a folder…', value: { pick: true }, keys: action('open-folder').keys, heading: 'Somewhere else', separatorBefore: true }),
+  );
   overview.recentDirs.slice(0, RECENT_SHOWN).forEach((recent, index) => {
     items.push(
       menuItem({
@@ -633,10 +663,14 @@ async function newSessionMenu(anchor) {
       }),
     );
   });
-  const choice = await showMenu({ anchor, title: 'New session', subtitle: 'Where should it start?', items });
+  const choice = await showMenu({ anchor, title: `New session in ${here.name}`, subtitle: here.dir, items });
   if (!choice) return;
   if (choice === RESUME) {
-    await resumeSaved(hereTarget(overview));
+    await resumeSaved(here);
+    return;
+  }
+  if (choice.here) {
+    await openTab(here, choice.here);
     return;
   }
 
@@ -685,9 +719,9 @@ async function manageWorkspace(name, anchor) {
     title: ws.name,
     subtitle: ws.dir,
     items: [
-      menuItem({ label: 'Open…', value: 'open', detail: 'Enter' }),
-      menuItem({ label: 'Edit…', value: 'edit', detail: 'F2' }),
-      menuItem({ label: 'Remove…', value: 'remove', detail: 'Del', separatorBefore: true }),
+      menuItem({ label: 'Open…', value: 'open', keys: 'Enter' }),
+      menuItem({ label: 'Edit…', value: 'edit', keys: 'F2' }),
+      menuItem({ label: 'Remove…', value: 'remove', keys: 'Del', danger: true, separatorBefore: true }),
     ],
   });
   if (choice === 'open') {
@@ -883,8 +917,8 @@ async function manageFolder(path, anchor) {
       menuItem({ label: 'New workspace here…', value: 'new-workspace' }),
       menuItem({ label: 'New folder inside…', value: 'new-folder' }),
       menuItem({ label: open ? 'Collapse' : 'Expand', value: 'toggle', detail: open ? '←' : '→', separatorBefore: true }),
-      menuItem({ label: 'Edit…', value: 'edit', detail: 'F2' }),
-      menuItem({ label: 'Remove…', value: 'remove', detail: 'Del', separatorBefore: true }),
+      menuItem({ label: 'Edit…', value: 'edit', keys: 'F2' }),
+      menuItem({ label: 'Remove…', value: 'remove', keys: 'Del', danger: true, separatorBefore: true }),
     ],
   });
   if (choice === 'new-workspace') await newWorkspace({ folder: path });
@@ -1036,6 +1070,7 @@ function renderRecent() {
   if (key === state.recentKey) return;
   state.recentKey = key;
   dom.recentList.replaceChildren(...recent.map(recentItem));
+  placeSessionRows();
 }
 
 function toggleRecent() {
@@ -1066,6 +1101,7 @@ async function manageRecent(dir, anchor) {
 }
 
 function onRecentClick(event) {
+  if (onSessionRowClick(event)) return;
   const item = event.target.closest('.recent-item');
   if (!item) return;
   const dir = item.dataset.dir;
@@ -1085,11 +1121,15 @@ async function openRecent(dir, anchor) {
 }
 
 function onRecentKeyDown(event) {
-  const item = event.target.closest('.recent-item');
+  const item = event.target.closest('.recent-item, .session-item');
   if (!item || event.ctrlKey || event.altKey || event.metaKey) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     item.click();
+  } else if (event.key === 'Delete' && item.dataset.kind === 'session') {
+    event.preventDefault();
+    const tab = tabFor(item);
+    if (tab) run(() => closeTab(tab));
   } else if (event.key === 'Delete') {
     event.preventDefault();
     run(async () => {
@@ -1104,6 +1144,7 @@ function onRecentKeyDown(event) {
 }
 
 function onRecentContextMenu(event) {
+  if (onSessionRowMenu(event)) return;
   const item = event.target.closest('.recent-item');
   if (!item) return;
   event.preventDefault();
@@ -1129,6 +1170,7 @@ async function openSettings() {
   const overview = await ensureOverview();
   const saved = overview.appearance ?? {};
   const savedBackdrop = saved.backdrop ?? 'none';
+  const savedTheme = themeChoice();
   let previewed = savedBackdrop;
   state.previewing = true;
   let ok = false;
@@ -1137,7 +1179,9 @@ async function openSettings() {
     ok = await settingsDialog({
       overview,
       flash: state.flashTaskbar,
-      preview: ({ backdrop, opacity }) => {
+      theme: savedTheme,
+      preview: ({ backdrop, opacity, theme: choice }) => {
+        setTheme(choice);
         applyAppearance({ backdrop, opacity });
         if (backdrop !== previewed) {
           previewed = backdrop;
@@ -1158,9 +1202,10 @@ async function openSettings() {
         });
         return editShared;
       },
-      save: async ({ flash, ...appearance }) => {
+      save: async ({ flash, theme: choice, ...appearance }) => {
         await api.saveAppearance(appearance);
-        // Only this window needs to know, so it isn't in config.toml.
+        // Only this window needs to know these two, so they aren't in config.toml.
+        setTheme(choice, { remember: true });
         state.flashTaskbar = flash;
         writeStorage(STORAGE.flashTaskbar, String(flash));
       },
@@ -1169,6 +1214,7 @@ async function openSettings() {
     state.previewing = false;
   }
   if (!ok) {
+    setTheme(savedTheme);
     applyAppearance(saved);
     if (previewed !== savedBackdrop) {
       api.previewBackdrop(savedBackdrop).catch((err) => console.warn('backdrop', err));
@@ -1179,6 +1225,13 @@ async function openSettings() {
   }
   // Not after Cancel, when the settings couldn't be saved first.
   if (editShared === 'close' || (editShared === 'save' && ok)) await editSharedFiles();
+}
+
+/** The theme is in another module; what isn't drawn by the style sheets follows it here. */
+function followTheme() {
+  setTerminalTheme(theme());
+  // Mica and Acrylic have a dark and a light look of their own.
+  api.windowTheme(theme() === 'light').catch((err) => console.warn('theme', err));
 }
 
 /** The shared files of config sync in Files: in the tab that is open in their folder, or in a new one. */
@@ -1488,8 +1541,104 @@ function renderSidebar() {
     }
   }
   dom.workspaceList.replaceChildren(...items);
+  placeSessionRows();
   updateSelection();
   paintSidebarBadges(clock());
+}
+
+// The open tabs, each as a row under its workspace (or under its recent folder): what runs there and how it stands,
+// one click away. Not while searching: that list is what the search found.
+
+function sessionRow(tab) {
+  const row = el('li', 'session-item');
+  row.id = `session-item-${tab.tabId}`;
+  row.dataset.kind = 'session';
+  row.dataset.id = String(tab.tabId);
+  row.setAttribute('role', 'treeitem');
+  row.setAttribute('aria-selected', 'false');
+  const panes = el('span', 'session-panes');
+  const close = el('button', 'session-close icon-button', '×');
+  close.type = 'button';
+  close.tabIndex = -1;
+  close.title = 'Close';
+  row.append(el('span', 'tab-badge'), el('span', 'session-name'), panes, close);
+  return row;
+}
+
+/** The open tabs that belong under a sidebar row. */
+function tabsUnder(row) {
+  const { kind, name, dir } = row.dataset;
+  if (kind === 'workspace') return state.tabs.filter((tab) => tab.target.workspace === name);
+  if (dir) return state.tabs.filter((tab) => !tab.target.workspace && samePath(tab.target.dir) === samePath(dir));
+  return [];
+}
+
+/** Puts the rows of the open tabs where they belong. A row that stays isn't replaced, so no click gets lost. */
+function placeSessionRows() {
+  const open = new Set(state.tabs.map((tab) => tab.tabId));
+  for (const id of state.sessionRows.keys()) if (!open.has(id)) state.sessionRows.delete(id);
+  for (const list of [dom.workspaceList, dom.recentList]) {
+    const rows = [];
+    for (const row of list.children) {
+      if (row.dataset.kind === 'session') continue;
+      rows.push(row);
+      if (searching()) continue;
+      const depth = Number(row.style.getPropertyValue('--depth')) || 0;
+      for (const tab of tabsUnder(row)) {
+        const session = state.sessionRows.get(tab.tabId) ?? sessionRow(tab);
+        state.sessionRows.set(tab.tabId, session);
+        session.dataset.workspace = tab.target.workspace ?? '';
+        session.style.setProperty('--depth', String(depth));
+        session.setAttribute('aria-level', String(depth + 2));
+        if (tab.target.hex) session.style.setProperty('--ws-color', tab.target.hex);
+        else session.style.removeProperty('--ws-color');
+        if (list === dom.recentList) session.tabIndex = 0;
+        else session.removeAttribute('tabindex');
+        rows.push(session);
+        paintSessionRow(tab);
+      }
+    }
+    const stays = new Set(rows);
+    for (const node of [...list.children]) if (!stays.has(node)) node.remove();
+    rows.forEach((node, at) => {
+      if (list.children[at] !== node) list.insertBefore(node, list.children[at] ?? null);
+    });
+  }
+}
+
+/** The row's text, tooltip and whether its tab is the one in front, in place. */
+function paintSessionRow(tab) {
+  const row = state.sessionRows.get(tab.tabId);
+  if (!row) return;
+  const pane = tab.panes[tab.focus] ?? tab.panes[0];
+  setText(row.querySelector('.session-name'), tab.name || (pane ? paneText(pane) : 'empty'));
+  setText(row.querySelector('.session-panes'), tab.panes.length > 1 ? `${tab.panes.length} panes` : '');
+  setTip(row, tabTooltip(tab).replace(/\nDouble-click to rename$/, ''));
+  if (tab === activeTab()) row.setAttribute('aria-current', 'true');
+  else row.removeAttribute('aria-current');
+}
+
+/** A click on an open tab's row goes to it; its × closes it. True when that's what was clicked. */
+function onSessionRowClick(event) {
+  const row = event.target.closest('.session-item');
+  if (!row) return false;
+  cancelPendingMenu();
+  const tab = tabFor(row);
+  if (tab && event.target.closest('.session-close')) run(() => closeTab(tab));
+  else if (tab) {
+    selectSession(tab.tabId); // where the arrow keys go on from
+    activateTab(state.tabs.indexOf(tab));
+  }
+  return true;
+}
+
+function onSessionRowMenu(event) {
+  const row = event.target.closest('.session-item');
+  if (!row) return false;
+  event.preventDefault();
+  const tab = tabFor(row);
+  if (tab) run(() => tabMenu(tab, { x: event.clientX, y: event.clientY }));
+  return true;
 }
 
 /** Only the "used" times changed: update them without rebuilding the list. */
@@ -1518,6 +1667,7 @@ function folderItemByPath(path) {
 }
 
 function isSelectedItem(item) {
+  if (item.dataset.kind === 'session') return item.dataset.id === String(state.selectedSession);
   return item.dataset.kind === 'folder'
     ? item.dataset.folder === state.selectedFolder
     : item.dataset.name === state.selected;
@@ -1549,6 +1699,7 @@ function selectWorkspace(name, { scroll = false } = {}) {
   const changed = state.selected !== name;
   state.selected = name;
   state.selectedFolder = null;
+  state.selectedSession = null;
   updateSelection({ scroll });
   if (changed && !activeTab()) refreshGit();
 }
@@ -1557,13 +1708,22 @@ function selectFolder(path, { scroll = false } = {}) {
   const changed = state.selected !== null;
   state.selectedFolder = path;
   state.selected = null;
+  state.selectedSession = null;
   updateSelection({ scroll });
   if (changed && !activeTab()) refreshGit();
+}
+
+function selectSession(id, { scroll = false } = {}) {
+  state.selectedSession = id;
+  state.selected = null;
+  state.selectedFolder = null;
+  updateSelection({ scroll });
 }
 
 /** Select a sidebar item, whatever it is. */
 function selectItem(item, options) {
   if (item.dataset.kind === 'folder') selectFolder(item.dataset.folder, options);
+  else if (item.dataset.kind === 'session') selectSession(Number(item.dataset.id), options);
   else selectWorkspace(item.dataset.name, options);
 }
 
@@ -1573,6 +1733,7 @@ function cancelPendingMenu() {
 }
 
 function onWorkspaceClick(event) {
+  if (onSessionRowClick(event)) return;
   const folderRow = event.target.closest('.folder-item');
   if (folderRow && dom.workspaceList.contains(folderRow)) {
     const path = folderRow.dataset.folder;
@@ -1613,6 +1774,11 @@ function onWorkspaceClick(event) {
 }
 
 function onWorkspaceMouseDown(event) {
+  // Closing a tab or going to one from its row: the keyboard isn't meant for the list.
+  if (event.target.closest('.session-item')) {
+    event.preventDefault();
+    return;
+  }
   // The ⋯ button shouldn't take focus; keep it on the list for ↑/↓/F2/Delete.
   if (event.target.closest('.ws-more')) {
     event.preventDefault();
@@ -1623,6 +1789,7 @@ function onWorkspaceMouseDown(event) {
 function onWorkspaceContextMenu(event) {
   event.preventDefault();
   cancelPendingMenu();
+  if (onSessionRowMenu(event)) return;
   const folderRow = event.target.closest('.folder-item');
   if (folderRow && dom.workspaceList.contains(folderRow)) {
     const path = folderRow.dataset.folder;
@@ -1638,9 +1805,9 @@ function onWorkspaceContextMenu(event) {
         anchor: at,
         title: 'Workspaces',
         items: [
-          menuItem({ label: 'New workspace…', value: 'workspace', detail: 'Ctrl+Shift+N' }),
+          menuItem({ label: 'New workspace…', value: 'workspace', keys: action('new-workspace').keys }),
           menuItem({ label: 'New folder…', value: 'folder' }),
-          menuItem({ label: 'Open a folder…', value: 'open', detail: 'Ctrl+Shift+O', separatorBefore: true }),
+          menuItem({ label: 'Open a folder…', value: 'open', keys: action('open-folder').keys, separatorBefore: true }),
         ],
       });
       if (choice === 'workspace') await newWorkspace({ folder: null });
@@ -1657,6 +1824,12 @@ function onWorkspaceContextMenu(event) {
     return;
   }
   // Menu key or Shift+F10 on the list: the selected item.
+  if (state.selectedSession !== null) {
+    const row = selectedListItem();
+    const tab = row ? tabFor(row) : null;
+    if (tab) run(() => tabMenu(tab, row));
+    return;
+  }
   if (state.selectedFolder !== null) {
     const path = state.selectedFolder;
     const row = folderItemByPath(path);
@@ -1682,6 +1855,7 @@ function onWorkspaceKeyDown(event) {
   const select = (i) => selectItem(items[i], { scroll: true });
   const depthOf = (item) => Number(item.style.getPropertyValue('--depth')) || 0;
   const isFolder = current?.dataset.kind === 'folder';
+  const session = current?.dataset.kind === 'session' ? tabFor(current) : null;
 
   switch (event.key) {
     case 'ArrowDown':
@@ -1697,12 +1871,20 @@ function onWorkspaceKeyDown(event) {
       select(last);
       break;
     case 'ArrowRight':
+      if (current?.dataset.kind === 'workspace' && items[index + 1]?.dataset.kind === 'session') {
+        select(index + 1);
+        break;
+      }
       if (!isFolder) return;
       if (isCollapsed(current.dataset.folder)) toggleFolder(current.dataset.folder, true);
       else if (items[index + 1] && depthOf(items[index + 1]) > depthOf(current)) select(index + 1);
       break;
     case 'ArrowLeft': {
       if (!current) return;
+      if (session) {
+        selectWorkspace(current.dataset.workspace, { scroll: true });
+        break;
+      }
       if (isFolder && !isCollapsed(current.dataset.folder)) {
         toggleFolder(current.dataset.folder, false);
         break;
@@ -1715,7 +1897,9 @@ function onWorkspaceKeyDown(event) {
     case 'Enter':
     case ' ':
       if (!current) return;
-      if (isFolder) {
+      if (session) {
+        activateTab(state.tabs.indexOf(session));
+      } else if (isFolder) {
         toggleFolder(current.dataset.folder);
       } else if (event.key === 'Enter') {
         cancelPendingMenu();
@@ -1727,12 +1911,16 @@ function onWorkspaceKeyDown(event) {
       break;
     case 'F2':
       if (!current) return;
-      if (isFolder) run(() => editFolder(current.dataset.folder));
+      if (session) {
+        activateTab(state.tabs.indexOf(session));
+        startRename('tab', session);
+      } else if (isFolder) run(() => editFolder(current.dataset.folder));
       else run(() => editWorkspace(current.dataset.name));
       break;
     case 'Delete':
       if (!current) return;
-      if (isFolder) run(() => removeFolder(current.dataset.folder));
+      if (session) run(() => closeTab(session));
+      else if (isFolder) run(() => removeFolder(current.dataset.folder));
       else run(() => removeWorkspace(current.dataset.name));
       break;
     default:
@@ -1761,15 +1949,16 @@ function dropTarget(event) {
   const drag = state.drag;
   if (!drag) return null;
   const folderRow = event.target.closest?.('.folder-item');
-  const wsRow = event.target.closest?.('.workspace-item');
+  // An open tab's row counts as its workspace.
+  const wsName = event.target.closest?.('.workspace-item')?.dataset.name ?? event.target.closest?.('.session-item')?.dataset.workspace;
   let folder = null;
   let mark = dom.workspaceList;
   if (folderRow) {
     folder = folderRow.dataset.folder;
     mark = folderRow;
-  } else if (wsRow) {
+  } else if (wsName) {
     // Onto a workspace: next to it, in its folder.
-    folder = findWorkspace(wsRow.dataset.name)?.folder ?? null;
+    folder = findWorkspace(wsName)?.folder ?? null;
     mark = folder ? (folderItemByPath(folder) ?? dom.workspaceList) : dom.workspaceList;
   }
   if (drag.kind === 'workspace') {
@@ -1939,6 +2128,7 @@ function buildLayout(tab) {
   });
   const multi = tab.panes.length > 1;
   tab.view.classList.toggle('multi', multi);
+  paintHost();
   for (const pane of tab.panes) {
     quietly(() => pane.session?.setCloseLabel(multi ? 'Close pane' : 'Close tab'));
     paintPaneHeader(pane);
@@ -2134,6 +2324,11 @@ function paintPaneHeader(pane) {
 /** Sets a node's text only when it changed (titles can change many times a second). */
 function setText(node, text) {
   if (node && node.textContent !== text) node.textContent = text;
+}
+
+/** Around a split tab there is no card: each of its panes is one. */
+function paintHost() {
+  dom.terminalHost.classList.toggle('split', (activeTab()?.panes.length ?? 0) > 1);
 }
 
 function paintPaneFocus(tab) {
@@ -2602,7 +2797,10 @@ function tabElement(tab, active) {
   }
   const renaming = state.renaming?.target === tab ? state.renaming.input : null;
   element.classList.toggle('renaming', Boolean(renaming));
-  element.append(renaming ?? el('span', 'tab-title', tabTitle(tab)), el('span', 'tab-badge'));
+  const title = el('span', 'tab-title');
+  title.append(el('span', 'tab-place'), el('span', 'tab-what'));
+  paintTitle(title, tab);
+  element.append(el('span', 'tab-badge'), renaming ?? title);
 
   const close = el('button', 'tab-close icon-button', '×');
   close.type = 'button';
@@ -2612,15 +2810,26 @@ function tabElement(tab, active) {
   return element;
 }
 
-/** "api: ✳ Fix the login test — D:\code\api"; a renamed tab adds what its program says. */
+/** The tab's name in its two parts: where, which gives way first when it's tight, and what runs there. */
+function paintTitle(node, tab) {
+  const place = tab.name ? '' : `${tab.target.name}: `;
+  setText(node.querySelector('.tab-place'), place);
+  setText(node.querySelector('.tab-what'), tabTitle(tab).slice(place.length));
+}
+
+/**
+ * The window's name, "api: ✳ Fix the login test — D:\code\api" (a renamed tab adds what its program says), and in
+ * the title bar only where that is: the tab says the rest, and a title that changes all the time is no place to look.
+ */
 function renderContextTitle() {
   const current = activeTab();
   if (!current) {
-    setContextTitle('');
+    setContextTitle('', '');
     return;
   }
   const parts = [tabTitle(current), hiddenProgramTitle(current), current.target.dir];
-  setContextTitle(parts.filter(Boolean).join(' — '));
+  const { name, dir } = current.target;
+  setContextTitle(parts.filter(Boolean).join(' — '), `${name} — ${dir}`);
 }
 
 function renderTabs() {
@@ -2641,12 +2850,20 @@ function renderTabs() {
     if (tab.target.hex) tab.view.style.setProperty('--ws-color', tab.target.hex);
     else tab.view.style.removeProperty('--ws-color');
   }
+  paintHost();
+  placeSessionRows();
+  updateSelection();
   updateBadges();
   renderContextTitle();
+  showActiveTab();
+  lastTabs.changed(); // whatever is remembered of a tab, changing it ends up here
+}
+
+/** Bring the active tab into view among the others. */
+function showActiveTab() {
   const active = activeTab();
   const element = active ? tabElementFor(active) : null;
   if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  lastTabs.changed(); // whatever is remembered of a tab, changing it ends up here
 }
 
 function paneActivity(pane, time) {
@@ -2707,8 +2924,14 @@ function paintSidebarBadges(time) {
   const waitsIn = (folder) => workspaces.some((ws) => `${ws.folder ?? ''}/`.startsWith(`${folder}/`));
   for (const item of dom.workspaceList.children) {
     const { kind, name, folder } = item.dataset;
-    const dot = kind === 'folder' ? isCollapsed(folder) && waitsIn(folder) : names.has(name);
+    if (kind === 'session') continue;
+    // With its tabs listed under it, the dot is on the one that waits.
+    const dot = kind === 'folder' ? isCollapsed(folder) && waitsIn(folder) : searching() && names.has(name);
     paintBadgeSpan(item.querySelector('.tab-badge'), dot ? 'waiting' : 'seen');
+  }
+  for (const tab of state.tabs) {
+    const row = state.sessionRows.get(tab.tabId);
+    if (row) paintBadge(row, tab, time);
   }
 }
 
@@ -2751,6 +2974,7 @@ function updateBadges() {
     for (const pane of active.panes) paintPaneBadge(pane, time);
   }
   paintSidebarBadges(time);
+  paintSessionCount(time);
   const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);
   attention.update({
     tabs: waitingTabs(time).length,
@@ -2762,8 +2986,8 @@ function updateBadges() {
 function renderWelcome() {
   dom.welcome.hidden = state.tabs.length > 0;
   const none = state.overview !== null && state.overview.workspaces.length === 0;
-  const text = none ? NO_WORKSPACES_TEXT : WELCOME_TEXT;
-  if (dom.welcomeText.textContent !== text) dom.welcomeText.textContent = text;
+  setText(dom.welcomeText, none ? NO_WORKSPACES_TEXT : WELCOME_TEXT);
+  if (state.overview) drawStartScreen(state.overview.workspaces);
 }
 
 /** With no tabs, focus goes to the workspace list (or the "+" button when the sidebar is hidden). */
@@ -2788,6 +3012,7 @@ function activateTab(index) {
   next.view.hidden = false;
   next.shownAt = clock();
   next.lastUsed = ++state.uses;
+  if (state.selectedSession !== null) state.selectedSession = next.tabId;
   // show() focuses each terminal, which would make the last pane the focused one.
   const focus = next.focus;
   for (const pane of next.panes) {
@@ -2995,6 +3220,7 @@ function removeTab(tab) {
   for (const pane of tab.panes) dropPaneContent(pane);
   tab.view.remove();
   state.tabs.splice(index, 1);
+  if (state.selectedSession === tab.tabId) selectWorkspace(tab.target.workspace);
   jump.refresh();
 
   if (index < state.active) {
@@ -3061,10 +3287,12 @@ function onPaneTitle(pane, title) {
 function paintTabTitle(tab) {
   const element = tabElementFor(tab);
   if (element) {
-    setText(element.querySelector('.tab-title'), tabTitle(tab));
+    const title = element.querySelector('.tab-title');
+    if (title) paintTitle(title, tab);
     // Updates a showing tooltip in place (a native one would blink with every change).
     setTip(element, tabTooltip(tab));
   }
+  paintSessionRow(tab);
   if (tab === activeTab()) renderContextTitle();
 }
 
@@ -3194,34 +3422,40 @@ function onTabsClick(event) {
   if (event.detail === 2) startRename('tab', tab);
 }
 
-/** Right-click on a tab: rename it, save its folder as a workspace (when it isn't one), or close it. */
 function onTabsContextMenu(event) {
   const element = event.target.closest('.tab');
   const tab = element ? tabFor(element) : null;
   event.preventDefault();
-  if (!tab) return;
-  const at = { x: event.clientX, y: event.clientY };
-  run(async () => {
-    const items = [menuItem({ label: 'Rename tab…', value: 'rename', detail: 'Ctrl+Shift+R' })];
-    if (tab.name) items.push(menuItem({ label: 'Use the automatic name', value: 'auto' }));
-    if (!tab.target.workspace) {
-      items.push(menuItem({ label: 'Save folder as workspace…', value: 'save', separatorBefore: true }));
-    }
-    items.push(menuItem({ label: 'Close tab', value: 'close', detail: 'Ctrl+Shift+W', separatorBefore: true }));
-    items.push(menuItem({ label: 'Reopen closed tab', value: 'reopen', detail: 'Ctrl+Shift+Z' }));
-    const choice = await showMenu({ anchor: at, title: tabTitle(tab), subtitle: tab.target.dir, items });
-    if (!state.tabs.includes(tab)) return;
-    if (choice === 'rename') startRename('tab', tab);
-    else if (choice === 'auto') clearName('tab', tab);
-    else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
-    else if (choice === 'close') await closeTab(tab);
-    else if (choice === 'reopen') await lastTabs.reopenClosed();
-  });
+  if (tab) run(() => tabMenu(tab, { x: event.clientX, y: event.clientY }));
+}
+
+/**
+ * Right-click on a tab, or on its row in the sidebar: rename it, save its folder as a workspace (when it isn't one),
+ * or close it.
+ */
+async function tabMenu(tab, anchor) {
+  const items = [menuItem({ label: 'Rename tab…', value: 'rename', keys: action('rename-tab').keys })];
+  if (tab.name) items.push(menuItem({ label: 'Use the automatic name', value: 'auto' }));
+  if (!tab.target.workspace) {
+    items.push(menuItem({ label: 'Save folder as workspace…', value: 'save', separatorBefore: true }));
+  }
+  items.push(menuItem({ label: 'Close tab', value: 'close', keys: action('close-tab').keys, separatorBefore: true }));
+  items.push(menuItem({ label: 'Reopen closed tab', value: 'reopen', keys: action('reopen-tab').keys }));
+  const choice = await showMenu({ anchor, title: tabTitle(tab), subtitle: tab.target.dir, items });
+  if (!state.tabs.includes(tab)) return;
+  if (choice === 'rename') {
+    // Its name is changed in the tab bar, so that's where to look.
+    if (tab !== activeTab()) activateTab(state.tabs.indexOf(tab));
+    startRename('tab', tab);
+  } else if (choice === 'auto') clearName('tab', tab);
+  else if (choice === 'save') await saveFolderAsWorkspace(tab.target.dir);
+  else if (choice === 'close') await closeTab(tab);
+  else if (choice === 'reopen') await lastTabs.reopenClosed();
 }
 
 function onTabsAuxClick(event) {
   if (event.button !== 1) return;
-  const element = event.target.closest('.tab');
+  const element = event.target.closest('.tab, .session-item');
   const tab = element ? tabFor(element) : null;
   if (!tab) return;
   event.preventDefault();
@@ -3259,41 +3493,62 @@ function deliverPendingExits() {
 // ---------------------------------------------------------------------------
 // Status bar
 
-function showMessage(text, tone = 'info', ms = MESSAGE_MS) {
+/**
+ * Tell the user something. What went well is a quiet line in the status bar; what went wrong floats over the corner
+ * until it's closed or its time is over, which waits while the pointer is on it.
+ */
+function showMessage(text, tone = 'info', ms = null) {
+  const problem = tone === 'bad' || tone === 'warn';
+  state.message = { text: String(text), tone: TONES.has(tone) ? tone : 'info', problem, ms: ms ?? (problem ? PROBLEM_MS : MESSAGE_MS) };
+  renderMessage();
+  endMessageLater();
+}
+
+function endMessageLater() {
   clearTimeout(state.messageTimer);
-  state.message = { text: String(text), tone: TONES.has(tone) ? tone : 'info' };
-  state.messageTimer = setTimeout(() => {
-    state.message = null;
-    renderStatusLeft();
-  }, ms);
-  renderStatusLeft();
+  if (state.message) state.messageTimer = setTimeout(endMessage, state.message.ms);
 }
 
-function hintNodes() {
-  const nodes = [];
-  HINTS.forEach((hint, index) => {
-    if (index) nodes.push(document.createTextNode(' · '));
-    hint.combos.forEach((combo, comboIndex) => {
-      if (comboIndex) nodes.push(document.createTextNode(' / '));
-      combo.forEach((key, keyIndex) => {
-        if (keyIndex) nodes.push(document.createTextNode('+'));
-        nodes.push(el('kbd', null, key));
-      });
-    });
-    nodes.push(document.createTextNode(` ${hint.text}`));
-  });
-  return nodes;
+function endMessage() {
+  clearTimeout(state.messageTimer);
+  state.message = null;
+  renderMessage();
 }
 
-function renderStatusLeft() {
-  if (state.message) {
-    const { text, tone } = state.message;
-    const span = el('span', `status-message tone-${tone}`, text);
-    span.title = text;
-    dom.statusLeft.replaceChildren(span);
-  } else {
-    dom.statusLeft.replaceChildren(...hintNodes());
+function renderMessage() {
+  if (!state.message) {
+    dom.statusLeft.replaceChildren();
+    return;
   }
+  const { text, tone, problem } = state.message;
+  const box = el('span', `status-message tone-${tone}`, problem ? null : text);
+  if (problem) {
+    const close = el('button', 'status-close icon-button');
+    close.type = 'button';
+    close.title = 'Close';
+    close.setAttribute('aria-label', 'Close');
+    close.append(icon('close', 'button-svg'));
+    close.addEventListener('mousedown', (event) => event.preventDefault()); // the keyboard stays where it is
+    close.addEventListener('click', endMessage);
+    box.append(el('span', 'status-text', text), close);
+    box.addEventListener('pointerenter', () => clearTimeout(state.messageTimer));
+    box.addEventListener('pointerleave', endMessageLater);
+  } else {
+    box.title = text;
+  }
+  dom.statusLeft.replaceChildren(box);
+}
+
+/** At the left of the status bar: how many tabs are open and working, and the ones waiting, to go to with a click. */
+function paintSessionCount(time) {
+  const kinds = state.tabs.map((tab) => tabActivity(tab, time));
+  const count = (kind) => kinds.filter((one) => one === kind).length;
+  const busy = count('busy');
+  const waiting = count('waiting');
+  setText(dom.statusSessions, [plural(kinds.length, 'session'), busy ? `${busy} working` : ''].filter(Boolean).join(', '));
+  dom.statusSessions.hidden = !kinds.length;
+  setText(dom.statusWaiting, `${waiting} waiting for you`);
+  dom.statusWaiting.hidden = !waiting;
 }
 
 /** The folder whose git status the corner shows: the active tab's, else the selected workspace's. */
@@ -3330,7 +3585,8 @@ function renderGit(dir, result, error = null) {
 
 /** One status bar item: an optional icon and a text, with its own tooltip. */
 function gitItem(className, iconName, text, title) {
-  const item = el('span', `git-item ${className}`);
+  const item = el('button', `git-item ${className}`);
+  item.type = 'button';
   const svg = iconName ? icon(iconName, 'git-icon') : null;
   if (svg) item.append(svg);
   item.append(el('span', 'git-text', text));
@@ -3490,6 +3746,45 @@ function letterOf(event) {
   return match ? match[1] : null;
 }
 
+/** What each action of actions.js does. `target`: where the keyboard was, when a key asked for it. */
+const RUN = {
+  'new-session': () => newSessionMenu(dom.newTab),
+  resume: async () => resumeSaved(hereTarget(await ensureOverview())),
+  'next-waiting': goToWaiting,
+  layout: () => layoutMenu(dom.tabLayout),
+  'rename-tab': renameActiveTab,
+  'close-tab': closeActiveTab,
+  'reopen-tab': () => lastTabs.reopenClosed(),
+  jump: () => jump.open(),
+  find: (target) => find(target),
+  'new-workspace': () => newWorkspace(),
+  'open-folder': () => openFolder(),
+  'new-folder': () => newFolder(),
+  files: () => review.toggle('files', { focus: true }),
+  review: () => review.toggle('review', { focus: true }),
+  sidebar: toggleSidebar,
+  theme: () => {
+    setTheme(theme() === 'light' ? 'dark' : 'light', { remember: true });
+    showMessage(`${theme() === 'light' ? 'Light' : 'Dark'} theme. In Settings (Ctrl+,) it can also follow Windows.`);
+  },
+  bigger: () => changeFontSize(1),
+  smaller: () => changeFontSize(-1),
+  'normal-size': resetFontSize,
+  settings: openSettings,
+  'config-sync': async () => {
+    if (await configSyncDialog({ api })) await editSharedFiles();
+  },
+  shortcuts: async () => {
+    await shortcutsDialog();
+    if (document.activeElement === document.body) focusTerminal();
+  },
+};
+
+/** Without a key, the terminal in front counts as where the keyboard was. */
+function runAction(id, target = activeTab()?.panes[activeTab().focus]?.content ?? null) {
+  return RUN[id](target);
+}
+
 /** { run, once } for a shortcut we handle, else null. `once`: ignore auto-repeat. */
 function shortcutFor(event) {
   if (!event.ctrlKey || event.altKey || event.metaKey) return null;
@@ -3497,7 +3792,7 @@ function shortcutFor(event) {
 
   if (key === 'Tab') return { run: () => cycleTabs(shift ? -1 : 1) };
   if (!shift) {
-    if (key === ',' || code === 'Comma') return { once: true, run: openSettings };
+    if (key === ',' || code === 'Comma') return { once: true, run: RUN.settings };
     // Ctrl+F searches the sidebar too, except where it belongs to someone else: a terminal's
     // program, or another text field.
     if (letterOf(event) === 'F' && !inTerminal(event.target) && !inFiles(event.target) && !isOtherTextField(event.target)) {
@@ -3505,46 +3800,18 @@ function shortcutFor(event) {
     }
     const digit = /^Digit([1-9])$/.exec(code);
     if (digit) return { run: () => activateTab(Number(digit[1]) - 1) };
-    if (code === 'Digit0' || code === 'Numpad0') return { run: resetFontSize };
+    if (code === 'Digit0' || code === 'Numpad0') return { run: RUN['normal-size'] };
     if (key === 'PageDown') return { run: () => cycleTabs(1) };
     if (key === 'PageUp') return { run: () => cycleTabs(-1) };
   }
-  if (key === '+' || key === '=' || code === 'NumpadAdd') return { run: () => changeFontSize(1) };
+  // "/" itself on a keyboard where it takes Shift, such as a German one.
+  if (shift && (key === '?' || key === '/' || code === 'Slash')) return { once: true, run: RUN.shortcuts };
+  if (key === '+' || key === '=' || code === 'NumpadAdd') return { run: RUN.bigger };
   // Ctrl+Shift+- is Ctrl+_ (undo in many CLIs): leave it to the terminal.
-  if (code === 'NumpadSubtract' || (key === '-' && !shift)) return { run: () => changeFontSize(-1) };
-  if (shift) {
-    switch (letterOf(event)) {
-      case 'T':
-        return { once: true, run: () => newSessionMenu(dom.newTab) };
-      case 'W':
-        return { once: true, run: closeActiveTab };
-      case 'N':
-        return { once: true, run: () => newWorkspace() };
-      case 'O':
-        return { once: true, run: () => openFolder() };
-      case 'F':
-        return { once: true, run: () => find(event.target) };
-      case 'B':
-        return { once: true, run: toggleSidebar };
-      case 'G':
-        return { once: true, run: () => review.toggle('review', { focus: true }) };
-      case 'E':
-        return { once: true, run: () => review.toggle('files', { focus: true }) };
-      case 'L':
-        return { once: true, run: () => layoutMenu(dom.tabLayout) };
-      case 'R':
-        return { once: true, run: renameActiveTab };
-      case 'P':
-        return { once: true, run: () => jump.open() };
-      case 'A':
-        return { once: true, run: goToWaiting };
-      case 'Z':
-        return canRedo(event.target) ? null : { once: true, run: () => lastTabs.reopenClosed() };
-      default:
-        return null;
-    }
-  }
-  return null;
+  if (code === 'NumpadSubtract' || (key === '-' && !shift)) return { run: RUN.smaller };
+  const asked = shift ? actionFor(`Ctrl+Shift+${letterOf(event)}`) : null;
+  if (!asked || (asked.id === 'reopen-tab' && canRedo(event.target))) return null;
+  return { once: true, run: () => runAction(asked.id, event.target) };
 }
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -3683,6 +3950,12 @@ function wireEvents() {
   window.addEventListener('unhandledrejection', (event) => showMessage(errorText(event.reason), 'bad'));
 
   dom.newWorkspace.addEventListener('click', () => run(() => newWorkspace()));
+  dom.commandCenter.addEventListener('mousedown', (event) => event.preventDefault()); // Esc goes back to where it was
+  dom.commandCenter.addEventListener('click', () => run(() => jump.open()));
+  dom.statusWaiting.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.statusWaiting.addEventListener('click', () => run(goToWaiting));
+  dom.showShortcuts.addEventListener('mousedown', (event) => event.preventDefault());
+  dom.showShortcuts.addEventListener('click', () => run(RUN.shortcuts));
   dom.search.addEventListener('input', () => setSearch(dom.search.value));
   dom.search.addEventListener('keydown', onSearchKeyDown);
   // The clear button keeps the focus in the search box.
@@ -3701,6 +3974,7 @@ function wireEvents() {
   dom.statusRight.addEventListener('click', onGitClick);
   dom.recentToggle.addEventListener('click', toggleRecent);
   dom.recentList.addEventListener('click', onRecentClick);
+  dom.recentList.addEventListener('auxclick', onTabsAuxClick);
   dom.recentList.addEventListener('keydown', onRecentKeyDown);
   dom.recentList.addEventListener('contextmenu', onRecentContextMenu);
   dom.newTab.addEventListener('click', () => run(() => newSessionMenu(dom.newTab)));
@@ -3708,6 +3982,7 @@ function wireEvents() {
   dom.tabLayout.addEventListener('click', () => run(() => layoutMenu(dom.tabLayout)));
 
   dom.workspaceList.addEventListener('click', onWorkspaceClick);
+  dom.workspaceList.addEventListener('auxclick', onTabsAuxClick);
   dom.workspaceList.addEventListener('mousedown', onWorkspaceMouseDown);
   dom.workspaceList.addEventListener('contextmenu', onWorkspaceContextMenu);
   dom.workspaceList.addEventListener('keydown', onWorkspaceKeyDown);
@@ -3725,6 +4000,7 @@ function wireEvents() {
   dom.tabs.addEventListener('contextmenu', onTabsContextMenu);
 
   new ResizeObserver(fitActiveSoon).observe(dom.terminalHost);
+  new ResizeObserver(showActiveTab).observe(dom.tabs); // a panel that opens leaves less room for them
 
   api.onSessionExit(onSessionExit).catch((err) => showMessage(`Couldn't watch sessions: ${errorText(err)}`, 'bad'));
   api.onConfirmQuit((running) => run(() => onConfirmQuit(running))).catch((err) =>
@@ -3759,6 +4035,10 @@ async function start() {
     [dom.newFolder, 'folderPlus'],
     [dom.openFolder, 'folderOpen'],
     [dom.openSettings, 'settings'],
+    [dom.newWorkspace, 'plus'],
+    [dom.newTab, 'plus'],
+    [dom.commandCenter, 'search'],
+    [dom.showShortcuts, 'keyboard'],
     [dom.toggleFiles, 'files'],
     [dom.toggleReview, 'review'],
     [dom.recentToggle.querySelector('.recent-chevron'), 'chevron'],
@@ -3768,8 +4048,12 @@ async function start() {
   }
   const searchSvg = icon('search', 'search-svg');
   if (searchSvg) dom.sidebarSearch.prepend(searchSvg);
+  dom.newWorkspace.append(keyCaps(action('new-workspace').keys));
+  dom.commandCenter.append(keyCaps(action('jump').keys));
+  initSidebarWidth({ sidebar: dom.sidebar, resized: fitActiveSoon });
+  onTheme(followTheme);
+  followTheme();
   applySidebar();
-  renderStatusLeft();
   renderWelcome();
 
   // Sessions from before a page reload can't be reached anymore: end them.
@@ -3799,7 +4083,7 @@ async function start() {
   exposeDiagnostics();
 }
 
-/** The app's version in the title bar and on the welcome screen; the commit in their tooltips. */
+/** The app's version on the start screen, and with its commit in the tooltip of the name in the title bar. */
 function renderVersion({ version, commit }) {
   const base = commit.replace(/-dirty$/, '');
   const built = !commit
@@ -3807,12 +4091,8 @@ function renderVersion({ version, commit }) {
     : commit === base
       ? `\nBuilt from commit ${base}`
       : `\nBuilt from commit ${base} plus uncommitted changes`;
-  for (const id of ['app-version', 'welcome-version']) {
-    const node = document.getElementById(id);
-    if (!node) continue;
-    node.textContent = id === 'app-version' ? version : `version ${version}`;
-    node.title = `CLI Workspaces ${version}${built}`;
-  }
+  byId('welcome-version').textContent = `Version ${version}.`;
+  for (const id of ['app-name', 'welcome-version']) byId(id).title = `CLI Workspaces ${version}${built}`;
 }
 
 /**

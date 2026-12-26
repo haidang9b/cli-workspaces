@@ -10,6 +10,7 @@
 // form) sits on top of it until it closes. Only the top overlay gets keys, and
 // focus can't leave it.
 
+import { keyCaps } from './actions.js';
 import { createCommandList } from './commands.js';
 import { icon } from './icons.js';
 import { plural, sizeText } from './reviewparts.js';
@@ -60,6 +61,8 @@ export function isDialogOpen() {
  * Show a menu and resolve to the picked item's `value`, or null when it's
  * dismissed (Esc, a click outside, the window losing focus or resizing).
  * `details`: an element with more to read, under the title.
+ * An item is { label, value } and may have: detail (more about it), keys ('Ctrl+Shift+T', what does the same), icon,
+ * disabled, danger (it can't be taken back), separatorBefore, heading (a name for the items from here on).
  */
 export function showMenu({ anchor = null, title = '', subtitle = '', details = null, items = [] } = {}) {
   return new Promise((resolve) => {
@@ -85,7 +88,8 @@ export function showMenu({ anchor = null, title = '', subtitle = '', details = n
       if (item.separatorBefore && index > 0) {
         body.append(attrs(make('div', 'menu-separator'), { role: 'separator' }));
       }
-      const row = attrs(make('div', 'menu-item'), { role: 'menuitem', tabindex: '-1' });
+      if (item.heading) body.append(make('div', 'menu-heading', item.heading));
+      const row = attrs(make('div', item.danger ? 'menu-item danger' : 'menu-item'), { role: 'menuitem', tabindex: '-1' });
       const disabled = Boolean(item.disabled);
       if (disabled) {
         row.classList.add('disabled');
@@ -95,6 +99,7 @@ export function showMenu({ anchor = null, title = '', subtitle = '', details = n
       if (withIcons) row.append(menuIcon(item.icon));
       row.append(make('span', 'menu-label', item.label ?? ''));
       if (item.detail) row.append(make('span', 'menu-detail', item.detail));
+      if (item.keys) row.append(keyCaps(item.keys));
       body.append(row);
       return { row, value: item.value, disabled };
     });
@@ -204,7 +209,7 @@ function placeMenu(menu, anchor) {
   let x = 0;
   let y = 0;
   if (anchor instanceof Element) {
-    const item = anchor.closest('.workspace-item');
+    const item = anchor.closest('.workspace-item, .session-item');
     if (item) {
       const r = item.getBoundingClientRect();
       x = r.right + 4;
@@ -376,6 +381,13 @@ export function workspaceDialog({
     const dirHint = hint(`${base}-dir-hint`, dirInput);
     body.append(field('Path', dirInput.id, dirRow, dirHint));
 
+    // Preview, like the sidebar shows it. Above what changes it, so it's in view while picking.
+    const previewIcon = make('span', 'preview-icon');
+    const previewName = make('span', 'preview-name');
+    const preview = attrs(make('div', 'ws-preview'), { 'aria-labelledby': `${base}-preview-label` });
+    preview.append(previewIcon, previewName);
+    body.append(group('Preview', `${base}-preview-label`, preview));
+
     // Icon: None + built-ins (drawn in the chosen color) + custom text.
     const iconGrid = attrs(make('div', 'icon-grid'), { role: 'group', 'aria-labelledby': `${base}-icon-label` });
     const iconChoices = [{ name: null, button: choiceButton('icon-choice choice-none', 'None', 'No icon') }];
@@ -390,7 +402,7 @@ export function workspaceDialog({
       title: `Up to ${MAX_ICON_CHARS} characters: letters or an emoji`,
     });
     const iconHint = hint(`${base}-icon-hint`, iconCustom);
-    body.append(group('Icon', `${base}-icon-label`, iconGrid, customRow(iconCustom), iconHint));
+    body.append(group('Icon', `${base}-icon-label`, iconGrid, customRow(iconCustom, iconHint)));
 
     // Color: None + named swatches + custom #RRGGBB with a native picker.
     const swatches = attrs(make('div', 'swatches'), { role: 'group', 'aria-labelledby': `${base}-color-label` });
@@ -414,14 +426,7 @@ export function workspaceDialog({
       'aria-label': 'Pick a custom color',
     });
     const colorHint = hint(`${base}-color-hint`, colorCustom);
-    body.append(group('Color', `${base}-color-label`, swatches, customRow(colorCustom, colorPicker), colorHint));
-
-    // Preview, like the sidebar shows it.
-    const previewIcon = make('span', 'preview-icon');
-    const previewName = make('span', 'preview-name');
-    const preview = attrs(make('div', 'ws-preview'), { 'aria-labelledby': `${base}-preview-label` });
-    preview.append(previewIcon, previewName);
-    body.append(group('Preview', `${base}-preview-label`, preview));
+    body.append(group('Color', `${base}-color-label`, swatches, customRow(colorCustom, colorPicker, colorHint)));
 
     // The saved commands, before the layout, whose panes can run them.
     const commandList = createCommandList({
@@ -1293,6 +1298,11 @@ export function worktreeDialog({ current = null, branches = [], folder = '', wor
 // ---------------------------------------------------------------------------
 // Settings
 
+const THEMES = [
+  { id: 'dark', name: 'Dark' },
+  { id: 'light', name: 'Light' },
+  { id: 'system', name: 'As Windows' },
+];
 const BACKDROPS = [
   { id: 'none', name: 'None', detail: 'A solid window' },
   { id: 'mica', name: 'Mica', detail: 'Your wallpaper, blurred (Windows 11)' },
@@ -1300,13 +1310,13 @@ const BACKDROPS = [
 ];
 
 /**
- * Settings: the window's backdrop and opacity, the default folder color, and whether the
- * taskbar button flashes (`flash`: as it is now).
- * `preview({ backdrop, opacity })` is called on every change so the window can show it;
- * resolves true once `save({ folderColor, backdrop, opacity, flash })` succeeded, false when
+ * Settings: the theme ('dark', 'light' or 'system', as it is now), the window's backdrop and opacity, the default
+ * folder color, and whether the taskbar button flashes (`flash`: as it is now).
+ * `preview({ theme, backdrop, opacity })` is called on every change so the window can show it;
+ * resolves true once `save({ theme, folderColor, backdrop, opacity, flash })` succeeded, false when
  * cancelled (the caller then puts the saved look back).
  */
-export function settingsDialog({ overview = null, flash = true, preview = null, openSync = null, save } = {}) {
+export function settingsDialog({ overview = null, theme = 'dark', flash = true, preview = null, openSync = null, save } = {}) {
   return new Promise((resolve) => {
     const base = `td-settings-${++nextId}`;
     const appearance = overview?.appearance ?? {};
@@ -1328,6 +1338,22 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
     const header = make('div', 'dialog-header');
     header.append(attrs(make('h2', 'dialog-title', 'Settings'), { id: `${base}-title` }));
     const body = make('div', 'dialog-body');
+
+    const section = (title) => body.append(make('h3', 'section-heading', title));
+
+    section('Appearance');
+    // Real radio buttons: the arrow keys and what's read out come with them.
+    const themeGroup = attrs(make('div', 'choice-row'), { role: 'radiogroup', 'aria-labelledby': `${base}-theme-label` });
+    const themeInputs = THEMES.map(({ id, name }) => {
+      const input = attrs(make('input'), { type: 'radio', name: `${base}-theme`, value: id });
+      input.checked = id === theme;
+      input.addEventListener('change', () => changed());
+      const label = make('label', 'choice');
+      label.append(input, make('span', '', name));
+      themeGroup.append(label);
+      return input;
+    });
+    body.append(group('Theme', `${base}-theme-label`, themeGroup));
 
     // Backdrop: a radio group of three cards.
     const backdropGroup = attrs(make('div', 'backdrop-choices'), {
@@ -1365,6 +1391,7 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
     const opacityHint = make('div', 'field-hint');
     body.append(field('Background opacity', opacityInput.id, opacityRow, opacityHint));
 
+    section('Sidebar');
     const color = colorChooser({
       base: `${base}-folder-color`,
       overview,
@@ -1374,9 +1401,10 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
       onChange: () => changed(),
       label: 'Default folder color',
     });
+    color.field.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
     body.append(color.field);
-    body.append(make('div', 'field-hint', "Folders without a color of their own (or a parent's) use this one."));
 
+    section('When a session waits for you');
     const flashInput = attrs(make('input'), { id: `${base}-flash`, type: 'checkbox' });
     flashInput.checked = flash;
     const flashLabel = make('label', 'check-row');
@@ -1390,6 +1418,7 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
       ),
     );
 
+    section('Your CLIs');
     const syncButton = attrs(make('button', 'settings-sync', 'Config sync…'), { type: 'button' });
     body.append(
       group(
@@ -1413,6 +1442,7 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
 
     const opacity = () => clamp(Math.round(Number(opacityInput.value) || 100), minOpacity, 100);
     const values = () => ({
+      theme: themeInputs.find((input) => input.checked)?.value ?? theme,
       folderColor: color.value(),
       backdrop: backdropId,
       opacity: opacity(),
@@ -1421,12 +1451,12 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
     const atFirst = JSON.stringify(values());
     let lastPreview = '';
     const sendPreview = () => {
-      const values = { backdrop: backdropId, opacity: opacity() };
-      const key = JSON.stringify(values);
+      const look = { theme: values().theme, backdrop: backdropId, opacity: opacity() };
+      const key = JSON.stringify(look);
       if (key === lastPreview || typeof preview !== 'function') return;
       lastPreview = key;
       try {
-        preview(values);
+        preview(look);
       } catch (error) {
         console.warn('preview', error);
       }
@@ -1553,7 +1583,7 @@ export function settingsDialog({ overview = null, flash = true, preview = null, 
 
     update();
     open(entry);
-    (backdropChoices.find((choice) => choice.id === backdropId)?.button ?? saveButton).focus();
+    (themeInputs.find((input) => input.checked) ?? saveButton).focus();
   });
 }
 
@@ -1611,7 +1641,7 @@ function colorChooser({ base, overview, initial, noneLabel, noneTitle, onChange,
   const custom = textInput(`${base}-custom`, { className: 'custom-color', mono: true, maxLength: 7, placeholder: '#RRGGBB' });
   const picker = attrs(make('input', 'color-picker'), { type: 'color', title: 'Pick a color', 'aria-label': 'Pick a custom color' });
   const colorHint = hint(`${base}-hint`, custom);
-  const box = group(label, `${base}-label`, swatches, customRow(custom, picker), colorHint);
+  const box = group(label, `${base}-label`, swatches, customRow(custom, picker, colorHint));
 
   if (initial) {
     const text = String(initial).trim();
@@ -2084,6 +2114,7 @@ function group(labelText, labelId, ...children) {
   return box;
 }
 
+/** What is wrong with it goes beside it: a line that comes up below would move the button being clicked. */
 function customRow(input, ...extra) {
   const row = make('div', 'custom-row');
   row.append(attrs(make('label', 'custom-label', 'Custom'), { for: input.id }), input, ...extra);

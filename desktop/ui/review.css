@@ -1,5 +1,5 @@
 /* The review panel (review.js): changes, history and worktrees, right of the terminals.
-   Theme variables are in style.css. */
+   Theme variables are in theme.css. */
 
 body.review-open #app {
   /* --review-width is what the user dragged. Room for the terminals always stays. */
@@ -13,15 +13,33 @@ body.review-open #app {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  padding-right: 8px;
   background: var(--panel);
-  border-left: 1px solid var(--border);
   container-type: inline-size;
+}
+
+/* Like the terminals, what it shows is a card on the frame; its tabs are on the frame, next to theirs. */
+.review-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 
 /* The whole width: over the terminals, which keep their size underneath. */
 .review.wide {
   grid-column: 2 / 4;
   grid-row: 2;
+  padding-left: 6px;
+}
+
+body.sidebar-hidden .review.wide {
+  padding-left: 8px;
 }
 
 body.review-wide #main {
@@ -33,15 +51,15 @@ body.review-wide #main {
   z-index: 2;
   top: 0;
   bottom: 0;
-  left: -4px;
-  width: 7px;
+  left: -8px;
+  width: 8px;
   cursor: col-resize;
   touch-action: none;
 }
 
 .review-divider:hover,
 .review-divider:active {
-  background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
 }
 
 .review.wide .review-divider {
@@ -60,16 +78,16 @@ body.review-wide #main {
 
 .review-count {
   position: absolute;
-  top: -2px;
-  right: -3px;
-  min-width: 14px;
+  top: 0;
+  right: -2px;
+  min-width: 15px;
   padding: 0 3px;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 13px;
-  color: #04201c;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  color: var(--on-accent);
   background: var(--accent);
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 /* ------------------------------------------------------------------- frame */
@@ -79,8 +97,8 @@ body.review-wide #main {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 38px;
-  padding: 0 8px;
+  height: 36px;
+  padding: 0 0 4px;
 }
 
 .review-tabs {
@@ -102,7 +120,12 @@ body.review-wide #main {
 .review-tab[aria-pressed="true"] {
   color: var(--text);
   background: var(--row-selected);
-  border-color: var(--border-strong);
+}
+
+.review-tab:hover:not(:disabled),
+.review-tab[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--text);
+  border-color: transparent;
 }
 
 .review-view {
@@ -118,7 +141,7 @@ body.review-wide #main {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  padding: 2px 10px 8px;
+  padding: 8px 10px;
 }
 
 .review-bar .compare {
@@ -133,7 +156,7 @@ body.review-wide #main {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -160,7 +183,7 @@ body.review-wide #main {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 0 8px 6px 10px;
+  padding: 8px 8px 0 10px;
 }
 
 .branch-button {
@@ -170,7 +193,7 @@ body.review-wide #main {
   min-width: 0;
   height: 26px;
   padding: 0 6px 0 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
 }
 
 .branch-button svg {
@@ -196,11 +219,11 @@ body.review-wide #main {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 0 10px 8px;
+  margin: 8px 10px 0;
   padding: 7px 8px 7px 10px;
-  font-size: 12.5px;
-  background: rgba(234, 179, 8, 0.09);
-  border: 1px solid rgba(234, 179, 8, 0.35);
+  font-size: var(--fs-md);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
   border-radius: var(--radius);
 }
 
@@ -223,14 +246,14 @@ body.review-wide #main {
 .operation button {
   height: 25px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .review-hint {
   flex: none;
   margin: 0;
   padding: 0 12px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -240,13 +263,13 @@ body.review-wide #main {
   align-items: flex-start;
   gap: 6px;
   max-height: 30%;
-  margin: 0 10px 8px;
+  margin: 8px 10px 0;
   padding: 8px 6px 8px 10px;
   overflow: auto;
-  font-size: 12px;
-  color: #fca5a5;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  font-size: var(--fs-sm);
+  color: var(--bad-ink);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   border-radius: var(--radius);
 }
 
@@ -263,7 +286,7 @@ body.review-wide #main {
   flex: none;
   height: 22px;
   padding: 0 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   background: transparent;
   border: 0;
@@ -272,7 +295,7 @@ body.review-wide #main {
 
 .link-button.mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 
 .spacer {
@@ -349,7 +372,7 @@ body.review-wide #main {
 .commit-actions button {
   height: 26px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
 }
 
 /* Commit, and more ways to do it, as one button. */
@@ -375,11 +398,22 @@ body.review-wide #main {
   border-radius: 0 var(--radius) var(--radius) 0;
 }
 
-/* Lists and the diff take the keyboard as a whole: a thin line is enough. */
+/* Lists take the keyboard as a whole: the row it acts on says so, not a frame around all of them. The diff has no
+   such row. */
 .review .file-list:focus-visible,
-.review .commit-list:focus-visible,
+.review .commit-list:focus-visible {
+  outline: none;
+}
+
+.review .file-list:focus-visible [aria-selected="true"],
+.review .commit-list:focus-visible [aria-selected="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.review .file-list:focus-visible:not(:has([aria-selected="true"])),
+.review .commit-list:focus-visible:not(:has([aria-selected="true"])),
 .review .diff-view:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--accent-line);
   outline-offset: -1px;
 }
 
@@ -397,9 +431,8 @@ body.review-wide #main {
   gap: 8px;
   height: 28px;
   padding: 0 10px 0 12px;
-  font-size: 11px;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  letter-spacing: 0.04em;
   color: var(--text-dim);
 }
 
@@ -425,7 +458,7 @@ body.review-wide #main {
   margin: 0 6px;
   padding: 0 6px;
   white-space: nowrap;
-  color: #b4b9c2;
+  color: var(--text-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
@@ -447,8 +480,8 @@ body.review-wide #main {
 
 .file-dot {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
 }
 
@@ -460,7 +493,7 @@ body.review-wide #main {
   flex: none;
   width: 14px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   text-align: center;
   color: var(--warn);
@@ -497,7 +530,7 @@ body.review-wide #main {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -505,13 +538,13 @@ body.review-wide #main {
   flex: none;
   min-width: 16px;
   padding: 0 5px;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 15px;
   text-align: center;
-  color: #201402;
+  color: var(--on-attention);
   background: var(--accent-2);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 .file-counts {
@@ -519,7 +552,7 @@ body.review-wide #main {
   display: flex;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .count-added {
@@ -527,7 +560,7 @@ body.review-wide #main {
 }
 
 .count-removed {
-  color: #f87171;
+  color: var(--bad);
 }
 
 /* The buttons take the place of the counts under the pointer. They're in that place all the time: a row that
@@ -557,7 +590,7 @@ body.review-wide #main {
   margin: 0 6px;
   padding: 0 6px;
   white-space: nowrap;
-  color: #b4b9c2;
+  color: var(--text-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
@@ -580,7 +613,7 @@ body.review-wide #main {
 .stash-age {
   flex: none;
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -622,20 +655,19 @@ body.review-wide #main {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .diff-view {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  background: var(--bg);
 }
 
 .diff-note {
   margin: 0;
   padding: 10px 14px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -645,10 +677,10 @@ body.review-wide #main {
   padding: 4px 12px;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
   color: var(--text-faint);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--tint-1);
 }
 
 .hunk-line {
@@ -675,7 +707,7 @@ body.review-wide #main {
 .hunk-action {
   height: 19px;
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 
 .conflict-bar {
@@ -683,13 +715,13 @@ body.review-wide #main {
   flex-wrap: wrap;
   gap: 4px;
   padding: 3px 8px 3px 92px;
-  background: rgba(234, 179, 8, 0.09);
+  background: var(--warn-soft);
 }
 
 .diff-line {
   display: flex;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 19px;
 }
 
@@ -698,7 +730,7 @@ body.review-wide #main {
   flex: none;
   display: flex;
   width: 82px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
   cursor: pointer;
 }
@@ -722,9 +754,9 @@ body.review-wide #main {
   height: 17px;
   align-items: center;
   justify-content: center;
-  color: #04201c;
+  color: var(--on-accent);
   background: var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .diff-plus-svg {
@@ -762,7 +794,7 @@ body.review-wide #main {
 }
 
 .diff-line.added {
-  background: rgba(34, 197, 94, 0.11);
+  background: var(--added-line);
 }
 
 .diff-line.added .diff-code::before {
@@ -771,28 +803,28 @@ body.review-wide #main {
 }
 
 .diff-line.removed {
-  background: rgba(239, 68, 68, 0.11);
+  background: var(--removed-line);
 }
 
 .diff-line.removed .diff-code::before {
   content: "−";
-  color: #f87171;
+  color: var(--bad);
 }
 
 /* The part of a line that changed. */
 .diff-line mark {
   color: inherit;
-  background: rgba(34, 197, 94, 0.32);
+  background: var(--added-word);
   border-radius: 2px;
 }
 
 .diff-line.removed mark {
-  background: rgba(239, 68, 68, 0.36);
+  background: var(--removed-word);
 }
 
 .diff-line.note {
   padding-left: 98px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -802,7 +834,7 @@ body.review-wide #main {
   font-size: 9px;
   color: var(--text-dim);
   border: 1px solid var(--border-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -836,7 +868,7 @@ body.review-wide #main {
 }
 
 .comment {
-  border-color: rgba(245, 158, 11, 0.45);
+  border-color: var(--attention-line);
 }
 
 .comment.outdated {
@@ -849,7 +881,7 @@ body.review-wide #main {
 
 @keyframes review-flash {
   from {
-    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.5);
+    box-shadow: 0 0 0 4px var(--attention-line);
   }
 }
 
@@ -858,7 +890,7 @@ body.review-wide #main {
   align-items: center;
   gap: 4px;
   margin-bottom: 2px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -882,17 +914,17 @@ body.review-wide #main {
   padding: 4px 8px;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text-dim);
-  background: var(--bg);
+  background: var(--well);
   border-radius: var(--radius-sm);
 }
 
 .comment-note {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--warn);
 }
 
@@ -909,7 +941,7 @@ body.review-wide #main {
 
 .comment-actions button {
   height: 26px;
-  font-size: 12.5px;
+  font-size: var(--fs-md);
 }
 
 .review-notes {
@@ -931,7 +963,7 @@ body.review-wide #main {
   flex: none;
   display: flex;
   padding: 2px;
-  background: var(--bg);
+  background: var(--tint-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -939,7 +971,7 @@ body.review-wide #main {
 .segment {
   height: 24px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   background: transparent;
   border: 0;
@@ -948,7 +980,8 @@ body.review-wide #main {
 
 .segment[aria-pressed="true"] {
   color: var(--text);
-  background: var(--panel-3);
+  background: var(--control);
+  box-shadow: 0 0 0 1px var(--border-strong);
 }
 
 .commit-list {
@@ -1001,11 +1034,11 @@ body.review-wide #main {
   padding: 0 6px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 16px;
   color: var(--text-dim);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 .ref-branch {
@@ -1015,7 +1048,7 @@ body.review-wide #main {
 
 .ref-branch.current {
   font-weight: 600;
-  color: #0b1210;
+  color: var(--on-accent);
   background: var(--ref-color);
 }
 
@@ -1036,14 +1069,14 @@ body.review-wide #main {
   max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
 .commit-age {
   flex: none;
   min-width: 26px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   text-align: right;
   color: var(--text-dim);
 }
@@ -1051,7 +1084,7 @@ body.review-wide #main {
 .commit-id {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -1089,7 +1122,7 @@ body.review-wide #main {
 
 .detail-subject {
   margin: 0 0 4px;
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1098,7 +1131,7 @@ body.review-wide #main {
   margin: 6px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #b4b9c2;
+  color: var(--text-2);
 }
 
 .detail-meta {
@@ -1106,7 +1139,7 @@ body.review-wide #main {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -1125,13 +1158,13 @@ body.review-wide #main {
   gap: 8px;
   margin-bottom: 6px;
   padding: 8px 10px 8px 12px;
-  background: var(--row-hover);
+  background: var(--tint-1);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .worktree.current {
-  border-color: var(--accent);
+  border-color: var(--accent-line);
 }
 
 .worktree.missing .worktree-text {
@@ -1160,24 +1193,24 @@ body.review-wide #main {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
 .worktree-facts {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
 .tag {
   flex: none;
   padding: 0 6px;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 15px;
   color: var(--text-dim);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 /* ----------------------------------------------------------- little room */

@@ -69,6 +69,8 @@ export const api = {
 
   /** Show a backdrop ('none' | 'mica' | 'acrylic') now, without saving it. */
   previewBackdrop: (backdrop) => invoke('preview_backdrop', { backdrop }),
+  /** Which theme the page is drawn in now: the backdrop has a dark and a light look too. */
+  windowTheme: (light) => invoke('window_theme', { light }),
 
   /** Save { folderColor, backdrop, opacity } to config.toml and show the backdrop. */
   saveAppearance: ({ folderColor = null, backdrop, opacity }) =>

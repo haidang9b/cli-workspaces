@@ -321,7 +321,9 @@ export function createReview({ root, api, host, fontSize }) {
   notes.hidden = true;
 
   const views = { files: filesView.element, changes: changesView, history: history.element, worktrees: worktreesView };
-  root.append(divider, head, errorBox, repoBar, operationBox, nothing, ...Object.values(views), notes);
+  const card = el('div', 'review-card');
+  card.append(errorBox, repoBar, operationBox, nothing, ...Object.values(views), notes);
+  root.append(divider, head, card);
 
   // -------------------------------------------------------------------------
   // Opening, closing, size

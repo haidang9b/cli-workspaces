@@ -15,7 +15,7 @@ const WARM_MS = 400; // ...unless one hid this recently: then at once (moving al
 const GAP = 6; // px between the item and its tooltip
 const MARGIN = 6; // px kept free at the window's edges
 const TIP = '[data-tip]:not([data-tip=""])';
-const KEY = String.raw`(?:Esc|Enter|Tab|Space|Backspace|Del|Delete|Home|End|PageUp|PageDown|F\d{1,2}|[←→↑↓]|[A-Z0-9,.=+-])`;
+const KEY = String.raw`(?:Esc|Enter|Tab|Space|Backspace|Del|Delete|Home|End|PageUp|PageDown|F\d{1,2}|[←→↑↓]|[A-Z0-9,.=+/-])`;
 const COMBO = new RegExp(String.raw`^(.*\S)\s+\(((?:(?:Ctrl|Shift|Alt)\+)*${KEY})\)$`);
 
 const tip = {

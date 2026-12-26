@@ -268,8 +268,11 @@ setInterval(() => {
       await window.press('Escape');
       await window.waitFor('only the other bar', () => document.querySelectorAll('.find-bar').length === 1);
       await says(window, '2 of 2');
-      await window.type('echo left');
-      await window.waitFor('the keys in the left pane', () => window.cliws.tabs()[0].panes[0].screen.endsWith('echo left'));
+      // The space: where the prompt just fills the line, cmd doesn't show the first key. And there it wraps.
+      await window.type(' echo left');
+      await window.waitFor('the keys in the left pane', () =>
+        window.cliws.tabs()[0].panes[0].screen.replaceAll('\n', '').endsWith('echo left'),
+      );
       assert.deepEqual(window.problems, []);
     });
   });

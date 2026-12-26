@@ -96,6 +96,14 @@ _Avoid_: preview, WYSIWYG, rich editor
 One top-level part of a **page**: a heading, paragraph, list, table, code block. It stands for whole lines of the file.
 _Avoid_: node, section
 
+**Action**:
+One thing the **window** can do, such as "Split this tab": it has a name, mostly a key, and is found in the jump box after a `>`.
+_Avoid_: command (that's a line the user saved in a **workspace**)
+
+**Frame**:
+What is around the work in the **window**: title bar, sidebar, tab bar and status bar.
+_Avoid_: chrome, shell (that's a program)
+
 ## Git
 
 git's own words (branch, commit, stage, stash) mean what git means by them. These need saying:
