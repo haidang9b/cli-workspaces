@@ -3,7 +3,7 @@
 // reader as HTML in Markdown.
 
 import { createFinder, createNear, createScroller, renderHtml, renderMarkdown } from './markdown.js';
-import { button, el } from './reviewparts.js';
+import { button, el } from './parts.js';
 
 const FOLD_LINES = 40; // a longer output shows its first lines...
 const SHOWN_LINES = 25; // ...this many, and a button for the rest

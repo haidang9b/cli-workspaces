@@ -704,8 +704,7 @@ pub struct GitView {
     conflicted: u32,
     /// The whole status in one line, as `cliws ws list` shows it: `main ^1 ~2 ?1`.
     status: String,
-    /// "good" (clean, in sync), "warn" (changes or ahead/behind), "bad" (conflicts).
-    tone: &'static str,
+    tone: git::Tone,
 }
 
 /// Repository and status of `dir`, or `None` outside a repository.
@@ -718,20 +717,10 @@ pub async fn git_status(desk: State<'_, Desktop>, dir: String) -> Reply<Option<G
     tauri::async_runtime::spawn_blocking(move || {
         let repo = git::repo_info(&git_bin, &dir)?;
         let status = git::status(&git_bin, &dir)?;
-        let tone = if status.conflicted > 0 {
-            "bad"
-        } else if status.is_clean() && status.ahead == 0 && status.behind == 0 {
-            "good"
-        } else {
-            "warn"
-        };
         Some(GitView {
-            repo: match repo.subdir {
-                Some(subdir) => format!("{} ({subdir})", repo.name),
-                None => repo.name,
-            },
+            repo: repo.label(),
             status: status.to_string(),
-            tone,
+            tone: status.tone(),
             has_upstream: status.has_upstream,
             ahead: status.ahead,
             behind: status.behind,

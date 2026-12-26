@@ -12,7 +12,7 @@ import { icon } from './icons.js';
 import { createPage } from './markdown.js';
 import { createHtmlPage, createImage, createImageCompare, createMedia, createPdf } from './media.js';
 import { createNotebook, isNotebook } from './notebook.js';
-import { button, el, sizeText, steady } from './reviewparts.js';
+import { button, el, errorText, sizeText, steady } from './parts.js';
 import { createTable } from './tableview.js';
 import { setTip } from './tooltip.js';
 
@@ -40,11 +40,6 @@ const TYPES = [
   { name: 'pdf', test: /\.pdf$/i, create: createPdf, only: true, reads: true },
   { name: 'media', test: /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba|mp4|m4v|mov|webm|mkv|avi|ogv)$/i, create: createMedia, only: true, reads: true },
 ];
-
-function errorText(err) {
-  if (typeof err === 'string') return err;
-  return err?.message || String(err ?? 'Something went wrong.');
-}
 
 export function recall(key, fallback) {
   try {

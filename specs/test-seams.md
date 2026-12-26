@@ -7,7 +7,7 @@ A seam is a public place to watch behavior from, without reaching inside. A spec
 | **Core functions** | Workspaces, folders, config, state: anything the CLI, the TUI and the window share | The library call, then load the config or state again and check that. `Paths::under(tempdir)` | `src/workspaces.rs`, `src/folders.rs` |
 | **Launch plan** | What would be started: program, args, env, directory | `launcher::plan` / `session_spec`: they return the plan and start nothing | `src/launcher.rs` |
 | **Adapter** | One tool's facts: paths, env vars, session files | The `Adapter` trait, with files under a temp home. Sample files go in `tests/fixtures/<tool>/`, scrubbed of real content | `src/adapters/mod.rs` |
-| **Git** | What we read from a repository | `git::status` / `git::repo_info` on a real repository made in a temp directory; skipped when git is missing | `src/git.rs` |
+| **Git** | What we read from a repository | `git::status` / `git::repo_info` on a real repository made in a temp directory; skipped when git is missing | `src/git/mod.rs` |
 | **TUI keys and state** | What a key or click does | `App::on_key` and friends, then the public state | `src/tui/app.rs` |
 | **TUI frame** | What the TUI looks like | An `insta` snapshot of a `TestBackend` frame | `src/tui/render.rs` |
 | **Desktop sessions** | Output, exits and closing in the window's backend | `Sessions` with a test `Channel` | `desktop/src/sessions.rs` |

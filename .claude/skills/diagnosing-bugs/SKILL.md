@@ -26,7 +26,7 @@ Then push the number up until it nearly always fails: more items, less time betw
 
 - the order of a `HashMap`, two things with the same time in `state.json` (it counts in seconds), files listed in the order the disk gives them;
 - the threads of a session: reader, writer, batching, and the poll for exits;
-- the page: a list redrawn between press and release loses the click (`steady` in `reviewparts.js`), and an answer can arrive after the tab was closed;
+- the page: a list redrawn between press and release loses the click (`steady` in `parts.js`), and an answer can arrive after the tab was closed;
 - two cliws at once, or a CLI, writing the same file.
 
 **It's slow, or it grows.** Measure before you explain. A release build (`build.cmd release`, `build.cmd app`), the same input, ten runs, the middle value, written down. Then change the size of the input: does the time follow it, or its square? Then halve: which step has the time? Suspects are a git process on every poll, a sync Tauri command (it blocks the window), a redraw for every piece of output, and a huge or slow directory. "It feels faster" is no result, a number before and after is.

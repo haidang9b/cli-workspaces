@@ -2,7 +2,7 @@
 // It's an editor and nothing more: no language services except the JSON checker,
 // no links to follow, nothing fetched (see specs/decisions/vendored-editor.md).
 
-import { el } from './reviewparts.js';
+import { el } from './parts.js';
 import { onTheme, theme } from './theme.js';
 
 const BASE = new URL('vendor/monaco/vs', document.baseURI).href;

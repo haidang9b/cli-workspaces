@@ -5,7 +5,7 @@
 
 import { locate, placeText } from './comments.js';
 import { icon } from './icons.js';
-import { button, el } from './reviewparts.js';
+import { button, el } from './parts.js';
 
 const PAIR_LIMIT = 500; // longest line to compare inside, in characters
 

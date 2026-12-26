@@ -3,7 +3,7 @@
 
 import { action, keyCaps } from './actions.js';
 import { icon } from './icons.js';
-import { el } from './reviewparts.js';
+import { el } from './parts.js';
 
 const WORKSPACES = 6;
 const ACTIONS = ['new-session', 'open-folder', 'new-workspace', 'resume', 'jump', 'shortcuts'];

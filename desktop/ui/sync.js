@@ -4,8 +4,8 @@
 // Paths, lines, names and commands are text from files: textContent only. Claude Code's commands are for the user to
 // run. Nothing here runs them or types them into a session (CLAUDE.md).
 
-import { attrs, closeOverlay, errorText, make, openOverlay, trapTab } from './dialogs.js';
-import { button, plural } from './reviewparts.js';
+import { attrs, closeOverlay, make, openOverlay, trapTab } from './dialogs.js';
+import { button, errorText, plural } from './parts.js';
 import { copyText } from './terminals.js';
 
 let nextId = 0;

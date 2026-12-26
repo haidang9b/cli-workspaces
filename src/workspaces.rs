@@ -312,10 +312,7 @@ impl GitColumns {
         };
         match git::repo_info(git, dir) {
             Some(repo) => Self {
-                repo: match &repo.subdir {
-                    Some(subdir) => format!("{} ({subdir})", repo.name),
-                    None => repo.name,
-                },
+                repo: repo.label(),
                 status: git::status(git, dir).map_or_else(|| "?".to_owned(), |s| s.to_string()),
             },
             None => Self {

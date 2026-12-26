@@ -1,4 +1,6 @@
-// Small pieces the review panel's views share. Text goes in through textContent only.
+// Small pieces that the page's modules share. Text goes in through textContent only.
+
+import { icon } from './icons.js';
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -13,6 +15,25 @@ export function button(className, text, title, onClick) {
   if (title) node.title = title;
   node.addEventListener('click', onClick);
   return node;
+}
+
+/** A button that is only an icon. Its label is the tooltip, without the "(Ctrl+X)" or the like at its end. */
+export function iconButton(name, title, onClick) {
+  const node = button('icon-button', null, title, onClick);
+  node.setAttribute('aria-label', title.replace(/\s*\(.*\)$/, ''));
+  node.append(icon(name, 'button-svg'));
+  return node;
+}
+
+/** What went wrong, to show. The backend's errors are plain strings, ready for that; the page's own are an Error. */
+export function errorText(err) {
+  return (typeof err === 'string' ? err : err?.message) || 'Something went wrong.';
+}
+
+/** A name for a workspace on `dir`: "D:\code\my app" → "my-app". */
+export function suggestWorkspaceName(dir) {
+  const last = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+  return last.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
 }
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

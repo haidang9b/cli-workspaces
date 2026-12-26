@@ -6,7 +6,7 @@
 // browser does, and only when they pick that here.
 
 import { showMenu } from './dialogs.js';
-import { el } from './reviewparts.js';
+import { el } from './parts.js';
 import { copyText } from './terminals.js';
 
 /**

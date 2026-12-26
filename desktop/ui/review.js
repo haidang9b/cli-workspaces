@@ -18,7 +18,7 @@ import { createFiles } from './files.js';
 import { createGitMenu } from './gitmenu.js';
 import { HistoryView } from './history.js';
 import { icon } from './icons.js';
-import { button, el, fileRow, listKeys, plural, steady } from './reviewparts.js';
+import { button, el, errorText, fileRow, iconButton, listKeys, plural, steady } from './parts.js';
 import { StashList } from './stashes.js';
 import { copyText } from './terminals.js';
 
@@ -32,19 +32,6 @@ const SECTIONS = [
   { id: 'staged', title: 'Staged', source: 'staged' },
   { id: 'unstaged', title: 'Changes', source: 'unstaged' },
 ];
-
-function iconButton(name, title, onClick) {
-  const node = button('icon-button', null, title, onClick);
-  node.setAttribute('aria-label', title.replace(/\s*\(.*\)$/, ''));
-  const svg = icon(name, 'button-svg');
-  if (svg) node.append(svg);
-  return node;
-}
-
-function errorText(err) {
-  if (typeof err === 'string') return err;
-  return err?.message || String(err ?? 'Something went wrong.');
-}
 
 /**
  * `root`: the panel's element. `host`: what app.js provides:

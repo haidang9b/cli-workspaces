@@ -4,7 +4,7 @@
 //
 // "Action" and not "command": a command is a line the user saved in a workspace. No action writes to a session.
 
-import { el } from './reviewparts.js';
+import { el } from './parts.js';
 
 /**
  * { id, group, name, keys, icon, needs, hidden }

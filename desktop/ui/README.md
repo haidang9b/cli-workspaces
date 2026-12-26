@@ -46,7 +46,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `history.js` | done | its History view: the commit graph (SVG) and one commit's changes |
 | `diffview.js` | done | `DiffView`: one file's lines, choosing lines, writing and showing comments |
 | `comments.js` | done | `CommentStore`, finding a comment's lines again, the "Copy review" text. No DOM |
-| `reviewparts.js` | done | `el`, `button`, `fileRow`, `listKeys`, `steady`: what those share. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
+| `parts.js` | done | what the modules share, so look here before writing a helper: `el`, `button`, `iconButton`, `errorText` (what went wrong, to show), `suggestWorkspaceName`, `plural`, `sizeText`, `fileRow`, `listKeys`, `steady`. A list that redraws by itself does it through `steady`, or a click on a row being replaced is lost |
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing: `items` it filters by label, `find` for one that answers at once and can change while it's open, `search` for one that is asked elsewhere, with `toggle` for a switch), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons, or only Close) |
@@ -324,8 +324,8 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //     Commands (commands.js): a row per saved command: name, line, remove; "Add a command" adds an empty one, which
 //           doesn't count until something is typed. checkCommands (api.checkCommands) says what is wrong, below the
 //           field once it was left, and for all of them before saving. A command that a shown pane runs isn't removed.
-//     Layout: overview.layouts ([{ id, name, panes }]; a built-in copy of the 5 presets when missing) as a
-//           radio group of small CSS diagrams (tooltip and label = name; arrows/Home/End move and select,
+//     Layout: overview.layouts ([{ id, name, panes }]) as a radio group of small CSS diagrams
+//           (tooltip and label = name; arrows/Home/End move and select,
 //           one Tab stop). The chosen diagram numbers its boxes 1-4 left to right, top to bottom
 //           (main-side: 1 = big left, 2 = top right, 3 = bottom right) to match the rows below.
 //           Then one "Pane N" <select> per pane: Shell, each tool (disabled + " (not installed)" when
@@ -694,4 +694,4 @@ Every viewer is a function `create…({ doc, api, host })` that returns
 File contents are untrusted: DOM calls and `textContent` only, no `innerHTML`,
 no `insertAdjacentHTML`, no `document.write`. Colors and sizes come from the
 variables in `theme.css`; shared parts (`el`, `button`) from
-`reviewparts.js`, icons from `icons.js`, menus from `dialogs.js`.
+`parts.js`, icons from `icons.js`, menus from `dialogs.js`.

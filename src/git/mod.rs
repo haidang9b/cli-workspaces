@@ -102,6 +102,29 @@ impl GitStatus {
     pub fn is_clean(&self) -> bool {
         self.staged == 0 && self.modified == 0 && self.untracked == 0 && self.conflicted == 0
     }
+
+    /// What color the status has, in the TUI and in the window.
+    pub fn tone(&self) -> Tone {
+        if self.conflicted > 0 {
+            Tone::Bad
+        } else if self.is_clean() && self.ahead == 0 && self.behind == 0 {
+            Tone::Good
+        } else {
+            Tone::Warn
+        }
+    }
+}
+
+/// How a repository stands, at a glance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    /// Clean, and in sync with its remote.
+    Good,
+    /// Changes, or commits to push or pull.
+    Warn,
+    /// Conflicts.
+    Bad,
 }
 
 /// Status of the repo containing `dir`, or `None` if it isn't in a repo, git
@@ -132,6 +155,16 @@ pub struct RepoInfo {
     pub remote: Option<String>,
     /// Where the folder sits inside the repo (`src/api`), if it isn't the top folder.
     pub subdir: Option<String>,
+}
+
+impl RepoInfo {
+    /// The name, and where the folder sits in it: `github.com/me/shop (src/api)`.
+    pub fn label(&self) -> String {
+        match &self.subdir {
+            Some(subdir) => format!("{} ({subdir})", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// The repository containing `dir`, or `None` if it isn't in one.
@@ -341,6 +374,23 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
     }
 
     #[test]
+    fn the_tone_is_good_only_when_there_is_nothing_to_do() {
+        let tone = |lines: &str| parse_porcelain_v2(&format!("# branch.head main\n{lines}")).tone();
+        assert_eq!(tone(""), Tone::Good);
+        assert_eq!(tone("# branch.ab +0 -0\n"), Tone::Good);
+        assert_eq!(tone("# branch.ab +1 -0\n"), Tone::Warn, "to push");
+        assert_eq!(tone("# branch.ab +0 -1\n"), Tone::Warn, "to pull");
+        assert_eq!(tone("? new.txt\n"), Tone::Warn);
+        assert_eq!(
+            tone("? new.txt\nu UU N... a.txt\n"),
+            Tone::Bad,
+            "a conflict comes first"
+        );
+        // The window's page goes by this word.
+        assert_eq!(serde_json::to_string(&Tone::Good).unwrap(), "\"good\"");
+    }
+
+    #[test]
     fn clean_remote_strips_credentials_and_noise() {
         let cases = [
             ("https://github.com/owner/repo.git", "github.com/owner/repo"),
@@ -412,6 +462,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
         assert_eq!(info.name, folder);
         assert_eq!(info.remote, None);
         assert_eq!(info.subdir, None);
+        assert_eq!(info.label(), folder);
 
         // A subfolder knows where it sits; a token in the remote never shows.
         std::fs::create_dir_all(tmp.path().join("src/api")).unwrap();
@@ -431,6 +482,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
         let info = repo_info(&git, &tmp.path().join("src/api")).expect("repo info");
         assert_eq!(info.name, "github.com/owner/repo");
         assert_eq!(info.subdir.as_deref(), Some("src/api"));
+        assert_eq!(info.label(), "github.com/owner/repo (src/api)");
         assert!(!format!("{info:?}").contains("TOPSECRET"));
     }
 }

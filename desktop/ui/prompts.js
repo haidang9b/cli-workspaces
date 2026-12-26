@@ -5,7 +5,6 @@
 import {
   attrs,
   closeOverlay,
-  errorText,
   field,
   hint,
   make,
@@ -15,6 +14,7 @@ import {
   trapTab,
 } from './dialogs.js';
 import { icon } from './icons.js';
+import { errorText } from './parts.js';
 
 const SHOWN = 200; // rows drawn at once; typing finds the others
 let nextId = 0;
