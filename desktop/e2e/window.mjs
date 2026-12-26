@@ -362,6 +362,17 @@ class Window {
     }
   }
 
+  /** Pull something that follows the mouse, such as a divider, to the middle of another; each is [selector, text]. */
+  async pull(from, to) {
+    const send = (type, at, more) => this.#send('Input.dispatchMouseEvent', { type, ...at, button: 'left', ...more });
+    const start = await this.#aim(from, (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    const end = await this.#find(...to);
+    await send('mousePressed', start, { clickCount: 1 });
+    await send('mouseMoved', { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, { buttons: 1 });
+    await send('mouseMoved', end, { buttons: 1 });
+    await send('mouseReleased', end, { clickCount: 1 });
+  }
+
   /** Drag one thing onto another; each is [selector, text]. */
   async drag(from, to) {
     await this.#send('Input.setInterceptDrags', { enabled: true });
@@ -431,7 +442,7 @@ class Window {
     const letter = key.length === 1;
     const event = {
       key: letter && shift ? key.toUpperCase() : key,
-      code: letter ? `Key${key.toUpperCase()}` : key,
+      code: /^\d$/.test(key) ? `Digit${key}` : letter ? `Key${key.toUpperCase()}` : key,
       windowsVirtualKeyCode: letter ? key.toUpperCase().charCodeAt(0) : known[key],
       modifiers: (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0),
     };
