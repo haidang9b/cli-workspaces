@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
 use cli_workspaces::adapters;
+use cli_workspaces::paths::strip_verbatim;
 use cli_workspaces::pty::{Event, Session, Size, SpawnSpec};
 
 const PREFIX: u8 = 0x1d; // Ctrl+]
@@ -311,7 +312,9 @@ fn create_a_workspace_open_a_shell_and_quit() {
 
 #[test]
 fn a_saved_session_comes_back_in_a_tab_and_goes_on_again_after_it_ended() {
-    let tmp = tempfile::tempdir().unwrap();
+    // Under its real name, as a CLI saves the directory it was started in.
+    let real = std::env::temp_dir().canonicalize().unwrap();
+    let tmp = tempfile::tempdir_in(strip_verbatim(real)).unwrap();
     let home = tmp.path().join("cliws-home");
     let [shop, docs, account] = ["shop", "docs", "claude-work"].map(|name| tmp.path().join(name));
     for dir in [&shop, &docs] {

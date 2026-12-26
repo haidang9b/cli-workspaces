@@ -1712,6 +1712,7 @@ fn git_line(git: &std::path::Path, dir: &std::path::Path) -> Option<GitLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::strip_verbatim;
     use std::sync::mpsc;
 
     fn key(code: KeyCode) -> Event {
@@ -1755,7 +1756,10 @@ mod tests {
     }
 
     fn app_with_workspaces(names: &[&str]) -> (tempfile::TempDir, App, mpsc::Receiver<Msg>) {
-        let tmp = tempfile::tempdir().unwrap();
+        // Under its real name, as a CLI saves the directory it was started in. The
+        // usual one may be a short one (`C:\Users\RUNNER~1`) or a link (macOS).
+        let real = std::env::temp_dir().canonicalize().unwrap();
+        let tmp = tempfile::tempdir_in(strip_verbatim(real)).unwrap();
         let paths = Paths::under(tmp.path());
         for name in names {
             let dir = tmp.path().join(name);
