@@ -394,6 +394,7 @@ export class TerminalSession {
   setWorkspace(name)     // the workspace got another name; used at the next restart
   // module function: setSeeThrough(on): see-through terminals draw no background (allowTransparency +
   // a clear theme background); live ones switch too. setTerminalTheme('dark' | 'light') likewise.
+  // module function: columnsWidth(columns, fontSize): how wide that many characters are, in px
   async restart()        // after exit: clear the screen, start the same launch again
   close()                // api.close(id) and dispose xterm; safe to call twice
   handleExit(code)       // tabs.js calls this on the session-exit event
@@ -462,8 +463,9 @@ panel needs from app.js (status messages, the Open menu, focus); the panel never
 - Parts of a diff: `DiffView.show` gets `parts` and `onPart`. A part names a block, or lines in it, by position
   plus the diff's `key`; the backend does nothing when the file's diff has another key by then.
 - The panel is a grid column (`--review-width`, localStorage `cliws.reviewWidth`; open or not in
-  `cliws.reviewOpen`). `.wide` covers the terminals instead, so they keep their size. Container queries put the
-  list beside the diff from 900px.
+  `cliws.reviewOpen`). It gets no wider than leaves the terminals 80 columns (`--columns`, their width at the text
+  size), or than its usual 46% in a window without room for that. `.wide` covers the terminals instead, so they keep
+  their size. Container queries put the list beside the diff from 900px.
 - Everything from git is untrusted text: `textContent` only.
 
 ## lasttabs.js

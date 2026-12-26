@@ -115,6 +115,13 @@ export function setSeeThrough(on) {
   for (const session of live) session._applyLook();
 }
 
+/** How wide `columns` characters are at a text size, in px. No terminal has to be open for it. */
+export function columnsWidth(columns, fontSize) {
+  const context = document.createElement('canvas').getContext('2d');
+  context.font = `${fontSize}px ${FONT_FAMILY}`;
+  return Math.ceil(context.measureText('0'.repeat(columns)).width);
+}
+
 // Session states:
 //   new         not started (or the first start failed)
 //   starting    api.openSession in flight: input is buffered, output is shown

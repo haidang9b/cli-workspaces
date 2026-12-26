@@ -6,7 +6,7 @@
 
 The review panel shows what changed in the repository of the tab you're in, next to the terminal the AI CLI runs in. Open it with **Ctrl+Shift+G**, with the button in the title bar (its number is how many files changed), or by clicking the changes in the bottom right corner.
 
-It follows you from tab to tab and refreshes every 3 seconds, so you see changes as the CLI makes them. Drag its left edge to resize it, or press **<>** to give it the whole width.
+It follows you from tab to tab and refreshes every 3 seconds, so you see changes as the CLI makes them. Drag its left edge to resize it, or press **<>** to give it the whole width. In a window that's wide enough, the terminals keep at least 80 columns next to it.
 
 ## Look at what changed
 
