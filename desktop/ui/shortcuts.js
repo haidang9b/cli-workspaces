@@ -2,8 +2,9 @@
 // It comes from actions.js, so it can't list a key that does something else.
 
 import { ACTIONS, MORE_KEYS, keyCaps } from './actions.js';
-import { attrs, closeOverlay, make, openOverlay, textInput, trapTab } from './dialogs.js';
+import { attrs, closeOverlay, openOverlay, textInput, trapTab } from './dialogs.js';
 import { matchesWords, searchWords } from './matching.js';
+import { el } from './parts.js';
 
 /** Resolves when it's closed. */
 export function shortcutsDialog() {
@@ -14,42 +15,42 @@ export function shortcutsDialog() {
     ];
     const groups = [...new Set(rows.map((row) => row.group))];
 
-    const backdrop = make('div', 'backdrop');
-    const dialog = attrs(make('div', 'dialog dialog-shortcuts'), {
+    const backdrop = el('div', 'backdrop');
+    const dialog = attrs(el('div', 'dialog dialog-shortcuts'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'shortcuts-title',
       tabindex: '-1',
     });
-    const header = make('div', 'dialog-header');
+    const header = el('div', 'dialog-header');
     const search = attrs(textInput('shortcuts-search', { placeholder: 'Find a shortcut' }), { 'aria-label': 'Find a shortcut' });
-    header.append(attrs(make('h2', 'dialog-title', 'Keyboard shortcuts'), { id: 'shortcuts-title' }), search);
-    const body = make('div', 'dialog-body');
-    const columns = make('div', 'shortcut-groups'); // of its own: columns in what scrolls would go on sideways
-    const none = make('p', 'picker-note', 'No shortcut has that name.');
+    header.append(attrs(el('h2', 'dialog-title', 'Keyboard shortcuts'), { id: 'shortcuts-title' }), search);
+    const body = el('div', 'dialog-body');
+    const columns = el('div', 'shortcut-groups'); // of its own: columns in what scrolls would go on sideways
+    const none = el('p', 'picker-note', 'No shortcut has that name.');
     const drawn = groups.map((group) => {
-      const section = make('section', 'shortcut-group');
-      const list = make('dl', 'shortcut-list');
+      const section = el('section', 'shortcut-group');
+      const list = el('dl', 'shortcut-list');
       const lines = rows
         .filter((row) => row.group === group)
         .map((row) => {
-          const line = make('div', 'shortcut');
-          const keys = make('dd', 'shortcut-keys');
+          const line = el('div', 'shortcut');
+          const keys = el('dd', 'shortcut-keys');
           row.keys.forEach((one, i) => {
-            if (i && row.between) keys.append(make('span', 'shortcut-between', row.between));
+            if (i && row.between) keys.append(el('span', 'shortcut-between', row.between));
             keys.append(keyCaps(one));
           });
-          line.append(make('dt', '', row.name), keys);
+          line.append(el('dt', '', row.name), keys);
           list.append(line);
           return { line, texts: [row.name, group, ...row.keys] };
         });
-      section.append(make('h3', 'section-heading', group), list);
+      section.append(el('h3', 'section-heading', group), list);
       return { section, lines };
     });
     columns.append(...drawn.map(({ section }) => section));
     body.append(columns, none);
-    const close = attrs(make('button', 'dialog-cancel', 'Close'), { type: 'button' });
-    const actions = make('div', 'dialog-actions');
+    const close = attrs(el('button', 'dialog-cancel', 'Close'), { type: 'button' });
+    const actions = el('div', 'dialog-actions');
     actions.append(close);
     dialog.append(header, body, actions);
     backdrop.append(dialog);

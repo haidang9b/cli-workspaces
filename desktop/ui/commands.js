@@ -1,10 +1,9 @@
 // The commands saved in a workspace, as its dialog edits them: one row each, with the name and the line. Nothing
 // here runs one. What may be saved is decided in src/config.rs (`check`), and said below the field it's about.
 
-// dialogs.js imports this module too, so nothing of it may be used while loading.
-import { attrs, hint, make, showHint, textInput } from './dialogs.js';
+import { attrs, hint, showHint, textInput } from './dialogs.js';
 import { icon } from './icons.js';
-import { button } from './parts.js';
+import { button, el } from './parts.js';
 import { setTip } from './tooltip.js';
 
 let nextId = 0;
@@ -36,7 +35,7 @@ window.addEventListener('pointermove', (event) => event.buttons || letGo(), { pa
  * - `refresh()`: after something else in the dialog changed.
  */
 export function createCommandList({ saved, check, panesRunning, changed }) {
-  const list = make('div', 'command-list');
+  const list = el('div', 'command-list');
   const addButton = button('command-add', '', '', () => {
     const row = add(null);
     edited();
@@ -57,7 +56,7 @@ export function createCommandList({ saved, check, panesRunning, changed }) {
     const row = {
       id,
       saved: command,
-      node: make('div', 'command-row'),
+      node: el('div', 'command-row'),
       name: attrs(textInput(`command-${id}-name`, { className: 'command-name', maxLength: 64, placeholder: 'dev' }), {
         'aria-label': 'Name of the command',
       }),
@@ -65,7 +64,7 @@ export function createCommandList({ saved, check, panesRunning, changed }) {
         'aria-label': 'Command',
       }),
       remove: button('icon-button command-remove', '', 'Remove this command', () => remove(row)),
-      note: make('div', 'field-hint warn'),
+      note: el('div', 'field-hint warn'),
       left: { name: false, line: false }, // what the user has been in: nobody likes to hear it before
       problems: { name: null, line: null },
     };
@@ -76,7 +75,7 @@ export function createCommandList({ saved, check, panesRunning, changed }) {
     row.remove.append(icon('trash', 'button-svg'));
     row.name.value = command?.name ?? '';
     row.line.value = command?.value ?? '';
-    const fields = make('div', 'command-fields');
+    const fields = el('div', 'command-fields');
     fields.append(row.name, row.line, row.remove);
     row.node.append(fields, row.nameHint, row.lineHint, row.note);
     for (const part of ['name', 'line']) {

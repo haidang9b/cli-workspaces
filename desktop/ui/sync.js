@@ -4,8 +4,8 @@
 // Paths, lines, names and commands are text from files: textContent only. Claude Code's commands are for the user to
 // run. Nothing here runs them or types them into a session (CLAUDE.md).
 
-import { attrs, closeOverlay, make, openOverlay, trapTab } from './dialogs.js';
-import { button, errorText, plural } from './parts.js';
+import { attrs, closeOverlay, openOverlay, trapTab } from './dialogs.js';
+import { button, el, errorText, plural } from './parts.js';
 import { copyText } from './terminals.js';
 
 let nextId = 0;
@@ -20,31 +20,31 @@ export function configSyncDialog({ api }) {
     let closed = false;
     const wereNew = new Set(); // "profile/CLI" whose commands were new in this dialog
 
-    const backdrop = make('div', 'backdrop');
-    const dialog = attrs(make('div', 'dialog dialog-sync'), {
+    const backdrop = el('div', 'backdrop');
+    const dialog = attrs(el('div', 'dialog dialog-sync'), {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': `${base}-title`,
       tabindex: '-1',
     });
-    const header = make('div', 'dialog-header');
-    header.append(attrs(make('h2', 'dialog-title', 'Config sync'), { id: `${base}-title` }));
+    const header = el('div', 'dialog-header');
+    header.append(attrs(el('h2', 'dialog-title', 'Config sync'), { id: `${base}-title` }));
 
-    const body = make('div', 'dialog-body');
-    const about = make(
+    const body = el('div', 'dialog-body');
+    const about = el(
       'div',
       'field-hint',
       'Puts your shared instructions and MCP servers into the files of each CLI. What you wrote in those files yourself stays.',
     );
-    const profileRow = make('div', 'sync-profile');
-    const profiles = attrs(make('select', 'folder-select'), { id: `${base}-profile` });
-    profileRow.append(attrs(make('label', 'field-label', 'Write to'), { for: profiles.id }), profiles);
+    const profileRow = el('div', 'sync-profile');
+    const profiles = attrs(el('select', 'folder-select'), { id: `${base}-profile` });
+    profileRow.append(attrs(el('label', 'field-label', 'Write to'), { for: profiles.id }), profiles);
     profileRow.hidden = true;
-    const outcomeBox = attrs(make('div', 'sync-outcome'), { role: 'status' });
+    const outcomeBox = attrs(el('div', 'sync-outcome'), { role: 'status' });
     outcomeBox.hidden = true;
-    const errorBox = attrs(make('div', 'dialog-error'), { role: 'alert' });
+    const errorBox = attrs(el('div', 'dialog-error'), { role: 'alert' });
     errorBox.hidden = true;
-    const list = make('div', 'sync-tools');
+    const list = el('div', 'sync-tools');
     body.append(about, profileRow, outcomeBox, errorBox, list);
 
     const editButton = button('sync-edit', 'Edit shared files', 'Open instructions.md and mcp.toml in Files', () =>
@@ -52,7 +52,7 @@ export function configSyncDialog({ api }) {
     );
     const closeButton = button('dialog-cancel', 'Close', null, () => entry.close(false));
     const applyButton = button('primary', 'Apply', 'Write these changes, after a backup of each file', () => apply());
-    const actions = make('div', 'dialog-actions');
+    const actions = el('div', 'dialog-actions');
     actions.append(editButton, closeButton, applyButton);
     dialog.append(header, body, actions);
     backdrop.append(dialog);
@@ -71,14 +71,14 @@ export function configSyncDialog({ api }) {
 
     const show = ({ comparison }) => {
       if (!comparison) {
-        list.replaceChildren(make('p', 'sync-quiet', 'There are no shared files yet. Press "Edit shared files" to make them.'));
+        list.replaceChildren(el('p', 'sync-quiet', 'There are no shared files yet. Press "Edit shared files" to make them.'));
         return;
       }
       // With a profile it knows of no others: those from before stay.
       if (!profiles.value) {
         profiles.replaceChildren(
-          attrs(make('option', '', "The CLIs' usual folders"), { value: '' }),
-          ...comparison.profiles.map((name) => attrs(make('option', '', `Profile ${name}`), { value: name })),
+          attrs(el('option', '', "The CLIs' usual folders"), { value: '' }),
+          ...comparison.profiles.map((name) => attrs(el('option', '', `Profile ${name}`), { value: name })),
         );
         profileRow.hidden = comparison.profiles.length === 0;
       }
@@ -95,7 +95,7 @@ export function configSyncDialog({ api }) {
     const compare = async () => {
       const mine = ++latest;
       shown = null;
-      list.replaceChildren(make('p', 'sync-quiet', 'Comparing…'));
+      list.replaceChildren(el('p', 'sync-quiet', 'Comparing…'));
       update();
       try {
         const answer = await api.syncCompare(profiles.value || null);
@@ -173,39 +173,39 @@ export function configSyncDialog({ api }) {
 
 function paintOutcome(node, { written, left, backup }, more) {
   const what = written.length ? `Written: ${plural(written.length, 'file')}.` : 'No file was changed.';
-  node.replaceChildren(make('p', '', what));
-  if (backup) node.append(make('p', '', `Backup: ${backup}`));
-  for (const line of left) node.append(make('p', 'sync-warn', sentence(line)));
-  if (left.length && more) node.append(make('p', '', 'Below is how it is now. Press Apply again to write that.'));
+  node.replaceChildren(el('p', '', what));
+  if (backup) node.append(el('p', '', `Backup: ${backup}`));
+  for (const line of left) node.append(el('p', 'sync-warn', sentence(line)));
+  if (left.length && more) node.append(el('p', '', 'Below is how it is now. Press Apply again to write that.'));
   node.hidden = false;
 }
 
 /** Everything about one CLI: its files with their lines, its commands, and what else there is to say. */
 function toolSection({ name, skipped, files, commands, allCommands, notes, left }, shell, wereNew) {
-  const section = make('section', 'sync-tool');
-  section.append(make('h3', 'sync-name', name));
+  const section = el('section', 'sync-tool');
+  section.append(el('h3', 'sync-name', name));
   if (skipped) {
-    section.append(make('p', 'sync-quiet', "Skipped, it isn't installed."));
+    section.append(el('p', 'sync-quiet', "Skipped, it isn't installed."));
     return section;
   }
   for (const file of files) {
-    const path = make('div', 'sync-path', file.path);
-    if (file.isNew) path.append(make('span', 'sync-new', 'new'));
-    const lines = make('div', 'sync-lines');
+    const path = el('div', 'sync-path', file.path);
+    if (file.isNew) path.append(el('span', 'sync-new', 'new'));
+    const lines = el('div', 'sync-lines');
     for (const [sign, text] of file.lines) {
-      lines.append(make('div', sign === '+' ? 'sync-added' : 'sync-removed', `${sign} ${text}`));
+      lines.append(el('div', sign === '+' ? 'sync-added' : 'sync-removed', `${sign} ${text}`));
     }
     section.append(path, lines);
   }
   if (commands.lines.length) section.append(...commandParts(commands, shell));
-  for (const line of left) section.append(make('p', 'sync-warn', sentence(line)));
-  for (const note of notes) section.append(make('p', 'sync-note', sentence(note)));
+  for (const line of left) section.append(el('p', 'sync-warn', sentence(line)));
+  for (const note of notes) section.append(el('p', 'sync-note', sentence(note)));
   if (!files.length && !commands.lines.length && !left.length) {
-    section.append(make('p', 'sync-quiet', notes.length ? 'Everything else is up to date.' : 'Up to date.'));
+    section.append(el('p', 'sync-quiet', notes.length ? 'Everything else is up to date.' : 'Up to date.'));
   }
   if (!commands.lines.length && allCommands.lines.length) {
-    const before = attrs(make('details', 'sync-before'), { open: wereNew });
-    before.append(make('summary', '', 'Commands for its MCP servers that you have seen'), ...commandParts(allCommands, shell));
+    const before = attrs(el('details', 'sync-before'), { open: wereNew });
+    before.append(el('summary', '', 'Commands for its MCP servers that you have seen'), ...commandParts(allCommands, shell));
     section.append(before);
   }
   return section;
@@ -213,17 +213,17 @@ function toolSection({ name, skipped, files, commands, allCommands, notes, left 
 
 /** Lines to run, with Copy, and what they do besides. */
 function commandParts({ lines, notes }, shell) {
-  const top = make('div', 'sync-commands-top');
+  const top = el('div', 'sync-commands-top');
   const copy = button('sync-copy', 'Copy', 'Copy these commands', async () => {
     copy.textContent = (await copyText(lines.join('\n'))) ? 'Copied' : "Couldn't copy";
   });
   top.append(
-    make('p', '', `Its MCP servers are in a file that config sync never opens. To change them, run this yourself in ${shell}:`),
+    el('p', '', `Its MCP servers are in a file that config sync never opens. To change them, run this yourself in ${shell}:`),
     copy,
   );
-  const text = make('div', 'sync-lines sync-commands');
-  for (const line of lines) text.append(make('div', '', line));
-  return [top, text, ...notes.map((note) => make('p', 'sync-note', sentence(note)))];
+  const text = el('div', 'sync-lines sync-commands');
+  for (const line of lines) text.append(el('div', '', line));
+  return [top, text, ...notes.map((note) => el('p', 'sync-note', sentence(note)))];
 }
 
 /** The backend's notes are written to follow a name and a colon. */

@@ -30,6 +30,10 @@ export function errorText(err) {
   return (typeof err === 'string' ? err : err?.message) || 'Something went wrong.';
 }
 
+export function clamp(value, low, high) {
+  return Math.max(low, Math.min(value, high));
+}
+
 /** A name for a workspace on `dir`: "D:\code\my app" → "my-app". */
 export function suggestWorkspaceName(dir) {
   const last = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';

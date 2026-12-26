@@ -13,8 +13,9 @@
 
 import { CommentStore, placeText, reviewText } from './comments.js';
 import { DiffView } from './diffview.js';
-import { confirmDialog, showMenu, worktreeDialog } from './dialogs.js';
+import { confirmDialog, showMenu } from './dialogs.js';
 import { createFiles } from './files.js';
+import { worktreeDialog } from './forms.js';
 import { createGitMenu } from './gitmenu.js';
 import { HistoryView } from './history.js';
 import { icon } from './icons.js';

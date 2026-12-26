@@ -12,8 +12,9 @@
 import { ACTIONS, action, actionFor, keyCaps } from './actions.js';
 import { api } from './api.js';
 import { createAttention, nextWaiting } from './attention.js';
-import { showMenu, confirmDialog, workspaceDialog, isDialogOpen, folderDialog, settingsDialog } from './dialogs.js';
+import { showMenu, confirmDialog, isDialogOpen } from './dialogs.js';
 import { askFocus } from './focus.js';
+import { folderDialog, settingsDialog, workspaceDialog } from './forms.js';
 import { TerminalSession, setSeeThrough, setTerminalTheme } from './terminals.js';
 import { onTheme, setTheme, theme, themeChoice } from './theme.js';
 import { initTitlebar, setContextTitle } from './titlebar.js';

@@ -14,7 +14,7 @@
 
 import { showMenu } from './dialogs.js';
 import { icon } from './icons.js';
-import { button, el, errorText, plural } from './parts.js';
+import { button, clamp, el, errorText, plural } from './parts.js';
 import { setTip } from './tooltip.js';
 
 const ROW = 25; // px, as in tableview.css
@@ -42,7 +42,6 @@ const DELIMITERS = { ',': 'Comma', ';': 'Semicolon', '\t': 'Tab' };
 const NUMBER = /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d+)?(?:e[+-]?\d+)?\s?%?$/i;
 const NUMBER_COMMA = /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)?(?:,\d+)?(?:e[+-]?\d+)?\s?%?$/i;
 
-const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const count = (n) => n.toLocaleString('en-US');
 const cells = (n) => `${count(n)} ${n === 1 ? 'cell' : 'cells'}`;
 const oneKind = (text) => text.replace(/\r\n?/g, '\n');
