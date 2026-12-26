@@ -2,9 +2,10 @@
 // jump box and the start screen can do, the list of keys, the theme, the status bar and its messages.
 
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withProject } from './project.mjs';
 import { WINDOWS } from './window.mjs';
@@ -36,6 +37,31 @@ const chosen = (window) =>
       ({ dataset }) => (dataset.kind === 'session' ? 'an open tab' : (dataset.name ?? dataset.folder)),
     ),
   );
+
+/** What the list of workspaces shows, from the top: folders end in "/" ("+" when closed), an open tab is "-". */
+const listed = (window) =>
+  window.look(() =>
+    [...document.querySelectorAll('#workspace-list > li')].map(({ dataset, classList }) => {
+      if (dataset.kind === 'session') return '-';
+      return dataset.kind === 'folder' ? `${dataset.folder}/${classList.contains('collapsed') ? '+' : ''}` : dataset.name;
+    }),
+  );
+
+/** Check that the list of workspaces gets these rows; it is drawn a moment after a key. */
+async function lists(window, rows) {
+  for (let i = 0; i < 50 && (await listed(window)).join() !== rows.join(); i++) await sleep(100);
+  assert.deepEqual(await listed(window), rows);
+}
+
+/** For `withProject`: the workspaces api and web in the folder work, next to demo. */
+const WITH_A_FOLDER = {
+  files: { ...FILES, 'api/b.txt': 'b\n', 'web/c.txt': 'c\n' },
+  before: ({ home, dir }) =>
+    appendFile(
+      path.join(home.root, 'cliws', 'config', 'config.toml'),
+      ['api', 'web'].map((name) => `\n[workspaces.${name}]\ndir = ${JSON.stringify(path.join(dir, name))}\nfolder = "work"\n`).join(''),
+    ),
+};
 
 /** The entries of the jump box, as they are now. */
 const offered = (window) => window.look(() => [...document.querySelectorAll('.picker-item .picker-label')].map((label) => label.textContent));
@@ -138,6 +164,116 @@ describe('The sidebar', { concurrency: WINDOWS }, () => {
         'asked by Delete': 'Remove workspace',
       });
       assert.equal((await window.tabs())[0].running, true);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('goes by the keys: along the rows, in and out of a folder, to its form and to remove it', async () => {
+    await withProject({ ...WITH_A_FOLDER, shell: false }, async (window) => {
+      const FOLDER = 'form.dialog-folder';
+      const keys = async (...pressed) => {
+        for (const key of pressed) await window.press(key);
+        return chosen(window);
+      };
+      await window.look(() => document.querySelector('#workspace-list').focus());
+      await lists(window, ['work/', 'api', 'web', 'demo']);
+      assert.deepEqual(await keys('Home'), ['work']);
+      assert.deepEqual(await keys('ArrowDown'), ['api']);
+      assert.deepEqual(await keys('End'), ['demo']);
+      assert.deepEqual(await keys('ArrowUp'), ['web']);
+      assert.deepEqual(await keys('ArrowLeft'), ['work'], 'from a workspace to the folder it is in');
+
+      await window.press('ArrowLeft');
+      await lists(window, ['work/+', 'demo']);
+      await window.reload();
+      await lists(window, ['work/+', 'demo']);
+      await window.look(() => document.querySelector('#workspace-list').focus());
+      await keys('Home', 'ArrowRight');
+      await lists(window, ['work/', 'api', 'web', 'demo']);
+      assert.deepEqual(await keys('ArrowRight'), ['api'], 'and from an open folder into it');
+
+      // A closed folder that gets another name stays closed.
+      await keys('Home', 'ArrowLeft', 'F2');
+      await window.fill(`${FOLDER} input[id$="-name"]`, 'jobs');
+      await window.click(`${FOLDER} button[type="submit"]`);
+      await lists(window, ['jobs/+', 'demo']);
+      assert.deepEqual(await chosen(window), ['jobs']);
+
+      await window.look(() => document.querySelector('#workspace-list').focus());
+      await window.press('Delete');
+      await window.waitFor('the question', () => /2 workspaces move up to the top level/.test(document.querySelector('.dialog-confirm')?.textContent ?? ''));
+      await window.click('.dialog-confirm button', 'Remove');
+      await window.waitFor('no folder', () => !document.querySelector('.folder-item') && !document.querySelector('.backdrop'));
+      assert.deepEqual((await listed(window)).sort(), ['api', 'demo', 'web']);
+      assert.deepEqual(await window.tabs(), [], 'none of it starts anything');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('finds a workspace by what is typed in the list, and is whole again once it is opened', async () => {
+    await withProject({ ...WITH_A_FOLDER, shell: false }, async (window) => {
+      const count = () => window.look(() => document.querySelector('#ws-count').textContent);
+      const all = ['work/', 'api', 'web', 'demo'];
+      await window.look(() => document.querySelector('#workspace-list').focus());
+      await window.type('work');
+      await lists(window, ['work/', 'api', 'web']);
+      assert.equal(await count(), '2/3');
+      await window.type(' ap');
+      await lists(window, ['work/', 'api']);
+      assert.deepEqual(await window.look(() => [...document.querySelectorAll('#workspace-list mark')].map((mark) => mark.textContent)), ['work', 'ap']);
+      await window.screenshot('sidebar-search');
+
+      // Enter in the search box: the menu of the first workspace. The search stays until something is opened there.
+      await window.press('Enter');
+      await window.waitFor('its menu', () => document.querySelector('.menu .menu-title')?.textContent === 'api');
+      await window.press('Escape');
+      await window.waitFor('no menu', () => !document.querySelector('.menu'));
+      assert.deepEqual(await listed(window), ['work/', 'api']);
+      await window.click('#ws-search');
+      await window.press('Enter');
+      await window.click('.menu-item', 'Shell');
+      await lists(window, ['work/', 'api', '-', 'web', 'demo']);
+      assert.equal(await window.look(() => document.querySelector('#ws-search').value), '');
+      assert.equal(await count(), '3');
+
+      await window.fill('#ws-search', 'nowhere');
+      await window.waitFor('that nothing matches', () => /“nowhere”/.test(document.querySelector('#ws-search-empty:not([hidden])')?.textContent ?? ''));
+      await window.press('Escape');
+      await lists(window, [...all.slice(0, 2), '-', ...all.slice(2)]);
+      await window.press('Escape');
+      await window.waitFor('the keyboard in the terminal', () => document.activeElement.closest('.terminal-pane'));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('has the recent folders below, which the user can hide and forget', async () => {
+    const before = async ({ home, dir }) => {
+      const now = Math.floor(Date.now() / 1000);
+      const dirs = ['one', 'two'].map((name) => path.join(dir, name));
+      for (const one of dirs) await mkdir(one);
+      await mkdir(path.dirname(home.stateFile), { recursive: true });
+      await writeFile(home.stateFile, JSON.stringify({ dir_used: { [dirs[0]]: now, [dirs[1]]: now - 60 } }));
+    };
+    await withProject({ files: FILES, shell: false, before }, async (window) => {
+      const recent = () => window.look(() => [...document.querySelectorAll('#recent-list .recent-name')].map((name) => name.textContent));
+      const showing = () => window.look(() => document.querySelector('#recent-list').getClientRects().length > 0);
+      assert.deepEqual(await recent(), ['one', 'two']);
+      await window.click('#recent-toggle');
+      assert.equal(await showing(), false);
+      await window.reload();
+      assert.equal(await showing(), false);
+      await window.click('#recent-toggle');
+      assert.equal(await showing(), true);
+
+      // A tab opened there is listed under it.
+      await window.click('#recent-list .recent-item', 'one');
+      await window.click('.menu-item', 'Shell');
+      await window.waitFor('its tab', () => document.querySelector('#recent-list .recent-item + .session-item'));
+
+      await window.look(() => [...document.querySelectorAll('#recent-list .recent-item')].at(-1).focus());
+      await window.press('Delete');
+      await window.waitFor('one left', () => document.querySelectorAll('#recent-list .recent-item').length === 1);
+      assert.deepEqual(await recent(), ['one']);
       assert.deepEqual(window.problems, []);
     });
   });
@@ -277,6 +413,38 @@ describe('The status bar', { concurrency: WINDOWS }, () => {
       await window.screenshot('status-problem');
       await window.click('.status-message .status-close');
       await window.waitFor('it to close', () => !document.querySelector('.status-message'));
+    });
+  });
+
+  test('has the repository of what is chosen, its branch and what changed, and a click shows that', async () => {
+    const project = { files: { ...FILES, 'b.txt': 'b\n' }, uncommitted: { 'a.txt': 'changed\n', 'new.txt': 'new\n' }, shell: false };
+    // A workspace outside the repository.
+    const before = async ({ home }) => {
+      const plain = path.join(home.root, 'plain');
+      await mkdir(plain);
+      await appendFile(path.join(home.root, 'cliws', 'config', 'config.toml'), `\n[workspaces.plain]\ndir = ${JSON.stringify(plain)}\n`);
+    };
+    await withProject({ ...project, before }, async (window) => {
+      const shows = (text) =>
+        window.waitFor(`${text} in the status bar`, (text) => [...document.querySelectorAll('#status-right > *')].map((item) => item.textContent).join(' | ') === text, text);
+      await shows('projects | main | ~1 ?1');
+      assert.equal(await window.look(() => document.querySelector('#review-count').textContent), '2');
+      assert.equal(await window.look(() => document.querySelector('#status-right .git-changes').classList.contains('tone-warn')), true);
+
+      await window.look(() => document.querySelector('#workspace-list').focus());
+      await window.click('#workspace-list li', 'plain');
+      await window.waitFor('the menu', () => document.querySelector('.menu-item'));
+      await window.press('Escape');
+      await shows('not a git repository');
+      assert.equal(await window.look(() => document.querySelector('#review-count').hidden), true);
+
+      await window.click('#workspace-list li', 'demo');
+      await window.waitFor('the menu', () => document.querySelector('.menu-item'));
+      await window.press('Escape');
+      await shows('projects | main | ~1 ?1');
+      await window.click('#status-right .git-changes');
+      await window.waitFor('the changes', () => document.querySelectorAll('#review:not([hidden]) .file-row').length === 2);
+      assert.deepEqual(window.problems, []);
     });
   });
 

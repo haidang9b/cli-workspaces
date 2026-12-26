@@ -110,6 +110,27 @@ test('a recent folder is saved as a workspace, with a name made of its own', asy
   }
 });
 
+test('a workspace that gets another name keeps its open tab, also when it is removed', async () => {
+  await withProject({ files: { 'a.txt': 'a\n', 'api/b.txt': 'b\n' }, also: { api: 'api' } }, async (window, { home }) => {
+    const rows = () => window.look(() => [...document.querySelectorAll('#workspace-list > li')].map(({ dataset }) => dataset.name ?? 'a tab').join());
+    await window.click('#workspace-list li', 'demo', { button: 'right' });
+    await window.click('.menu-item', 'Edit…');
+    await window.fill(`${DIALOG} input[id$="-name"]`, 'shop');
+    await window.click(`${DIALOG} button[type="submit"]`);
+    await window.waitFor('the new name, on the tab too', () => document.querySelector('.workspace-item[data-name="shop"] + .session-item') && window.cliws.tabs()[0].name.startsWith('shop: '));
+    assert.match(await home.config(), /\[workspaces\.shop\]/);
+
+    await window.click('#workspace-list li', 'shop', { button: 'right' });
+    await window.click('.menu-item', 'Remove…');
+    await window.click('.dialog-confirm button', 'Remove');
+    await window.waitFor('it to go', () => !document.querySelector('.workspace-item[data-name="shop"]'));
+    assert.equal(await rows(), 'api');
+    assert.equal(await window.look(() => document.querySelector('#workspace-list [aria-selected="true"]')?.dataset.name), 'api', 'the one next to it is chosen');
+    assert.equal((await window.tabs())[0].running, true);
+    assert.deepEqual(window.problems, []);
+  });
+});
+
 test('a terminal that is still starting leaves the keys where the user went', async () => {
   await withProject({ files: {}, repo: false }, async (window) => {
     const prompt = (pane) =>
