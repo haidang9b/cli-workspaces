@@ -25,6 +25,7 @@ All in the **window**.
 - **B5.** Typing also finds files by name in the active tab's directory. Enter opens one in Files.
 - **B6.** Files come in after the rest, below it, and never move the row that is selected.
 - **B7.** Files that Files doesn't open, such as a CLI's login, aren't listed.
+- **B8.** Added 2026-12-26: after a `>`, it lists what the window can do (its **actions**), with their keys. Without it, an action is listed only when a word of its name was begun, below the files and not before they're in, so Enter never runs one instead of opening a file.
 
 ## Hard rules
 
@@ -41,6 +42,7 @@ All in the **window**.
 
 - **Ctrl+Shift+P.** It's free, and close to VS Code's.
 - **The sidebar keeps its own search.** It filters the tree in place, which is something else.
+- **Actions joined later** (2026-12-26, with the redesign of the window). They were out of scope at first, to keep the box about places. But everything else that can be done was only to be found by knowing its key. The `>` keeps the two apart. No action writes to a session.
 - **Enter on a workspace opens the menu**, as Enter in the sidebar does, not its saved layout right away as a double-click does.
 
 ## Where it lives
@@ -54,10 +56,10 @@ All in the **window**.
 |---|---|
 | End to end, window: three tabs, a few workspaces; jump by typing, by Enter alone, and Esc back into the terminal | B1, B2, B3, B4 |
 | End to end, window: jump to a file; a login file isn't found | B5, B6, B7 |
+| End to end, window: actions after a `>`, and by a word of their name (`frame.test.mjs`); an early Enter opens the file (`jump.test.mjs`) | B8 |
 
 ## Out of scope
 
-- **Commands** such as "split this tab": the box goes to places.
 - **Saved sessions.** Resume… has its own list; they could join later.
 - **The TUI.**
 

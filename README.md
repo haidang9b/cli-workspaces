@@ -37,7 +37,7 @@ Working with AI coding CLIs means a lot of terminals: one per project, per CLI, 
 
 ## 🎬 Demo
 
-![The CLI Workspaces window: workspaces in folders on the left, three session tabs, the first split into two terminals, and the git status in the bottom right corner](docs/images/desktop-window.png)
+![The CLI Workspaces window: workspaces in folders on the left with their open tabs under them, four session tabs, the last one split into two terminals, and the git status in the bottom right corner](docs/images/desktop-window.png)
 
 The desktop window: workspaces in their folders on the left, one tab per session (this one split into two panes), and the git status of the active tab's folder in the corner. `cliws tui` gives you the same layout [inside a terminal](docs/tui.md).
 

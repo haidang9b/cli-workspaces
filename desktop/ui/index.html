@@ -1,10 +1,13 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CLI Workspaces</title>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <!-- Before anything is drawn: which theme. -->
+  <script type="module" blocking="render" src="theme.js"></script>
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="review.css">
   <link rel="stylesheet" href="files.css">
@@ -27,32 +30,39 @@
     <header id="titlebar" class="titlebar" data-tauri-drag-region>
       <div class="titlebar-brand" data-tauri-drag-region>
         <img class="titlebar-icon" src="icon.png" alt="" draggable="false" data-tauri-drag-region>
-        <span class="titlebar-app" data-tauri-drag-region>CLI Workspaces</span>
-        <span id="app-version" class="titlebar-version" data-tauri-drag-region></span>
-      </div>
-      <div id="titlebar-title" class="titlebar-title" data-tauri-drag-region></div>
-      <div class="titlebar-actions">
-        <button id="toggle-files" class="titlebar-button review-toggle" title="Files: browse, read and edit next to the terminal (Ctrl+Shift+E)" aria-label="Files" aria-expanded="false"></button>
-        <button id="toggle-review" class="titlebar-button review-toggle" title="Review: changes, history and worktrees (Ctrl+Shift+G)" aria-label="Review" aria-expanded="false"><span id="review-count" class="review-count" hidden></span></button>
-        <button id="open-settings" class="titlebar-button" title="Settings: backdrop, opacity, folder color (Ctrl+,)" aria-label="Settings"></button>
+        <span id="app-name" class="titlebar-app" data-tauri-drag-region>CLI Workspaces</span>
         <button id="toggle-sidebar" class="titlebar-button" title="Show or hide workspaces (Ctrl+Shift+B)" aria-label="Show or hide workspaces">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11"/><rect class="panel-fill" x="2" y="3" width="3" height="10"/></svg>
         </button>
       </div>
-      <div class="window-controls">
-        <button id="win-min" class="window-control" title="Minimize" aria-label="Minimize">
-          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg>
-        </button>
-        <button id="win-max" class="window-control" title="Maximize" aria-label="Maximize">
-          <svg class="icon-maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
-          <svg class="icon-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5v-2h7v7h-2"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
-        </button>
-        <button id="win-close" class="window-control close" title="Close" aria-label="Close">
-          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg>
-        </button>
+      <button id="command-center" class="command-center" aria-label="Go to a tab, a workspace or a file, or run an action"><span id="titlebar-title" class="titlebar-title">Go to a tab, workspace or file</span></button>
+      <div class="titlebar-end" data-tauri-drag-region>
+        <button id="toggle-files" class="titlebar-button review-toggle" title="Files: browse, read and edit next to the terminal (Ctrl+Shift+E)" aria-label="Files" aria-expanded="false"></button>
+        <button id="toggle-review" class="titlebar-button review-toggle" title="Review: changes, history and worktrees (Ctrl+Shift+G)" aria-label="Review" aria-expanded="false"><span id="review-count" class="review-count" hidden></span></button>
+        <button id="open-settings" class="titlebar-button" title="Settings (Ctrl+,)" aria-label="Settings"></button>
+        <div class="window-controls">
+          <button id="win-min" class="window-control" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg>
+          </button>
+          <button id="win-max" class="window-control" title="Maximize" aria-label="Maximize">
+            <svg class="icon-maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
+            <svg class="icon-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5v-2h7v7h-2"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
+          </button>
+          <button id="win-close" class="window-control close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg>
+          </button>
+        </div>
       </div>
     </header>
     <aside id="sidebar">
+      <button id="new-workspace" class="new-workspace">New workspace</button>
+      <div id="sidebar-search" class="sidebar-search" role="search">
+        <input id="ws-search" class="ws-search" type="search" placeholder="Search"
+               aria-label="Search workspaces and folders" title="Search workspaces and folders (Ctrl+Shift+F)&#10;In a terminal, that key finds in its output"
+               autocomplete="off" spellcheck="false">
+        <button id="ws-search-clear" class="ws-search-clear icon-button" type="button" tabindex="-1"
+                title="Clear the search (Esc)" aria-label="Clear the search" hidden>×</button>
+      </div>
       <div class="sidebar-head">
         <span class="sidebar-title">Workspaces</span>
         <span id="ws-count" class="count"></span>
@@ -60,14 +70,6 @@
           <button id="new-folder" class="icon-button sidebar-tool" title="New folder: group workspaces, like work/ or learning/" aria-label="New folder"></button>
           <button id="open-folder" class="icon-button sidebar-tool" title="Open a folder without saving it as a workspace (Ctrl+Shift+O)" aria-label="Open a folder"></button>
         </span>
-      </div>
-      <button id="new-workspace" class="new-workspace" title="New workspace (Ctrl+Shift+N)">+ New workspace</button>
-      <div id="sidebar-search" class="sidebar-search" role="search">
-        <input id="ws-search" class="ws-search" type="search" placeholder="Search workspaces and folders"
-               aria-label="Search workspaces and folders" title="Search workspaces and folders (Ctrl+Shift+F)&#10;In a terminal, that key finds in its output"
-               autocomplete="off" spellcheck="false">
-        <button id="ws-search-clear" class="ws-search-clear icon-button" type="button" tabindex="-1"
-                title="Clear the search (Esc)" aria-label="Clear the search" hidden>×</button>
       </div>
       <p id="ws-search-empty" class="search-empty" role="status" hidden></p>
       <ul id="workspace-list" class="workspace-list" role="tree" tabindex="0" aria-label="Workspaces"></ul>
@@ -81,33 +83,28 @@
     <main id="main">
       <div id="tabbar" class="tabbar">
         <div id="tabs" class="tabs" role="tablist"></div>
-        <button id="new-tab" class="icon-button" title="New session (Ctrl+Shift+T)">+</button>
+        <button id="new-tab" class="icon-button" title="New session (Ctrl+Shift+T)" aria-label="New session"></button>
         <button id="tab-layout" class="icon-button" title="Layout of this tab: split it into 2, 3 or 4 panes (Ctrl+Shift+L)" aria-label="Layout"></button>
       </div>
       <div id="terminal-host" class="terminal-host">
         <div id="welcome" class="welcome">
-          <h1>CLI Workspaces</h1>
-          <p id="welcome-version" class="welcome-version"></p>
-          <p id="welcome-text">Pick a workspace on the left to open a shell or a CLI in it.</p>
-          <section id="last-tabs" class="last-tabs" aria-label="Tabs that were open last time" hidden></section>
-          <p class="welcome-keys">
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> new session ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> new workspace ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> open folder ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> go to ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> search ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> files ·
-            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> review ·
-            <kbd>Ctrl</kbd>+<kbd>Tab</kbd> switch tabs
-          </p>
-          <p class="welcome-note">Every tab is the real CLI or shell, untouched. CLI Workspaces stores no keys or tokens. Only your own git goes online, and only when you click something like Push, Pull or Fetch.</p>
+          <div class="welcome-inner">
+            <h1>Where do you want to work?</h1>
+            <p id="welcome-text" class="welcome-lead">Open a shell or a CLI in one of your workspaces, or in any folder.</p>
+            <section id="last-tabs" class="last-tabs" aria-label="Tabs that were open last time" hidden></section>
+            <div id="welcome-columns" class="welcome-columns"></div>
+            <p class="welcome-note">Every tab is the real CLI or shell, untouched. CLI Workspaces stores no keys or tokens. Only your own git goes online, and only when you click something like Push, Pull or Fetch. <span id="welcome-version" class="welcome-version"></span></p>
+          </div>
         </div>
       </div>
     </main>
     <aside id="review" class="review" aria-label="Files and review" hidden></aside>
     <footer id="statusbar" class="statusbar">
+      <span id="status-sessions" class="status-sessions" hidden></span>
+      <button id="status-waiting" class="status-item status-waiting" title="Go to the next one (Ctrl+Shift+A)" hidden></button>
       <span id="status-left" class="status-left"></span>
       <span id="status-right" class="status-right"></span>
+      <button id="show-shortcuts" class="status-item status-keys" title="Keyboard shortcuts (Ctrl+Shift+/)" aria-label="Keyboard shortcuts"></button>
     </footer>
   </div>
   <div id="overlay-root"></div>

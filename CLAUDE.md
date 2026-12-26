@@ -7,7 +7,7 @@ Guidance for Claude Code when working in this repository.
 **CLI Workspaces** is a Rust app that makes it easier to manage the terminals I run AI coding CLIs in: Claude Code, GitHub Copilot CLI, Gemini CLI, Codex CLI, and others later. It ships as a CLI (`cliws`, which also has an in-terminal TUI) and a **desktop window** (`cliws-app`, Tauri). It has five features:
 
 1. **Terminal manager** (done), in two forms sharing one core:
-   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left as a tree of folders with a **+ New workspace** button and a search box (Ctrl+Shift+F outside a terminal; in one, that key finds in its output) that filters workspaces, folders and recent folders as you type, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces and folders. Rounded corners throughout, and a Settings dialog for the window backdrop (Mica / Acrylic) with an opacity slider and the default folder color. **Open folder** (Ctrl+Shift+O) opens any folder without saving it; such folders show under Recent folders.
+   - **Desktop window** (`cliws-app`; `cliws` with no command opens it): workspaces on the left as a tree of folders, each with its open tabs under it, with a **New workspace** button and a search box (Ctrl+Shift+F outside a terminal; in one, that key finds in its output) that filters workspaces, folders and recent folders as you type, sessions as tabs on top (a tab can be split into 2-4 terminals in a preset layout), VS Code-style git status bottom-right, and the real terminals inside (xterm.js), plus dialogs to create, edit and remove workspaces and folders. A dark and a light theme, one box for places and actions (Ctrl+Shift+P, `>` for actions), and a Settings dialog for the theme, the window backdrop (Mica / Acrylic) with an opacity slider and the default folder color. **Open folder** (Ctrl+Shift+O) opens any folder without saving it; such folders show under Recent folders.
    - **TUI** (`cliws tui`): the same layout inside a terminal, for SSH or VS Code's terminal.
    Tabs show which session is waiting for input, and are named after what their program says it's doing (the
    terminal title it sets, OSC 0/2, tidied by `tidy_title` / `tidyTitle`) unless the user renamed the tab or pane.
@@ -238,11 +238,13 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # min/max/close, window title), attention.js (when the taskbar button counts and flashes, and
                  # which waiting pane is next),
                  # icons.js (line SVGs built with DOM calls),
+                 # theme.css (every color and size, dark and light), theme.js (which one is on), actions.js (what the
+                 # window can do, with its keys), shortcuts.js (the list of keys), startscreen.js, sidebarwidth.js,
                  # tooltip.js (the window's own tooltips for every `title`), lasttabs.js (remembers the open tabs,
                  # offers them on the start screen; brings back closed ones), resume.js (Resume…: pick a saved session), style.css, the review panel
                  # (review.js + review.css, history.js, diffview.js, comments.js, reviewparts.js, gitmenu.js, stashes.js,
                  # prompts.js: pick from a list, ask for text), jump.js (go to a tab, workspace or file by
-                 # typing, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
+                 # typing, or run an action after `>`, Ctrl+Shift+P), matching.js (names by typed words, for it and the sidebar's search), Files
                  # (files.js, documents.js, codeview.js, markdown.js, diagram.js, notebook.js, media.js,
                  # tableview.js and their css, links.js), outputlinks.js (Ctrl+click on a path or web address in
                  # the output), webaddress.js (the menu of an address: all of it, to open or copy),
@@ -373,6 +375,11 @@ Gemini looks for a session only in *the project of the directory it's started in
 - Tooltips are the window's own (`ui/tooltip.js`): every `title` becomes `data-tip` as soon as it's set, and
   one styled element shows it, updated in place. Native ones blinked whenever a title changed, which tab
   titles do many times a second while a CLI animates its terminal title. Use `setTip` for text that changes.
+- Colors and sizes come from `ui/theme.css`, never from another style sheet, and work in both themes: look at a new
+  component in dark and in light. Why it looks as it does: `specs/decisions/window-look.md`. `api::window_theme` gives
+  Mica / Acrylic the page's theme.
+- What the window can do is an **action** in `ui/actions.js`: shortcuts, jump box, start screen and the list of keys all
+  come from it. An action never writes to a session.
 - App shortcuts are Ctrl+Shift+letter (like Windows Terminal) plus Ctrl+Tab / Ctrl+1-9, handled in a
   capture-phase listener so the terminal never sees them. Ctrl+C copies only when there's a selection.
 - Folders: the sidebar is `overview.tree` (from `folders::tree`) minus the contents of closed folders (closed
@@ -387,8 +394,8 @@ Gemini looks for a session only in *the project of the directory it's started in
   contract is in `ui/README.md`; one that can be typed in has `editing` and `commit()`, or closing loses text.
 - See-through window: tauri.conf.json has `transparent: true`; `api::apply_backdrop` turns Mica / Acrylic on
   and clears the webview's own background (an opaque one when there's no backdrop, so nothing flashes at
-  start). The page paints only the big surfaces with `--alpha` (each once, so it never stacks); menus and
-  dialogs stay solid. Terminals then draw no background (`setSeeThrough` in terminals.js), and style.css clears
+  start). The page paints only the frame with `--alpha` (once, so it never stacks), and the cards on it as a tint;
+  menus and dialogs stay solid. Terminals then draw no background (`setSeeThrough` in terminals.js), and style.css clears
   the black that xterm.css puts behind the canvas.
 - Split tabs: a tab holds 1-4 panes in a preset layout (`layout.rs` ids); each pane is its own
   `TerminalSession`, or empty with a picker. A pane starts a program only when the user picks it or saved it in

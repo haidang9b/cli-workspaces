@@ -1,20 +1,23 @@
-// The jump box (Ctrl+Shift+P): one list of places to go to, that gets shorter as you type. app.js says what there
-// is and goes there; what is listed, in which order, and what matches is decided here.
+// The jump box (Ctrl+Shift+P): one list of places to go to, that gets shorter as you type, and of what the window can
+// do (actions.js): below the places when a word of its name is typed, or alone after a ">". app.js says what there is and goes
+// there; what is listed, in which order, and what matches is decided here.
 //
 // Tab names, program titles and directories are untrusted text: textContent only. What is typed stays in the box:
 // it isn't kept, and never reaches a session.
 //
-// A place is { id, heading, name, about, symbol, hex, icon, here, gone, go }:
+// A place is { id, heading, name, about, symbol, hex, icon, here, keys, gone, go }:
 //   heading   the group it's listed in
 //   about     what else is known of it, shown behind the name: texts, which are searched too, and { dir }, a
 //             directory, of which only the last name is searched (or "d" would find everything on D:)
 //   symbol    a workspace's icon, in its color `hex`; or `icon`, one of icons.js
 //   here      it's where the user already is
+//   keys      the shortcut that does the same
 //   gone()    whether it closed since the box opened; without it, a place stays
 //   go()      go there
 
+import { keyCaps } from './actions.js';
 import { errorText } from './dialogs.js';
-import { markedSpan, matchesWords, searchWords } from './matching.js';
+import { markedSpan, matchesWords, searchWords, startsWords } from './matching.js';
 import { pickDialog } from './prompts.js';
 import { el } from './reviewparts.js';
 
@@ -42,6 +45,7 @@ function draw(place, words) {
   }
   if (place.here) about.append(el('span', 'jump-part', 'current'));
   const nodes = [markedSpan('picker-label', place.name, words), about];
+  if (place.keys) nodes.push(keyCaps(place.keys));
   if (place.icon) return nodes; // the list draws that one
   const symbol = el('span', 'jump-symbol', place.symbol);
   if (place.hex) symbol.style.setProperty('--ws-color', place.hex);
@@ -113,6 +117,7 @@ function createFileSearch({ find, changed }) {
  *   openWorkspace(name), openRecent(dir)   show the menu of what to run there
  *   findFiles(dir, text)   the search of the Files view: a promise of { files: [path], more }, the best match first
  *   openFile(dir, path)    open one of them in Files
+ *   actions()       what the window can do now (actions.js), and runAction(id)
  *   dismissed()     nothing was picked
  * `refresh()`: a tab closed; call it so that the open box doesn't offer it anymore.
  */
@@ -164,6 +169,17 @@ export function createJump({ host }) {
     ];
   }
 
+  const actionPlaces = () =>
+    host.actions().map(({ id, group, name, icon, keys }) => ({
+      id: `action ${id}`,
+      heading: 'Actions',
+      name,
+      about: [group],
+      icon,
+      keys,
+      go: () => host.runAction(id),
+    }));
+
   function filePlace(dir, path) {
     const name = path.split('/').pop();
     return {
@@ -189,17 +205,29 @@ export function createJump({ host }) {
   async function open() {
     // As it is now: a list that changes its order while someone picks from it can't be used.
     const all = places();
+    const actions = actionPlaces();
     const tab = host.tabs().find(({ active }) => active); // the one whose files are found
     const files = createFileSearch({ find: (text) => host.findFiles(tab.dir, text), changed: () => redraw?.() });
     const picked = await pickDialog({
       title: 'Go to',
-      placeholder: `Type a part of a tab, workspace${tab ? ', folder or file' : ' or folder'}`,
+      placeholder: `A tab, workspace${tab ? ', folder or file' : ' or folder'}, or > for what you can do`,
       find(text) {
-        const words = searchWords(text);
-        const rows = all.filter((place) => !place.gone?.() && matches(place, words)).map((place) => rowOf(place, words));
-        if (!tab || !host.hasTab(tab.id)) return rows;
+        const only = /^\s*>(.*)$/s.exec(text)?.[1]; // what comes after the ">"
+        const words = searchWords(only ?? text);
+        const found = (list) => list.filter((place) => !place.gone?.() && matches(place, words)).map((place) => rowOf(place, words));
+        if (only !== undefined) return found(actions);
+        // Without anything typed it's a list of places. Its last line says there is more.
+        if (!words.length) {
+          files.answerTo(''); // no more searches
+          return [...found(all), { note: 'Type > to see everything you can do here.' }];
+        }
+        // Someone who types a name wants the place. So an action is below them, needs a word of it begun, and isn't
+        // there before the files are: an Enter that comes early would run it instead of opening the file.
+        const begun = () => found(actions.filter(({ name }) => startsWords(words, name)));
+        if (!tab || !host.hasTab(tab.id)) return [...found(all), ...begun()];
         const path = text.trim().replaceAll('\\', '/');
-        return [...rows, ...fileRows(tab.dir, files.answerTo(path), searchWords(path))];
+        const answer = files.answerTo(path);
+        return [...found(all), ...fileRows(tab.dir, answer, searchWords(path)), ...(answer ? begun() : [])];
       },
       opened: (again) => (redraw = again),
     });

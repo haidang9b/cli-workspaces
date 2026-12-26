@@ -13,6 +13,34 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.3.1 (unreleased)
+
+- **The desktop window has a new look.** The title bar, sidebar and status bar
+  are one quiet frame, and the terminals are cards on it. Color now says
+  something: a workspace's icon, what is chosen, a session that waits (amber),
+  how something went. Small text is easier to read.
+- **A light theme.** Settings > Theme: dark, light, or as Windows is set. The
+  terminals, the editor and the diagrams follow. Dark is still what you get
+  until you choose.
+- **Your open tabs are in the sidebar**, each under its workspace, with what
+  runs in it and whether it waits for you. Click one to go there. The status
+  bar says how many sessions wait; a click takes you to the next one.
+- **Everything the window can do is in one box.** Press Ctrl+Shift+P, or click
+  the middle of the title bar, and type `>`: split a tab, switch the theme, open
+  Settings and so on, each with its key. Ctrl+Shift+/ lists all keys.
+- **A new session where you are takes one step.** Ctrl+Shift+T and Enter opens
+  another shell in the folder of the tab you're in. Your CLIs and saved
+  commands are in the same list, and other folders and workspaces below it.
+- **The start screen has things to click**: the workspaces you used last, and
+  what to do next.
+- **The sidebar can be wider or narrower**: drag its edge.
+- What goes wrong shows in a card that you can close, instead of a line that is
+  gone after a few seconds.
+- Typing a color that isn't one in Settings no longer moves the buttons away
+  just as you click one.
+- Moved: the button that hides the workspaces is now at the left of the title
+  bar, and the version is in the tooltip of the window's name.
+
 ## 0.3.0 (2026-12-26)
 
 - **Find a past conversation**: `cliws history` lists the sessions Claude Code

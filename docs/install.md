@@ -76,6 +76,6 @@ cliws --version
 
 `%USERPROFILE%\.local\bin` is where Claude Code installs itself, so it's usually on PATH already. Any folder on PATH works. `cliws` looks for `cliws-app.exe` next to itself.
 
-`cliws --version` prints the version and the git commit the build came from, such as `cliws 0.2.0 (15a8575)`; `-dirty` means it was built with uncommitted changes. The window shows the same in its title bar. Both programs always share one version; see [CHANGELOG.md](../CHANGELOG.md).
+`cliws --version` prints the version and the git commit the build came from, such as `cliws 0.2.0 (15a8575)`; `-dirty` means it was built with uncommitted changes. The window shows the same when you point at its name in the title bar. Both programs always share one version; see [CHANGELOG.md](../CHANGELOG.md).
 
 The desktop window uses Microsoft Edge WebView2, which comes with Windows 11. The first `.\build.cmd app` takes a few minutes. To pin it to Start, right-click `cliws-app.exe` and choose **Pin to Start**.

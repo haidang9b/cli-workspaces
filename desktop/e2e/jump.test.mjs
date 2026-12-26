@@ -97,6 +97,8 @@ function filesListed(window) {
     const rows = [...document.querySelector('.picker-list').children];
     const files = rows.slice(rows.findIndex((node) => node.matches('.picker-heading') && node.textContent === 'Files') + 1);
     if (files.length === rows.length) return [];
+    const next = files.findIndex((node) => node.matches('.picker-heading')); // the actions
+    if (next >= 0) files.length = next;
     return files.filter((node) => node.matches('.picker-item')).map((node) => [...node.querySelectorAll('.picker-label, .picker-detail')].map((part) => part.textContent).join(' | '));
   });
 }

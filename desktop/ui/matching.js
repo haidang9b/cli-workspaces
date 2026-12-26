@@ -33,6 +33,12 @@ export function matchesWords(words, ...texts) {
   return words.every((word) => folded.some((text) => text.includes(word)));
 }
 
+/** Every one of `words` is how a word in one of `texts` starts: "al" finds "Always", not "Smaller". */
+export function startsWords(words, ...texts) {
+  const known = texts.flatMap(searchWords);
+  return words.every((word) => known.some((one) => one.startsWith(word)));
+}
+
 /** Where `words` are in `text`: sorted [start, end) ranges that don't overlap. */
 function searchHits(words, text) {
   if (!words.length) return [];

@@ -98,12 +98,13 @@ function waits(window, index, pane, text) {
   );
 }
 
-/** The rows of the sidebar from top to bottom, with their dot if they show one: ['work', 'api ●']. */
+/** The rows of the sidebar from top to bottom, an open tab as '> its workspace', with their dot if they show one: ['work', 'api', '> api ●']. */
 function rows(window) {
   return window.look(() =>
     [...document.querySelectorAll('#workspace-list > li')].map((row) => {
       const dots = [...row.querySelectorAll('.waiting')].filter((dot) => dot.getClientRects().length > 0);
-      return [row.dataset.name ?? row.dataset.folder, ...dots.map((dot) => dot.textContent)].join(' ');
+      const name = row.dataset.name ?? row.dataset.folder ?? `> ${row.dataset.workspace}`;
+      return [name, ...dots.map((dot) => dot.textContent)].join(' ');
     }),
   );
 }
@@ -299,7 +300,7 @@ describe('a waiting session', { concurrency: WINDOWS }, () => {
     });
   });
 
-  test('has a dot on its workspace in the sidebar, or on the closed folder around it, until it is seen', async () => {
+  test('has a dot on its row in the sidebar, or on the closed folder around it, until it is seen', async () => {
     await withProject({ files: { 'says.mjs': PROGRAM }, repo: false, before: withFolders }, async (window, project) => {
       await isPrompt(window, 0, 0);
       await openShell(window, 'api', 1);
@@ -309,19 +310,19 @@ describe('a waiting session', { concurrency: WINDOWS }, () => {
       await waits(window, 1, 0, 'may I');
       await window.waitFor('the dot', () => document.querySelector('#workspace-list .waiting'));
       // demo is saved for the same directory, but nothing waits in it.
-      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api ●', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api', '> api ●', 'demo', '> demo']);
       await window.screenshot('waiting-workspace');
       await window.click('#workspace-list li', 'clients');
-      assert.deepEqual(await rows(window), ['work', 'work/clients ●', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'work/clients ●', 'demo', '> demo']);
       await window.click('#workspace-list li', 'work');
-      assert.deepEqual(await rows(window), ['work ●', 'demo']);
+      assert.deepEqual(await rows(window), ['work ●', 'demo', '> demo']);
       await window.screenshot('waiting-folder');
 
       await window.click('#tabs .tab:nth-child(2)');
-      assert.deepEqual(await rows(window), ['work', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'demo', '> demo']);
       await window.click('#workspace-list li', 'work');
       await window.click('#workspace-list li', 'clients');
-      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api', '> api', 'demo', '> demo']);
       assert.deepEqual(window.problems, []);
     });
   });
@@ -331,7 +332,7 @@ describe('a waiting session', { concurrency: WINDOWS }, () => {
       const appears = (text, row) => async () => {
         await project.write('one.txt', text);
         await window.waitFor(`the dot on ${row}`, (row) => {
-          const item = [...document.querySelectorAll('#workspace-list > li')].find((li) => li.textContent.includes(row));
+          const item = [...document.querySelectorAll('#workspace-list > li')].find((li) => li.dataset.workspace === row || li.dataset.folder === row);
           return item?.querySelector('.waiting');
         }, row);
       };
@@ -345,12 +346,17 @@ describe('a waiting session', { concurrency: WINDOWS }, () => {
       await window.press('Escape');
       await window.waitFor('the menu to close', () => !document.querySelector('.menu'));
 
+      // On the very row that gets it, too.
       await window.click('#tabs .tab:nth-child(2)');
       await window.click('#tabs .tab:nth-child(1)');
+      await window.click('.session-item[data-workspace="api"]', '', { holding: appears('or this', 'api') });
+      await isAt(window, 1, 0);
+
+      await window.click('#tabs .tab:nth-child(1)');
       await window.click('#workspace-list li', 'work');
-      assert.deepEqual(await rows(window), ['work', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'demo', '> demo']);
       await window.click('#workspace-list li', 'work', { holding: appears('please', 'work') });
-      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api ●', 'demo']);
+      assert.deepEqual(await rows(window), ['work', 'work/clients', 'api', '> api ●', 'demo', '> demo']);
       assert.deepEqual(window.problems, []);
     });
   });

@@ -8,6 +8,7 @@
 
 import { icon } from './icons.js';
 import { button, el } from './reviewparts.js';
+import { onTheme, theme } from './theme.js';
 
 const LIBRARY = new URL('./vendor/mermaid/mermaid.min.js', import.meta.url).href;
 const MAX_CACHED = 60;
@@ -20,6 +21,17 @@ let library = null;
 let count = 0;
 /** source -> what draw() resolved to, oldest first. */
 const drawn = new Map();
+/** The theme Mermaid was set up for, and what each picture on show was drawn from. */
+let setUpFor = null;
+const sources = new WeakMap();
+
+onTheme(async () => {
+  drawn.clear();
+  for (const img of document.querySelectorAll('.diagram-picture')) {
+    const result = await draw(sources.get(img) ?? '');
+    if (!result.error) img.src = result.url; // the same size: only its colors changed
+  }
+});
 
 function loadLibrary() {
   library ??= new Promise((resolve, reject) => {
@@ -32,7 +44,7 @@ function loadLibrary() {
     frame.onload = () => {
       const script = frame.contentDocument.createElement('script');
       script.src = LIBRARY;
-      script.onload = () => resolve(setUp(frame.contentWindow.mermaid));
+      script.onload = () => resolve(frame.contentWindow.mermaid);
       script.onerror = () => {
         library = null; // the next diagram tries again
         frame.remove();
@@ -45,18 +57,36 @@ function loadLibrary() {
   return library;
 }
 
-/** Mermaid in the window's colors (style.css). */
+/** What theme.css has no name for: notes, errors, tasks, and quiet versions of the series, that text can be read on. */
+const OWN = {
+  dark: {
+    page: '#0f1013',
+    tint: 'rgba(255, 255, 255, 0.04)',
+    note: ['#3a3220', '#f3e3b8', '#6b5a2e'],
+    error: ['#3b1d20', '#fba5ab'],
+    quiet: ['#1d4a46', '#1c4056', '#553d12', '#3c3266', '#1b4a2c', '#552a45', '#4c4110', '#55272f'],
+  },
+  light: {
+    page: '#ffffff',
+    tint: 'rgba(20, 24, 36, 0.04)',
+    note: ['#fdf3d7', '#4d3a08', '#e3cb8c'],
+    error: ['#fde8ea', '#a8232f'],
+    quiet: ['#cfeeea', '#d3e6fa', '#fbe6c5', '#e4dcfb', '#d2efda', '#f9dcec', '#f3ecc0', '#fbdadd'],
+  },
+};
+
+/** Mermaid in the window's colors (theme.css). */
 function setUp(mermaid) {
-  const theme = getComputedStyle(document.documentElement);
-  const color = (name, otherwise) => theme.getPropertyValue(name).trim() || otherwise;
-  const text = color('--text', '#d7dae0');
-  const dim = color('--text-dim', '#8b919c');
-  const box = color('--panel-2', '#23272f');
-  const raised = color('--panel-3', '#2a2f39');
-  const line = color('--border-hover', '#444b58');
-  const accent = color('--accent', '#2dd4bf');
-  const series = [accent, color('--info', '#38bdf8'), color('--accent-2', '#f59e0b'), '#a78bfa', color('--good', '#22c55e'), '#f472b6', color('--warn', '#eab308'), '#fb7185'];
-  const page = '#1b1e24';
+  const style = getComputedStyle(document.documentElement);
+  const color = (name) => style.getPropertyValue(name).trim();
+  const { page, tint, note, error, quiet } = OWN[theme()];
+  const text = color('--text');
+  const dim = color('--text-dim');
+  const box = color('--panel-2');
+  const raised = color('--panel-3');
+  const line = color('--border-hover');
+  const accent = color('--accent');
+  const series = Array.from({ length: 8 }, (_, n) => color(`--graph-${n}`));
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -70,7 +100,7 @@ function setUp(mermaid) {
     fontFamily: '"Segoe UI", system-ui, sans-serif',
     theme: 'base',
     themeVariables: {
-      darkMode: true,
+      darkMode: theme() === 'dark',
       fontFamily: '"Segoe UI", system-ui, sans-serif',
       fontSize: '14px',
       background: page,
@@ -80,18 +110,18 @@ function setUp(mermaid) {
       secondaryColor: raised,
       secondaryTextColor: text,
       secondaryBorderColor: line,
-      tertiaryColor: '#1f2229',
+      tertiaryColor: color('--panel-solid'),
       tertiaryTextColor: text,
       tertiaryBorderColor: line,
       lineColor: dim,
       textColor: text,
       titleColor: text,
       edgeLabelBackground: page,
-      clusterBkg: 'rgba(255, 255, 255, 0.03)',
+      clusterBkg: tint,
       clusterBorder: line,
-      noteBkgColor: '#3a3220',
-      noteTextColor: '#f3e3b8',
-      noteBorderColor: '#6b5a2e',
+      noteBkgColor: note[0],
+      noteTextColor: note[1],
+      noteBorderColor: note[2],
       actorBkg: box,
       actorBorder: line,
       actorTextColor: text,
@@ -105,12 +135,12 @@ function setUp(mermaid) {
       activationBkgColor: raised,
       activationBorderColor: line,
       sequenceNumberColor: page,
-      errorBkgColor: '#3b1d20',
-      errorTextColor: '#fca5a5',
+      errorBkgColor: error[0],
+      errorTextColor: error[1],
       ...Object.fromEntries(series.flatMap((hex, i) => [[`git${i}`, hex], [`gitBranchLabel${i}`, page], [`pie${i + 1}`, hex]])),
-      // Mind maps, timelines and journeys: quiet versions of the same colors, with light text.
+      // Mind maps, timelines and journeys.
       ...Object.fromEntries(
-        ['#1d4a46', '#1c4056', '#553d12', '#3c3266', '#1b4a2c', '#552a45', '#4c4110', '#55272f', '#1d4a46', '#1c4056', '#553d12', '#3c3266'].flatMap((hex, i) => [
+        [...quiet, ...quiet.slice(0, 4)].flatMap((hex, i) => [
           [`cScale${i}`, hex],
           [`cScaleLabel${i}`, text],
           [`cScaleInv${i}`, line],
@@ -118,23 +148,23 @@ function setUp(mermaid) {
           [`fillType${i}`, hex],
         ]),
       ),
-      taskBkgColor: '#1c4056',
-      taskBorderColor: color('--info', '#38bdf8'),
+      taskBkgColor: quiet[1],
+      taskBorderColor: color('--info'),
       taskTextColor: text,
       taskTextLightColor: text,
       taskTextDarkColor: text,
       taskTextOutsideColor: text,
-      activeTaskBkgColor: '#1d4a46',
+      activeTaskBkgColor: quiet[0],
       activeTaskBorderColor: accent,
       doneTaskBkgColor: raised,
       doneTaskBorderColor: line,
-      critBkgColor: '#55272f',
-      critBorderColor: color('--bad', '#ef4444'),
-      sectionBkgColor: 'rgba(255, 255, 255, 0.04)',
-      sectionBkgColor2: 'rgba(255, 255, 255, 0.04)',
-      altSectionBkgColor: 'rgba(255, 255, 255, 0)',
+      critBkgColor: quiet[7],
+      critBorderColor: color('--bad'),
+      sectionBkgColor: tint,
+      sectionBkgColor2: tint,
+      altSectionBkgColor: 'transparent',
       gridColor: line,
-      todayLineColor: color('--accent-2', '#f59e0b'),
+      todayLineColor: color('--accent-2'),
       xyChart: {
         backgroundColor: 'transparent',
         titleColor: text,
@@ -159,7 +189,7 @@ function setUp(mermaid) {
       tagLabelBorder: line,
     },
   });
-  return mermaid;
+  setUpFor = theme();
 }
 
 /** Mermaid's SVG as a picture: { url, width, height }. */
@@ -191,6 +221,7 @@ function draw(source) {
     let mermaid;
     try {
       mermaid = await loadLibrary();
+      if (setUpFor !== theme()) setUp(mermaid);
     } catch (err) {
       drawn.delete(source);
       return { error: err.message };
@@ -210,8 +241,9 @@ function draw(source) {
   return result;
 }
 
-function picture({ url, width, height }) {
+function picture({ url, width, height }, source) {
   const img = el('img', 'diagram-picture');
+  sources.set(img, source);
   img.alt = 'Diagram';
   img.draggable = false;
   img.width = width;
@@ -230,7 +262,7 @@ function failure(error, source) {
 /** An element with the diagram, or with what's wrong and the source. Never rejects. */
 export async function diagramNode(source) {
   const result = await draw(source);
-  return result.error ? failure(result.error, source) : picture(result);
+  return result.error ? failure(result.error, source) : picture(result, source);
 }
 
 const MIN_SCALE = 0.05;
@@ -321,7 +353,7 @@ export function createDiagram({ doc, host }) {
       return;
     }
     size = result;
-    img = picture(result);
+    img = picture(result, source);
     element.replaceChildren(img);
     if (fitted) fit();
     else place();

@@ -1028,10 +1028,10 @@ export class Documents {
       anchor: at,
       items: [
         { label: 'Comment on these lines…', value: 'comment' },
-        { label: 'Cut', detail: 'Ctrl+X', value: 'editor.action.clipboardCutAction', disabled: Boolean(doc.locked), separatorBefore: true },
-        { label: 'Copy', detail: 'Ctrl+C', value: 'editor.action.clipboardCopyAction' },
-        { label: 'Find', detail: 'Ctrl+F', value: 'actions.find', separatorBefore: true },
-        { label: 'Go to line…', detail: 'Ctrl+G', value: 'editor.action.gotoLine' },
+        { label: 'Cut', keys: 'Ctrl+X', value: 'editor.action.clipboardCutAction', disabled: Boolean(doc.locked), separatorBefore: true },
+        { label: 'Copy', keys: 'Ctrl+C', value: 'editor.action.clipboardCopyAction' },
+        { label: 'Find', keys: 'Ctrl+F', value: 'actions.find', separatorBefore: true },
+        { label: 'Go to line…', keys: 'Ctrl+G', value: 'editor.action.gotoLine' },
         { label: 'All commands', detail: 'F1', value: 'editor.action.quickCommand' },
       ],
     });

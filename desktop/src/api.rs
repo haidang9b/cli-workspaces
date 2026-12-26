@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use cli_workspaces::adapters::{self, ToolId};
 use cli_workspaces::config::{
@@ -36,6 +37,30 @@ pub struct Desktop {
     pub quitting: std::sync::atomic::AtomicBool,
     /// Documents with edits that aren't saved yet, as the page last said.
     pub unsaved: std::sync::atomic::AtomicUsize,
+    /// What is behind the page now, also while the settings dialog only tries it.
+    pub look: Mutex<Look>,
+}
+
+/// What the window draws behind the page.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub backdrop: Backdrop,
+    /// The page is drawn in its light theme, as it last said.
+    pub light: bool,
+}
+
+impl Desktop {
+    /// Change the look and show it. What `change` leaves alone stays as it is on screen: a new
+    /// theme keeps a backdrop that is only being tried.
+    fn change_look(
+        &self,
+        window: &WebviewWindow,
+        change: impl FnOnce(&mut Look),
+    ) -> tauri::Result<()> {
+        let mut look = self.look.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut look);
+        look.show(window)
+    }
 }
 
 pub(crate) type Reply<T> = Result<T, String>;
@@ -554,8 +579,25 @@ pub async fn returning_tabs(
 /// Show `backdrop` behind the window now, without saving it (the settings
 /// dialog previews it while open).
 #[tauri::command]
-pub async fn preview_backdrop(window: WebviewWindow, backdrop: Backdrop) -> Reply<()> {
-    apply_backdrop(&window, backdrop).map_err(fail)
+pub async fn preview_backdrop(
+    desk: State<'_, Desktop>,
+    window: WebviewWindow,
+    backdrop: Backdrop,
+) -> Reply<()> {
+    desk.change_look(&window, |look| look.backdrop = backdrop)
+        .map_err(fail)
+}
+
+/// The page is drawn in its dark or its light theme now: the backdrop follows.
+/// Which theme that is, is remembered by the page.
+#[tauri::command]
+pub async fn window_theme(
+    desk: State<'_, Desktop>,
+    window: WebviewWindow,
+    light: bool,
+) -> Reply<()> {
+    desk.change_look(&window, |look| look.light = light)
+        .map_err(fail)
 }
 
 /// Save the appearance settings and show the backdrop. Same code as `cliws folder default-color`.
@@ -574,30 +616,41 @@ pub async fn save_appearance(
         opacity: (opacity != DEFAULT_OPACITY).then_some(opacity),
     };
     folders::save_appearance(&desk.paths, &appearance).map_err(fail)?;
-    apply_backdrop(&window, backdrop).map_err(fail)
+    desk.change_look(&window, |look| look.backdrop = backdrop)
+        .map_err(fail)
 }
 
-/// Turn the window's backdrop effect on or off. The page draws its background
-/// over it with the chosen opacity.
-pub fn apply_backdrop(window: &WebviewWindow, backdrop: Backdrop) -> tauri::Result<()> {
-    // The webview's own background must be clear for a backdrop to show through;
-    // a solid window keeps an opaque one, so nothing flashes while the page loads.
-    let background = match backdrop {
-        Backdrop::None => Color(0x16, 0x18, 0x1d, 255),
-        Backdrop::Mica | Backdrop::Acrylic => Color(0, 0, 0, 0),
-    };
-    window.set_background_color(Some(background))?;
-    match backdrop {
-        Backdrop::None => window.set_effects(None),
-        Backdrop::Mica => {
-            window.set_effects(EffectsBuilder::new().effect(Effect::MicaDark).build())
+impl Look {
+    /// The webview's own background. It must be clear for a backdrop to show through; a solid
+    /// window keeps an opaque one, --panel of ui/theme.css, so nothing flashes while the page loads.
+    fn background(self) -> Color {
+        match self.backdrop {
+            Backdrop::None if self.light => Color(0xf3, 0xf3, 0xf6, 255),
+            Backdrop::None => Color(0x18, 0x19, 0x1d, 255),
+            Backdrop::Mica | Backdrop::Acrylic => Color(0, 0, 0, 0),
         }
-        Backdrop::Acrylic => window.set_effects(
-            EffectsBuilder::new()
-                .effect(Effect::Acrylic)
-                .color(Color(16, 18, 22, 96))
-                .build(),
-        ),
+    }
+
+    /// Turn the window's backdrop effect on or off. The page draws its background over it with
+    /// the chosen opacity.
+    pub fn show(self, window: &WebviewWindow) -> tauri::Result<()> {
+        window.set_background_color(Some(self.background()))?;
+        let effect = EffectsBuilder::new();
+        match (self.backdrop, self.light) {
+            (Backdrop::None, _) => window.set_effects(None),
+            (Backdrop::Mica, true) => window.set_effects(effect.effect(Effect::MicaLight).build()),
+            (Backdrop::Mica, false) => window.set_effects(effect.effect(Effect::MicaDark).build()),
+            (Backdrop::Acrylic, light) => window.set_effects(
+                effect
+                    .effect(Effect::Acrylic)
+                    .color(if light {
+                        Color(243, 243, 246, 96)
+                    } else {
+                        Color(16, 18, 22, 96)
+                    })
+                    .build(),
+            ),
+        }
     }
 }
 
@@ -797,4 +850,40 @@ pub fn quit(app: AppHandle) {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     desk.sessions.close_all();
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame's color in one theme of the page's style sheet.
+    fn panel(theme: &str) -> Color {
+        let css = include_str!("../ui/theme.css");
+        let (_, block) = css
+            .split_once(&format!(":root[data-theme=\"{theme}\"]"))
+            .expect("the theme");
+        let (_, value) = block.split_once("--panel: rgb(").expect("its --panel");
+        let mut parts = value.split([' ', '/']).map(|part| part.parse().unwrap());
+        let mut next = || parts.next().expect("three numbers");
+        Color(next(), next(), next(), 255)
+    }
+
+    #[test]
+    fn a_solid_window_starts_in_the_color_of_its_page() {
+        let look = |light| Look {
+            backdrop: Backdrop::None,
+            light,
+        };
+        assert_eq!(look(false).background(), panel("dark"));
+        assert_eq!(look(true).background(), panel("light"));
+    }
+
+    #[test]
+    fn a_backdrop_shows_through_in_both_themes() {
+        for backdrop in [Backdrop::Mica, Backdrop::Acrylic] {
+            for light in [false, true] {
+                assert_eq!(Look { backdrop, light }.background(), Color(0, 0, 0, 0));
+            }
+        }
+    }
 }

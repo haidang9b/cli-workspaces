@@ -31,7 +31,13 @@ These come from the project's CLAUDE.md and are not optional.
 |---|---|---|
 | `index.html` | done | DOM skeleton below, script tags |
 | `api.js` | done | every backend call (`import { api } from './api.js'`) |
-| `style.css` | agent A | all styles |
+| `theme.css` | done | the design tokens: every color, size and radius, for dark and for light (see Theme). Other files take theirs from it |
+| `style.css` | agent A | the styles of the frame, menus and dialogs, all from those tokens |
+| `theme.js` | done | which theme is on: `themeChoice()`, `theme()`, `setTheme(choice, { remember })`, `onTheme(fn)`. Loaded before anything is drawn |
+| `actions.js` | done | `ACTIONS`: everything the window can do, with its name, key and icon, in one list (see app.js). `keyCaps('Ctrl+Shift+T')` |
+| `shortcuts.js` | done | `shortcutsDialog`: the list of keys (Ctrl+Shift+/), made from `actions.js` |
+| `startscreen.js` | done | `createStartScreen`: the workspaces used last and what to do next, while no tab is open |
+| `sidebarwidth.js` | done | `initSidebarWidth`: the sidebar's edge, to drag or to move with the arrow keys |
 | `dialogs.js` | agent A | menus, confirm, the workspace form |
 | `commands.js` | done | `createCommandList`: the saved commands in the workspace form, a row each (see dialogs.js) |
 | `terminals.js` | agent B | `TerminalSession`: one xterm + one backend session |
@@ -44,8 +50,8 @@ These come from the project's CLAUDE.md and are not optional.
 | `focus.js` | done | `askFocus`: whether something that had to wait (a file, a program that starts) may still take the focus. Without it, keys meant for elsewhere land in a file or a session |
 | `gitmenu.js` | done | `createGitMenu`: the branch list, the ⋯ menu, the menus of Commit and of a commit, with the questions they ask |
 | `prompts.js` | done | `pickDialog` (pick from a list by typing: `items` it filters by label, `find` for one that answers at once and can change while it's open, `search` for one that is asked elsewhere, with `toggle` for a switch), `promptDialog` (a line or two of text), `choiceDialog` (a few buttons, or only Close) |
-| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces, recent folders and the active tab's files (see below) |
-| `matching.js` | done | `searchWords`, `matchesWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
+| `jump.js` | done | `createJump`: the jump box (Ctrl+Shift+P), one list of tabs, workspaces, recent folders, the active tab's files and actions (see below) |
+| `matching.js` | done | `searchWords`, `matchesWords`, `startsWords`, `markedSpan`: finding names by typed words, ignoring case and accents, and marking what matched. The sidebar's search and the jump box share it. No state |
 | `resume.js` | done | `pickSavedSession`: Resume…, the list of what the CLIs saved, and the question before one that may still be running |
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
@@ -55,7 +61,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
-| `icons.js` | done | `icon(name, className)`: small line SVGs (branch, commit, repo, layout), built with DOM calls |
+| `icons.js` | done | `icon(name, className)`: small line SVGs, one drawn like the other (16 x 16, 1.3 px lines), built with DOM calls |
 | `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen; brings back closed ones (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
 
@@ -129,7 +135,8 @@ These come from the project's CLAUDE.md and are not optional.
 - `api.rememberedTabs()`, `api.rememberTabs(tabs)`: the window's tabs in `state.json`, as `RememberedTab` in
   `src/tabs.rs`. `api.returningTabs(tabs)`: what can come back of them now; it opens and starts nothing.
 - `api.previewBackdrop(backdrop)` shows a backdrop without saving; `api.saveAppearance({ folderColor, backdrop,
-  opacity })` saves `[appearance]` and shows the backdrop.
+  opacity })` saves `[appearance]` and shows the backdrop. `api.windowTheme(light)`: Mica, Acrylic and the window's own
+  background follow the page's theme.
 - `api.showWaiting(tabs, flash)`: the taskbar button's number (0: none), and whether it flashes now. Only ever a
   number and a yes or no.
 - Errors from `invoke` are plain strings, ready to show to the user.
@@ -140,31 +147,33 @@ These come from the project's CLAUDE.md and are not optional.
 ```
 body                     .sidebar-hidden hides the sidebar; titlebar.js sets .maximized and
                          .window-inactive (dims the title bar while another window is active)
-  #app                   grid: columns [sidebar 248px | main 1fr], rows [34px title | 1fr | 26px status]
+  #app                   grid: columns [sidebar --side-width | main 1fr], rows [title | 1fr | status]
     header#titlebar.titlebar   (data-tauri-drag-region: drag moves the window, double-click maximizes)
-      .titlebar-brand > img.titlebar-icon, .titlebar-app "CLI Workspaces"
-      #titlebar-title.titlebar-title   the active tab and its folder (setContextTitle)
-      .titlebar-actions > button#open-settings.titlebar-button, button#toggle-sidebar.titlebar-button
-      .window-controls > button#win-min, button#win-max, button#win-close (.window-control)
-    aside#sidebar
-      .sidebar-head > .sidebar-title "Workspaces", #ws-count.count,
-                      .sidebar-tools > button#new-folder, button#open-folder (.icon-button.sidebar-tool)
-      button#new-workspace.new-workspace "+ New workspace"
+      .titlebar-brand > img.titlebar-icon, #app-name (its tooltip: the version), button#toggle-sidebar.titlebar-button
+      button#command-center.command-center   opens the jump box; it says where the user is
+        #titlebar-title.titlebar-title   the active tab's workspace and folder (setContextTitle)
+      .titlebar-end > button#toggle-files, button#toggle-review (> #review-count), button#open-settings (.titlebar-button),
+                      .window-controls > button#win-min, button#win-max, button#win-close (.window-control)
+    aside#sidebar        its .sidebar-divider (sidebarwidth.js) is the edge to drag
+      button#new-workspace.new-workspace "New workspace"
       #sidebar-search.sidebar-search (role=search) > svg.search-svg (added by app.js),
                       input#ws-search.ws-search (type=search), button#ws-search-clear.ws-search-clear [hidden]
+      .sidebar-head > .sidebar-title "Workspaces", #ws-count.count,
+                      .sidebar-tools > button#new-folder, button#open-folder (.icon-button.sidebar-tool)
       p#ws-search-empty.search-empty [hidden]   "No workspace or folder matches …"
       ul#workspace-list.workspace-list (role=tree, tabindex=0)
       section#recent-section.recent-section [hidden] [.closed]
         button#recent-toggle.recent-toggle > .recent-chevron, .sidebar-title "Recent folders"
         ul#recent-list.recent-list > li.recent-item (data-dir; icon, .recent-name, .ws-used, .ws-more)
     main#main            flex column
-      #tabbar.tabbar > #tabs.tabs (role=tablist), button#new-tab.icon-button "+"
+      #tabbar.tabbar > #tabs.tabs (role=tablist), button#new-tab.icon-button, button#tab-layout.icon-button
       #terminal-host.terminal-host   position: relative; flex: 1; overflow hidden
-        #welcome.welcome (h1, p#welcome-text, section#last-tabs.last-tabs [hidden], p.welcome-keys with <kbd>,
-                          p.welcome-note)
+        #welcome.welcome (h1, p#welcome-text, section#last-tabs.last-tabs [hidden], #welcome-columns (startscreen.js),
+                          p.welcome-note with #welcome-version)
         …one .terminal-pane per tab, appended by app.js
     aside#review.review [hidden] [.wide]   filled by review.js; body.review-open gives it a grid column
-    footer#statusbar.statusbar > #status-left.status-left, #status-right.status-right
+    footer#statusbar.statusbar > #status-sessions "4 sessions, 1 working", button#status-waiting.status-waiting [hidden],
+                       #status-left.status-left (messages), #status-right.status-right (git), button#show-shortcuts
   #overlay-root          dialogs.js renders menus and dialogs here
   div#tooltip.tooltip    tooltip.js adds it: the tooltip of the hovered item (role=tooltip, above everything)
 ```
@@ -187,13 +196,25 @@ Sidebar items (a flat list in tree order, indented by `--depth`; both are dragga
     aria-level="1" aria-selected="true|false" style="--depth:0; --ws-color:#3b82f6" title="D:\code\api">
   <span class="ws-icon">★</span>          <!-- empty span when there's no icon -->
   <span class="ws-name">api</span>
-  <span class="tab-badge [waiting]"></span>   <!-- "●" while one of its tabs is waiting -->
+  <span class="tab-badge [waiting]"></span>   <!-- "●" while searching, when one of its tabs is waiting: their rows have it -->
   <span class="ws-used">2h</span>
   <button class="ws-more icon-button" title="Edit or remove">⋯</button>
 </li>
 ```
 
-`--ws-color` colors `.ws-icon` and `.ws-name` (fall back to `--text` when unset). `selected` = keyboard/mouse
+Under a workspace (or a recent folder), a row for each of its open tabs. Not while searching.
+
+```html
+<li class="session-item [selected]" data-kind="session" data-id="3" data-workspace="api" role="treeitem"
+    aria-current="true"?  style="--depth:0; --ws-color:#3b82f6">   <!-- aria-current: the tab in front -->
+  <span class="tab-badge [busy|waiting|exited]"></span>
+  <span class="session-name">✳ Fix the login test</span>
+  <span class="session-panes">2 panes</span>      <!-- empty for one pane -->
+  <button class="session-close icon-button">×</button>
+</li>
+```
+
+`--ws-color` colors `.ws-icon` only: names are all in `--text`, so what stands out is what waits. `selected` = keyboard/mouse
 selection (highlight row). `missing` = folder gone (dimmed, name struck through). `.ws-more` shows on hover or
 when selected.
 
@@ -202,24 +223,29 @@ Tab:
 ```html
 <div class="tab [active] [exited] [renaming]" role="tab" data-id="3" style="--ws-color:#3b82f6" title="…">
   <span class="tab-icon">★</span>         <!-- omitted when there's no icon -->
-  <span class="tab-title">api: ✳ Fix the login test</span>   <!-- while renaming: <input class="rename-input"> -->
-  <span class="tab-badge [busy|waiting|exited]"></span>   <!-- text: "" | "…" | "●" | "✕" -->
+  <span class="tab-badge [busy|waiting|exited]"></span>   <!-- text: "" | "○" | "●" | "✕" -->
+  <span class="tab-title">                <!-- while renaming: <input class="rename-input"> -->
+    <span class="tab-place">api: </span><span class="tab-what">✳ Fix the login test</span>   <!-- tight: only the second -->
+  </span>
   <button class="tab-close icon-button" title="Close (Ctrl+Shift+W)">×</button>
 </div>
 ```
 
-The active tab looks raised (background `--bg`, joined to the terminal below) with a 2px top border in
-`--ws-color` (or `--accent`). `waiting` badge: amber, `busy`: dim, `exited`: red.
+The active tab has the background of a selected row. Badges differ in shape as well as in color: `waiting` a full amber
+dot, `busy` a ring, `exited` a red cross.
 
 Status bar:
 
-- left: hints (dim text with `<kbd>`), or `<span class="status-message tone-good|tone-warn|tone-bad|tone-info">`.
+- left: how many sessions, how many of them wait (a button: goes to the next), then
+  `<span class="status-message tone-good|tone-warn|tone-bad|tone-info">` for a while. `tone-bad` and `tone-warn` are
+  shown as a card above the bar, with a `.status-close`, and stay longer.
 - right: `<span class="git-repo">shop (api)</span> <span class="git-status tone-good|tone-warn|tone-bad">main ^1 ~2</span>`,
   or `<span class="git-none">not a git repository</span>`.
 
 Terminal pane (terminals.js fills it): `<div class="terminal-pane" hidden>` placed `position:absolute; inset:0`
 inside `#terminal-host` (a rounded card with background `--bg`) with padding `8px 4px 4px 10px` and no background
-of its own. Split tabs: `.tab-view.multi` is inset 5px and each `.split-pane` is a rounded box, 6px apart. Inside: an `.xterm-mount` div
+of its own. In a split tab each `.split-pane` is a card of its own
+(`.terminal-host.split` then draws none), and the focused one has an accent border. Inside: an `.xterm-mount` div
 (flex 1) and, after exit, an `.exit-bar` at the bottom: text + `button.primary` "Restart" + `button` "Close tab".
 
 ## Tooltips (tooltip.js)
@@ -240,19 +266,26 @@ program animates its terminal title (Claude Code's spinner), so they blinked.
 - Text: `\n` starts a line; lines after the first are `.tooltip-more` (dimmer). A line ending in a key combo,
   like "New session (Ctrl+Shift+T)", shows it as `span.tooltip-keys`.
 
-## Theme (CSS custom properties on :root)
+## Theme (theme.css, theme.js)
 
-```
---alpha 1 (Settings opacity; only the big surfaces use it, each painted once)
---bg rgb(22 24 29 / alpha) (terminal card)   --panel rgb(27 30 36 / alpha) (sidebar, main, status bar)
---titlebar rgb(18 20 24 / alpha)   --row-hover / --row-selected: white tints for rows and tabs
---radius-sm 5px  --radius 7px  --radius-lg 10px (cards, menus)  --radius-xl 14px (dialogs)
---panel-2 #23272f (hover)          --border #2a2f38
---text #d7dae0  --text-dim #8b919c --accent #2dd4bf (teal)  --accent-2 #f59e0b (amber)
---good #22c55e  --warn #eab308  --bad #ef4444  --info #38bdf8
-UI font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; 13px
-Mono font: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace
-```
+Every color, size and radius is a custom property in `theme.css`, once for `:root[data-theme="dark"]` and once for
+`"light"`. The other style sheets use only those, so a new component is right in both. Why it looks as it does:
+`specs/decisions/window-look.md`.
+
+- **Surfaces**: `--panel` is the frame (title bar, sidebar, tab bar, status bar), `--bg` the work on it (terminal, start
+  screen, the panel's card), `--elevated` what floats (menus, dialogs), `--field` where you type, `--control` a button.
+- **See-through**: `--panel` has the opacity from Settings (`--alpha`), painted once. `--bg` is only a tint then, or both
+  together would be more opaque than what the user asked for.
+- **Text**: `--text`, `--text-2`, `--text-dim`, `--text-faint`, each at least 4.5:1 on every surface, in both themes.
+- **Color means something**: `--accent` what is chosen or focused, `--accent-2` a session that waits, `--good` / `--warn` /
+  `--bad` / `--info` how something went. Each has an `-ink` for text and a `-soft` for a background.
+- **Sizes**: type `--fs-xs` 11, `--fs-sm` 12, `--fs-md` 13 (the usual one), `--fs-lg` 15, `--fs-xl` 22; radii
+  `--radius-sm` 4, `--radius` 6, `--radius-lg` 9 (cards, menus), `--radius-xl` 12 (dialogs); rows are `--row` high, and
+  buttons and fields `--control-height`.
+- **What draws by itself** follows with `onTheme`: the terminals (`setTerminalTheme`), Monaco (codeview.js) and Mermaid
+  (diagram.js). A color that goes into an SVG attribute has to be a style instead, or it can't be a `var()`.
+- `theme.js` sets `data-theme` before the first paint, from localStorage `cliws.theme` (`dark`, `light` or `system`;
+  nothing: dark).
 
 ## dialogs.js (agent A)
 
@@ -261,7 +294,8 @@ export function showMenu({ anchor, title, subtitle, details, items }) // → Pro
 //   anchor: an Element (menu opens below it, or beside it for sidebar items; kept on screen)
 //           or { x, y } client coordinates.
 //   details: an element with more to read, under the title.
-//   items: [{ label, detail?, icon?: { symbol, hex? }, disabled?, value, separatorBefore? }]
+//   items: [{ label, detail?, keys?, icon?: { symbol, hex? }, disabled?, danger?, value, separatorBefore? }], or { heading }.
+//   keys: the shortcut that does the same, 'Ctrl+Shift+O'. danger: it removes something.
 //   ↑/↓ move (skipping disabled), Enter picks, 1-9 pick the Nth item, Esc or a click outside → null.
 //   Shows the item number (1-9) faintly at the left; `detail` dim at the right.
 
@@ -280,8 +314,8 @@ export function workspaceDialog({ overview, existing = null, defaultDir = '', pi
 //   ({ kind: 'shell' }, { kind: 'tool', tool, profile: null | name } or { kind: 'command', name }), always that many.
 //   Title "New workspace" / "Edit workspace". Fields:
 //     Name (hint: letters, digits, - and _), In folder (select: None (top level) + every folder by its
-//     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), Icon, Color, live
-//     Preview, Commands, Layout. `defaultName` pre-fills the name of a new workspace.
+//     path, preset to existing.folder or `defaultFolder`), Path (text + "Browse…"), live Preview, Icon,
+//     Color, Commands, Layout. `defaultName` pre-fills the name of a new workspace.
 //     Icon: "None" + a grid of overview.icons (each drawn in the chosen color, tooltip = name) + a
 //           "Custom" text box (1-8 characters, e.g. AP or an emoji). Built-ins are saved by name ("star").
 //     Color: "None" + swatches of overview.colors (tooltip = name) + a custom "#RRGGBB" box with a native
@@ -317,11 +351,13 @@ export function worktreeDialog({ current, branches, folder, workspaceName, like,
 //   save({ branch, base, path, workspace, copy }). files() → api.worktreeFiles: the files git ignores that the
 //   worktree would get, shown as .worktree-files with a box (`copy`). Create waits until they're known.
 
-export function settingsDialog({ overview, flash, preview, openSync, save })   // → Promise<boolean>
+export function settingsDialog({ overview, theme, flash, preview, openSync, save })   // → Promise<boolean>
+//   In groups: Appearance, Sidebar, When a session waits for you, Your CLIs.
+//   Theme: Dark, Light or As Windows (radio buttons, .choice);
 //   Window backdrop: radio cards .backdrop-choice (none | mica | acrylic, disabled when unsupported);
 //   Background opacity: input.opacity-range (minOpacity-100, disabled with no backdrop);
-//   Default folder color: swatches. preview({ backdrop, opacity }) on every change;
-//   Taskbar button: a checkbox, on when `flash` is. save({ folderColor, backdrop, opacity, flash }).
+//   Default folder color: swatches. preview({ theme, backdrop, opacity }) on every change;
+//   Taskbar button: a checkbox, on when `flash` is. save({ theme, folderColor, backdrop, opacity, flash }).
 //   Config sync…: openSync(unsaved) opens it on top; `unsaved` says whether something here isn't saved yet. It
 //   resolves to 'save' or 'close', what Settings has to do next, or to null: stay open.
 
@@ -348,7 +384,7 @@ export class TerminalSession {
   setFontSize(px)
   setWorkspace(name)     // the workspace got another name; used at the next restart
   // module function: setSeeThrough(on): see-through terminals draw no background (allowTransparency +
-  // a clear theme background); live ones switch too.
+  // a clear theme background); live ones switch too. setTerminalTheme('dark' | 'light') likewise.
   async restart()        // after exit: clear the screen, start the same launch again
   close()                // api.close(id) and dispose xterm; safe to call twice
   handleExit(code)       // app.js calls this on the session-exit event
@@ -362,10 +398,11 @@ export class TerminalSession {
 ```
 
 - xterm options: the mono font stack, `fontSize`, `lineHeight: 1.1`, `cursorBlink: true`,
-  `scrollback: 10000`, `allowProposedApi: true`, a dark theme with `background` = `--bg` (#16181d) and a full
+  `scrollback: 10000`, `allowProposedApi: true`, a dark and a light theme with `background` = `--bg` and a full
   16-color palette, and `windowsPty: { backend: 'conpty', buildNumber: windowsBuild }` when `windowsBuild` is set.
 - Addons: Fit; Unicode11 (`term.unicode.activeVersion = '11'`); WebGL inside try/catch, disposed on
-  context loss (xterm then uses its DOM renderer).
+  context loss (xterm then uses its DOM renderer). Not for the light theme on a see-through window: WebGL draws dark text
+  too thin there. In the light theme `minimumContrastRatio` darkens colors that programs chose for a dark terminal.
 - `onData` → `api.write(id, data)`; `onBinary` → `api.writeBytes(id, bytes)`. Nothing else is ever written.
 - Output: `api.openSession({ …, onOutput })` → `term.write(bytes)`, and record the time.
 - Keys (`attachCustomKeyEventHandler`, keydown only): Ctrl+C **with a selection** → copy, clear the selection,
@@ -454,6 +491,9 @@ files, and going to one. What is listed, in which order and what matches is deci
   backend, so accents count, unlike in the other places.
 - Enter before anything is listed opens the first file that comes in, unless something else is typed.
 - Picking a workspace or recent folder opens its Open menu in the middle of the window (the sidebar may be hidden).
+- **Actions** (`host.actions()`, `host.runAction(id)`; from `actions.js`): all of them after a `>`. Without it, only those of
+  which a word was begun, below the files, and only once the files are in: an Enter that comes early opens a file, and
+  never runs something.
 - One more kind of place: add it to `places()`, with a `heading` and a `go()`. The top of the file says what a place
   is. One that comes in later calls `redraw()`, which adds rows without moving the selected one.
 
@@ -465,6 +505,8 @@ files, and going to one. What is listed, in which order and what matches is deci
   sidebar hidden (localStorage `cliws.sidebarHidden`).
 - Start: `api.resetSessions()`, load the overview, render, wire events. Show `configError` in the status bar.
   Welcome (`#welcome`) visible only with no tabs; `#welcome-text` says to create a workspace when there are none.
+- Actions: `RUN` says what each id of `actions.js` does. The shortcuts, the jump box, the start screen and the list of keys
+  all go through `runAction(id)`. A new one: a line in `ACTIONS`, and what it does in `RUN`. No action writes to a session.
 - Sidebar: renders `overview.tree` as specified above, skipping what's inside closed folders (closed paths in
   localStorage `cliws.collapsedFolders`), count of workspaces in `#ws-count`. Click a folder → select and open /
   close it; its `⋯` or right-click → New workspace here…, New folder inside…, Expand/Collapse, Edit…, Remove…
@@ -492,7 +534,9 @@ files, and going to one. What is listed, in which order and what matches is deci
   Double-click → open it right away: its saved layout, else a shell. `⋯` button or right-click → menu: Open…, Edit…, Remove… (confirm, danger:
   "Remove workspace api? The folder itself is not touched."). Keyboard on the list: ↑/↓ select, Enter open menu,
   F2 edit, Delete remove.
-- "+ New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
+  Rows of open tabs (`placeSessionRows`): click → that tab; × or middle-click → close; right-click → the tab's menu; on the
+  keyboard Enter, F2 (rename) and Delete (close). A row that stays is never replaced, and only its text changes.
+- "New workspace" (and Ctrl+Shift+N) → `workspaceDialog` with `defaultDir` = the active tab's folder or
   `overview.startDir` and `defaultFolder` = the selected folder. After saving: reload the overview, open its
   folder, select the new workspace, status message.
 - Open folder (`#open-folder`, Ctrl+Shift+O) → `api.pickFolder`, then the Open menu for that folder (no
@@ -522,8 +566,9 @@ files, and going to one. What is listed, in which order and what matches is deci
   caret, across rebuilds). Enter or blur keeps (unchanged text keeps the tab automatic), Esc cancels, empty = the
   automatic name. `cleanName`: no control characters, single spaces, at most 80 characters. Names live on the tab or
   pane, survive restarts of its program, and are remembered with the tab. Nothing is sent to the session.
-- "+" in the tab bar (and Ctrl+Shift+T) → menu: "Choose a folder…" (→ `api.pickFolder(startDir)`), then each
-  workspace (with icon) → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
+- "+" in the tab bar (and Ctrl+Shift+T) → menu: what can run where the user is (`hereTarget`), so Enter alone gives another
+  shell there. Below, under "Somewhere else": "Choose a folder…" (→ `api.pickFolder(startDir)`), recent folders and each
+  workspace → then the Open menu for that folder. Its "Resume…" is for where the user is (`hereTarget`).
 - **Resume…** (`resumeSaved(target, pane = null, only = null)`): `pickSavedSession`, then a new tab, or `pane` if one is given.
   It runs in the saved session's own directory. The tab belongs to the workspace it was picked from if that has this
   directory, else to the first one that does, else to the directory. A split tab stays what it is; a tab with only
@@ -553,13 +598,12 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Focus: one focused pane per tab (focusin / click on its header); Alt+Arrow moves between panes of a split tab.
   Only the focused pane is marked seen, so another pane that went quiet after new output shows the waiting dot
   (in its header, and on the tab).
-- Status bar left: a message for 6 s, otherwise hints: "Ctrl+Shift+T new session · Ctrl+Tab next tab ·
-  Ctrl+Shift+W close · Ctrl+Shift+N new workspace · Ctrl+Shift+O open folder · Ctrl+Shift+L layout ·
-  Ctrl+= / Ctrl+- text size".
+- Status bar left: how many sessions there are and how many wait (a click: `goToWaiting`), then a message for 6 s. What went
+  wrong is a card above the bar for 12 s, longer while the pointer is on it, and has a ×.
   Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch
   (commit icon when detached), `1↓ 2↑` when behind/ahead, then `+1 ~2 ?1 !1` or ✓, each with a tooltip.
-- Title bar: the version next to "CLI Workspaces" and on the welcome screen, from `api.about()`.
+- The version: in the tooltip of "CLI Workspaces" and on the start screen, from `api.about()`.
 - Every 500 ms: re-render tab and pane badges, and the dots in the sidebar; if `document.hasFocus()`, `markSeen` the
   active tab's focused pane. All of it in place: a row that is replaced loses the click that is going on.
   Then `attention.update`: how many tabs have the dot, and a flash for a session that starts waiting while the
@@ -569,7 +613,7 @@ files, and going to one. What is listed, in which order and what matches is deci
   Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / Ctrl+PageUp (next/previous), Ctrl+1…9, Ctrl+Shift+N,
   Ctrl+Shift+B (toggle sidebar), Ctrl+Shift+G (review panel), Ctrl+Shift+L (layout menu), Ctrl+Shift+O (open folder), Ctrl+, (settings),
   Ctrl+Shift+R (rename the active tab), Ctrl+Shift+Z (bring back the last closed tab; redo in text fields and
-  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
+  documents), Ctrl+Shift+P (the jump box), Ctrl+Shift+/ (the list of keys), Ctrl+Shift+A (the next waiting pane), Ctrl+Shift+F (in a terminal or its
   find bar: `session.find()`; elsewhere search the sidebar; Ctrl+F too, outside terminals and other text fields),
   Alt+Arrow (pane focus, split tabs only),
   Ctrl+= / Ctrl+- / Ctrl+0 (text size, all tabs). F5 and Ctrl+R
@@ -649,5 +693,5 @@ Every viewer is a function `create…({ doc, api, host })` that returns
 
 File contents are untrusted: DOM calls and `textContent` only, no `innerHTML`,
 no `insertAdjacentHTML`, no `document.write`. Colors and sizes come from the
-variables at the top of `style.css`; shared parts (`el`, `button`) from
+variables in `theme.css`; shared parts (`el`, `button`) from
 `reviewparts.js`, icons from `icons.js`, menus from `dialogs.js`.

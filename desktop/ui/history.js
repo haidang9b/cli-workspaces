@@ -8,10 +8,10 @@ const PAGE = 200; // commits loaded at a time
 const ROW = 26; // px; the graph's rows and the list's rows are the same height
 const LANE = 12; // px between lanes
 const MAX_LANES = 14; // the graph is cut there
-const COLORS = ['#2dd4bf', '#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#84cc16', '#fb7185', '#facc15'];
+const COLORS = 8; // --graph-0 to --graph-7 in theme.css
 const SVG = 'http://www.w3.org/2000/svg';
 
-const colorOf = (n) => COLORS[n % COLORS.length];
+const colorOf = (n) => `var(--graph-${n % COLORS})`;
 const laneX = (lane) => lane * LANE + LANE / 2 + 2;
 
 function svgNode(tag, attributes) {
