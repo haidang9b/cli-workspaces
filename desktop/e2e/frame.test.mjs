@@ -29,6 +29,14 @@ const sessions = (window) =>
 
 const active = async (window) => (await window.tabs()).findIndex((tab) => tab.active);
 
+/** The chosen rows of the sidebar: there is never more than one. */
+const chosen = (window) =>
+  window.look(() =>
+    [...document.querySelectorAll('#workspace-list [aria-selected="true"]')].map(
+      ({ dataset }) => (dataset.kind === 'session' ? 'an open tab' : (dataset.name ?? dataset.folder)),
+    ),
+  );
+
 /** The entries of the jump box, as they are now. */
 const offered = (window) => window.look(() => [...document.querySelectorAll('.picker-item .picker-label')].map((label) => label.textContent));
 
@@ -72,6 +80,64 @@ describe('The sidebar', { concurrency: WINDOWS }, () => {
       await window.waitFor('two tabs', () => window.cliws.tabs().length === 2);
       assert.equal((await sessions(window)).length, 2);
       assert.equal(await active(window), 1, 'closing another tab leaves the user where they are');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('has one row chosen, also after something was made or moved while an open tab was', async () => {
+    await withProject({ files: FILES, repo: false }, async (window) => {
+      const FOLDER = 'form.dialog-folder';
+      const WORKSPACE = 'form.dialog-workspace';
+      const rows = {};
+      /** Choose the open tab, do `act`, and note what is chosen once `name` is. */
+      const fromTheTab = async (what, name, act) => {
+        await window.click('#workspace-list .session-item');
+        assert.deepEqual(await chosen(window), ['an open tab']);
+        await act();
+        await window.waitFor(
+          `${name} to be chosen`,
+          (name) =>
+            !document.querySelector('.backdrop') &&
+            [...document.querySelectorAll('#workspace-list [aria-selected="true"]')].some(
+              ({ dataset }) => (dataset.name ?? dataset.folder) === name,
+            ),
+          name,
+        );
+        rows[what] = await chosen(window);
+      };
+      const newFolder = async (name) => {
+        await window.click('#new-folder');
+        await window.fill(`${FOLDER} input[id$="-name"]`, name);
+        await window.click(`${FOLDER} button[type="submit"]`);
+      };
+
+      await fromTheTab('a new folder', 'work', () => newFolder('work'));
+      await fromTheTab('a moved workspace', 'demo', () => window.drag(['.workspace-item', 'demo'], ['.folder-item', 'work']));
+      await fromTheTab('another folder', 'play', () => newFolder('play'));
+      await fromTheTab('a moved folder', 'work/play', () => window.drag(['.folder-item', 'play'], ['.folder-item', 'work']));
+      await fromTheTab('a new workspace', 'other', async () => {
+        await window.press('n', { ctrl: true, shift: true });
+        await window.fill(`${WORKSPACE} input[id$="-name"]`, 'other');
+        await window.click(`${WORKSPACE} button[type="submit"]`);
+      });
+      await window.screenshot('sidebar-one-row');
+
+      // It comes after the open tab in the list, and the keys are for it.
+      await window.click('#ws-search');
+      await window.press('ArrowDown');
+      await window.press('Delete');
+      rows['asked by Delete'] = await window.waitFor('the question', () => document.querySelector('.dialog-confirm .dialog-title')?.textContent);
+      await window.click('.dialog-confirm .dialog-cancel');
+
+      assert.deepEqual(rows, {
+        'a new folder': ['work'],
+        'a moved workspace': ['demo'],
+        'another folder': ['play'],
+        'a moved folder': ['work/play'],
+        'a new workspace': ['other'],
+        'asked by Delete': 'Remove workspace',
+      });
+      assert.equal((await window.tabs())[0].running, true);
       assert.deepEqual(window.problems, []);
     });
   });

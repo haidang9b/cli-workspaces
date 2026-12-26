@@ -133,11 +133,12 @@ const state = {
   /** The tab or pane being renamed: { kind: 'tab' | 'pane', target, input, initial, moving }, or null. */
   renaming: null,
 
-  /** Name of the selected workspace in the sidebar, or null. */
+  // What is selected in the sidebar. At most one of the three is set, so only `setSelection` changes them.
+  /** Name of the selected workspace, or null. */
   selected: null,
-  /** Path of the selected folder in the sidebar, or null. */
+  /** Path of the selected folder, or null. */
   selectedFolder: null,
-  /** The selected open tab in the sidebar (its tabId), or null. Only one of the three is set. */
+  /** The selected open tab (its tabId), or null. */
   selectedSession: null,
   /** The rows of the open tabs in the sidebar: tabId -> its <li>. */
   sessionRows: new Map(),
@@ -397,8 +398,8 @@ async function refreshOverview() {
 
 function applyOverview(overview) {
   state.overview = overview;
-  if (state.selected !== null && !findWorkspace(state.selected)) state.selected = null;
-  if (state.selectedFolder !== null && !findFolder(state.selectedFolder)) state.selectedFolder = null;
+  if (state.selected !== null && !findWorkspace(state.selected)) setSelection();
+  if (state.selectedFolder !== null && !findFolder(state.selectedFolder)) setSelection();
   // Forget closed folders that are gone, so the list doesn't grow forever.
   const known = new Set(overview.folders.map((folder) => folder.path));
   if ([...state.collapsed].some((path) => !known.has(path))) {
@@ -768,8 +769,7 @@ async function newWorkspace({ folder, dir, name } = {}) {
   });
   if (!saved || !savedName) return null;
   if (savedFolder) expandTo(savedFolder);
-  state.selected = savedName;
-  state.selectedFolder = null;
+  setSelection({ workspace: savedName });
   await refreshOverview();
   revealSelection();
   if (!activeTab()) refreshGit();
@@ -828,8 +828,7 @@ async function editWorkspace(name) {
   await refreshOverview();
   const moved = findWorkspace(savedName)?.folder;
   if (moved) expandTo(moved);
-  state.selected = savedName;
-  state.selectedFolder = null;
+  setSelection({ workspace: savedName });
   await refreshOverview();
   renderTabs();
   revealSelection();
@@ -855,7 +854,7 @@ async function removeWorkspace(name) {
   }
   if (state.selected === name) {
     const neighbor = before[index + 1] ?? before[index - 1] ?? null;
-    state.selected = neighbor ? neighbor.name : null;
+    setSelection({ workspace: neighbor?.name });
   }
   await refreshOverview();
   updateSelection({ scroll: true });
@@ -942,8 +941,7 @@ async function newFolder(parent = state.selectedFolder) {
   });
   if (!saved || !savedPath) return;
   expandTo(savedPath);
-  state.selectedFolder = savedPath;
-  state.selected = null;
+  setSelection({ folder: savedPath });
   await refreshOverview();
   revealSelection();
   showMessage(`Created folder ${savedPath}. Drag workspaces onto it, or right-click it for New workspace here.`, 'good');
@@ -965,8 +963,7 @@ async function editFolder(path) {
   if (savedPath !== path) renameCollapsed(path, savedPath);
   const parent = savedPath.includes('/') ? savedPath.slice(0, savedPath.lastIndexOf('/')) : null;
   if (parent) expandTo(parent);
-  state.selectedFolder = savedPath;
-  state.selected = null;
+  setSelection({ folder: savedPath });
   await refreshOverview();
   revealSelection();
   showMessage(savedPath === path ? `Saved folder ${path}.` : `Moved folder ${path} to ${savedPath}.`, 'good');
@@ -997,7 +994,7 @@ async function removeFolder(path) {
     return;
   }
   renameCollapsed(path, folder.parent ?? '');
-  if (state.selectedFolder === path) state.selectedFolder = folder.parent ?? null;
+  if (state.selectedFolder === path) setSelection({ folder: folder.parent });
   await refreshOverview();
   updateSelection({ scroll: true });
   showMessage(parts.length ? `Removed folder ${path}. What was in it moved to ${into}.` : `Removed folder ${path}.`, 'good');
@@ -1010,8 +1007,7 @@ async function moveInto(drag, folder) {
     if (!ws || (ws.folder ?? null) === folder) return;
     await api.moveWorkspace(drag.name, folder);
     if (folder) expandTo(folder);
-    state.selected = drag.name;
-    state.selectedFolder = null;
+    setSelection({ workspace: drag.name });
     await refreshOverview();
     revealSelection();
     showMessage(folder ? `Moved ${drag.name} to ${folder}.` : `Moved ${drag.name} to the top level.`, 'good');
@@ -1024,8 +1020,7 @@ async function moveInto(drag, folder) {
   const saved = await api.saveFolder({ original: source.path, path, color: source.color ?? null });
   renameCollapsed(source.path, saved);
   if (folder) expandTo(folder);
-  state.selectedFolder = saved;
-  state.selected = null;
+  setSelection({ folder: saved });
   await refreshOverview();
   revealSelection();
   showMessage(`Moved folder ${source.path} to ${saved}.`, 'good');
@@ -1695,28 +1690,29 @@ function updateSelection({ scroll = false } = {}) {
   }
 }
 
+/** What is selected from now on: one of these, or nothing. The list shows it with `updateSelection`. */
+function setSelection({ workspace, folder, session } = {}) {
+  state.selected = workspace ?? null;
+  state.selectedFolder = folder ?? null;
+  state.selectedSession = session ?? null;
+}
+
 function selectWorkspace(name, { scroll = false } = {}) {
   const changed = state.selected !== name;
-  state.selected = name;
-  state.selectedFolder = null;
-  state.selectedSession = null;
+  setSelection({ workspace: name });
   updateSelection({ scroll });
   if (changed && !activeTab()) refreshGit();
 }
 
 function selectFolder(path, { scroll = false } = {}) {
   const changed = state.selected !== null;
-  state.selectedFolder = path;
-  state.selected = null;
-  state.selectedSession = null;
+  setSelection({ folder: path });
   updateSelection({ scroll });
   if (changed && !activeTab()) refreshGit();
 }
 
 function selectSession(id, { scroll = false } = {}) {
-  state.selectedSession = id;
-  state.selected = null;
-  state.selectedFolder = null;
+  setSelection({ session: id });
   updateSelection({ scroll });
 }
 
@@ -3012,7 +3008,7 @@ function activateTab(index) {
   next.view.hidden = false;
   next.shownAt = clock();
   next.lastUsed = ++state.uses;
-  if (state.selectedSession !== null) state.selectedSession = next.tabId;
+  if (state.selectedSession !== null) setSelection({ session: next.tabId });
   // show() focuses each terminal, which would make the last pane the focused one.
   const focus = next.focus;
   for (const pane of next.panes) {
@@ -4070,7 +4066,7 @@ async function start() {
   if (state.selected === null && state.overview?.workspaces.length) {
     const name = state.overview.workspaces[0].name;
     if (workspaceItemByName(name)) {
-      state.selected = name;
+      setSelection({ workspace: name });
       updateSelection();
     }
   }

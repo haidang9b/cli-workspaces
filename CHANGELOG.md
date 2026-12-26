@@ -13,6 +13,13 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.3.2 (unreleased)
+
+- **Only one row of the sidebar is selected at a time.** After a click on an open
+  tab there, making a workspace or a folder, or dragging one somewhere else, left
+  the tab selected too. Delete could then ask to end the tab's session instead of
+  removing the workspace you had just made.
+
 ## 0.3.1 (2026-12-26)
 
 - **The desktop window has a new look.** The title bar, sidebar and status bar
