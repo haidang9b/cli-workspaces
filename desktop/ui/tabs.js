@@ -23,7 +23,7 @@ import {
   toolName,
   workspaceTarget,
 } from './launches.js';
-import { cssColor, el, errorText, plural, setText } from './parts.js';
+import { cssColor, el, errorText, plural, setText, wheelSideways } from './parts.js';
 import { TerminalSession } from './terminals.js';
 import { setContextTitle } from './titlebar.js';
 import { setTip } from './tooltip.js';
@@ -1639,6 +1639,7 @@ export function createTabs({ api, host, fontSize }) {
     dom.tabs.addEventListener('click', onTabsClick);
     dom.tabs.addEventListener('auxclick', onTabsAuxClick);
     dom.tabs.addEventListener('contextmenu', onTabsContextMenu);
+    wheelSideways(dom.tabs);
     new ResizeObserver(fitActiveSoon).observe(dom.terminalHost);
     new ResizeObserver(showActiveTab).observe(dom.tabs); // a panel that opens leaves less room for them
   }

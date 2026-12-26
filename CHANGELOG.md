@@ -19,6 +19,8 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   tab there, making a workspace or a folder, or dragging one somewhere else, left
   the tab selected too. Delete could then ask to end the tab's session instead of
   removing the workspace you had just made.
+- **The mouse wheel scrolls the tab bar** when there are more tabs than fit.
+  It did nothing there. The same goes for the open files in the Files view.
 
 ## 0.3.1 (2026-12-26)
 

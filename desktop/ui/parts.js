@@ -170,3 +170,17 @@ export function listKeys(list, selector, pick) {
     pick(rows[next]);
   });
 }
+
+/** The mouse wheel scrolls `row` sideways when it has more than there is room for. Touchpads and Shift do so by themselves. */
+export function wheelSideways(row) {
+  row.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaX || row.scrollWidth <= row.clientWidth) return;
+      event.preventDefault();
+      // Some mice send lines, not pixels.
+      row.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1);
+    },
+    { passive: false },
+  );
+}

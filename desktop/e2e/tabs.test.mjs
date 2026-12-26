@@ -182,6 +182,30 @@ describe('The tabs', { concurrency: WINDOWS }, () => {
     });
   });
 
+  test('that have no room are reached with the mouse wheel', async () => {
+    await withHome(async ({ dirs, open, writeState }) => {
+      // They wait for a choice, so nothing runs in them.
+      const panes = [{ launch: { kind: 'tool', tool: 'claude' } }];
+      const names = Array.from({ length: 16 }, (_, i) => `a tab with a name ${i + 1}`);
+      const tabs = names.map((name, i) => ({ dir: dirs.demo, workspace: 'demo', name, layout: 'single', panes, front: i === 0 }));
+      await writeState({ workspace_used: {}, tabs });
+      const window = await open();
+      await offered(window, 16);
+      await window.click('#last-tabs button', 'Reopen 16 tabs');
+      await window.waitFor('the tabs', () => window.cliws.tabs().length === 16);
+      await window.inRow('#tabs', '.tab:first-child');
+      for (let i = 0; i < 30; i += 1) await window.wheel('#tabs', 100);
+      await window.inRow('#tabs', '.tab:last-child');
+      await window.screenshot('tabs-wheel');
+      assert.equal(await inFront(window), 0, 'only the tab bar moved');
+      await window.click('.tab:last-child');
+      assert.equal(await inFront(window), 15);
+      for (let i = 0; i < 30; i += 1) await window.wheel('#tabs', -100);
+      await window.inRow('#tabs', '.tab:first-child');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
   test('keep the name the user gives them, until that is taken away', async () => {
     await withHome(async ({ open }) => {
       const window = await open();

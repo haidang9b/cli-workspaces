@@ -362,6 +362,25 @@ class Window {
     }
   }
 
+  /** Turn the mouse wheel over it: `by` is 100 for each notch toward the user, less than 0 the other way. */
+  async wheel(selector, by) {
+    const at = await this.#aim([selector, ''], (at) => this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+    await this.#send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: by });
+  }
+
+  /** Wait until all of it is on show in the row that it's in, which has more than there is room for. */
+  async inRow(row, selector) {
+    await this.waitFor(
+      `${selector} on show in ${row}`,
+      (row, selector) => {
+        const [all, one] = [row, selector].map((what) => document.querySelector(what).getBoundingClientRect());
+        return one.left >= all.left - 1 && one.right <= all.right + 1;
+      },
+      row,
+      selector,
+    );
+  }
+
   /** Pull something that follows the mouse, such as a divider, to the middle of another; each is [selector, text]. */
   async pull(from, to) {
     const send = (type, at, more) => this.#send('Input.dispatchMouseEvent', { type, ...at, button: 'left', ...more });
