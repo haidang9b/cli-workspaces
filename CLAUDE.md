@@ -133,6 +133,8 @@ A Cargo workspace with two crates:
 src/
   main.rs        # parse args, set up logging, dispatch, exit with the child's code. Keep thin.
   lib.rs         # module list; everything below is a library so tests can reach it
+  clipboard.rs   # the files on the clipboard, shared with File Explorer on Windows: put there and read only when the user
+                 #   copies or pastes in Files. Tests use a stand-in, never the user's
   web.rs         # web addresses in a program's output: where they are in a line, what the user is shown of one, and
                  #   handing one they picked to their browser. Only http and https; no address is logged
   version.rs     # VERSION, COMMIT, LONG ("0.2.0 (15a8575)"): the root build.rs reads the commit from git
@@ -162,6 +164,7 @@ src/
   files/         # the Files view: guard.rs (`Root`: what in a directory may be read or changed; no login files, nothing
                  #   outside), tree.rs (list, create, rename), text.rs (read, save with a stamp, line endings),
                  #   search.rs (names, contents), table.rs (CSV edits that keep other bytes), remove.rs (Recycle Bin, reveal),
+                 #   copy.rs (copy and paste: never over a file, never a login, links left out),
                  #   output.rs (the files a line of a program's output names). For the review panel: worktree.rs (what a new
                  #   worktree gets a copy of, such as .env)
   state.rs       # state.json in the data dir: when each workspace was last used, recently opened folders, the
@@ -204,6 +207,7 @@ CONTRIBUTING.md          # for contributors: the hard rules in short, build, che
 tests/fixtures/<tool>/   # real but scrubbed sample config + session files
 tests/cli_e2e.rs         # runs the real binary's commands
 tests/tui_e2e.rs         # drives the real binary's TUI in a PTY
+tests/clipboard.rs       # files on the real clipboard, on a window station that isn't the user's (Windows)
 tests/killed.rs          # kills a stand-in for the app: no shell is left behind (Windows)
 tests/skills.rs          # every skill has an eval, and specs and tickets are well formed
 scripts/dist.ps1         # release build + zip + release notes (build.cmd dist); -Installer on CI
@@ -458,7 +462,7 @@ The exes aren't code-signed.
 
 ## Key crates
 
-`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin, opening the browser), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
+`clap` (derive), `serde`, `serde_json` (preserve_order), `toml`, `toml_edit`, `directories`, `anyhow`, `thiserror`, `which`, `ctrlc`, `unicode-width`, `unicode-normalization` (search without accents), `time` (dates in session files), `windows-sys` (console mode, the Recycle Bin, the clipboard, opening the browser), `portable-pty`, `vt100`, `ratatui`, `crossterm`, `tracing`, `tracing-subscriber`, `tracing-appender`. Desktop crate: `tauri` 2, `tauri-plugin-dialog` (folder picker), `tauri-build`; xterm.js 6 + fit/webgl/unicode11 addons, Monaco, markdown-it and Mermaid vendored in `desktop/ui/vendor`. Dev: `tempfile`, `insta`. Later, if history search gets slow: `rusqlite` (bundled, FTS5).
 
 ## Milestones
 

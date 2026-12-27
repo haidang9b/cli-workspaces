@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -158,6 +158,65 @@ describe('Files', { concurrency: WINDOWS }, () => {
       await window.dropFiles([big], '.tree-row.dir', 'docs');
       await window.waitFor('the limit', () => /big\.bin is over 25 MB/.test(document.body.textContent));
       assert.ok(!existsSync(path.join(project.dir, 'docs/big.bin')));
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('files are copied and pasted in the tree, and from File Explorer', async () => {
+    await withProject({ files: FILES, shell: false }, async (window, project) => {
+      const selected = (name) =>
+        window.waitFor(`${name} selected`, (name) => document.querySelector('.tree-row[aria-selected="true"]')?.dataset.path === name, name);
+      const pick = async (row, item) => {
+        await window.click('.tree-row', row, { button: 'right' });
+        await window.click('.menu-item', item);
+      };
+      await window.click('#toggle-files');
+      await openText(window, 'notes.txt');
+      await window.click('.tree-row.file', 'notes.txt');
+
+      // By keys, into the folder that is selected then.
+      await window.press('c', { ctrl: true });
+      await window.waitFor('that it is copied', () => /Copied notes\.txt/.test(document.querySelector('#status-left').textContent));
+      assert.equal(await readFile(project.home.clipboard, 'utf8'), path.join(project.dir, 'notes.txt'));
+      await window.click('.tree-row.dir', 'docs');
+      await window.press('v', { ctrl: true });
+      await selected('docs/notes.txt');
+      assert.equal(await project.read('docs/notes.txt'), FILES['notes.txt']);
+      assert.equal(await project.read('notes.txt'), FILES['notes.txt']);
+
+      // Once more in the same place: nothing is replaced.
+      await window.press('v', { ctrl: true });
+      await selected('docs/notes copy.txt');
+      assert.deepEqual((await treeNames(window)).slice(0, 5), ['docs/', 'file2.txt', 'file10.txt', 'notes copy.txt', 'notes.txt']);
+
+      // By menu, a whole folder.
+      await pick('docs', 'Copy');
+      await pick('out', 'Paste');
+      await selected('out/docs');
+      assert.equal(await project.read('out/docs/file2.txt'), 'two\n');
+
+      // From File Explorer: a folder and a file over the 25 MB that can be dropped. What can't be copied is named.
+      const desktop = path.join(project.home.root, 'desktop');
+      await mkdir(path.join(desktop, 'photos', 'summer'), { recursive: true });
+      await writeFile(path.join(desktop, 'photos', 'summer', 'beach.txt'), 'sand');
+      await writeFile(path.join(desktop, 'big.bin'), Buffer.alloc(26 * 1024 * 1024));
+      await mkdir(project.home.codex);
+      await writeFile(path.join(project.home.codex, 'auth.json'), 'sesame');
+      const copied = [path.join(desktop, 'photos'), path.join(desktop, 'big.bin'), path.join(project.home.codex, 'auth.json')];
+      await writeFile(project.home.clipboard, copied.join('\n'));
+      await pick('src/main', 'Paste');
+      await waitForRow(window, 'big.bin');
+      await window.waitFor('the reason', () => /auth\.json can hold Codex CLI's login/.test(document.querySelector('#status-left').textContent));
+      await window.screenshot('files-paste');
+      assert.equal(await project.read('src/main/photos/summer/beach.txt'), 'sand');
+      assert.equal((await project.bytes('src/main/big.bin')).length, 26 * 1024 * 1024);
+      assert.ok(!existsSync(path.join(project.dir, 'src/main/auth.json')));
+
+      // Nothing to paste: it says what to do.
+      await rm(project.home.clipboard);
+      await window.click('.tree-row.file', '.gitignore');
+      await window.press('v', { ctrl: true });
+      await window.waitFor('what to do', () => /Copy a file or a folder first/.test(document.querySelector('#status-left').textContent));
       assert.deepEqual(window.problems, []);
     });
   });

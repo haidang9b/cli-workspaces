@@ -669,7 +669,7 @@ session.
 
 | File | What |
 |---|---|
-| `files.js` | the view: the tree, its menu, finding, drag and drop |
+| `files.js` | the view: the tree, its menu, finding, copy and paste, drag and drop |
 | `documents.js` | open documents: which viewer, saving, what changed on disk |
 | `codeview.js` | Monaco: text, and the comparison with another version |
 | `markdown.js`, `markdown.css` | a Markdown file as a page, edited block by block |

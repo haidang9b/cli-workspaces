@@ -9,6 +9,7 @@
 //! `worktree` is for the review panel: the files git ignores that a new
 //! worktree gets a copy of.
 
+mod copy;
 mod guard;
 mod output;
 mod remove;
@@ -18,6 +19,7 @@ mod text;
 mod tree;
 mod worktree;
 
+pub use copy::{Pasted, copy, paste};
 pub use guard::Root;
 pub use output::{OutputLink, output_links};
 pub use remove::{remove, reveal};

@@ -20,9 +20,13 @@ The box, the search and Ctrl+Shift+P leave out what git ignores.
 
 ## Tidy up
 
-Right-click for **New file**, **New folder**, **Rename** (F2), **Delete** (Del), **Copy path**, **Show in File Explorer**, and **Stage**, **Unstage** or **Discard**. Drag a file onto a folder to move it. Drop files from Explorer on the tree to copy them there (up to 25 MB each; not folders).
+Right-click for **New file**, **New folder**, **Copy** (Ctrl+C), **Paste** (Ctrl+V), **Rename** (F2), **Delete** (Del), **Copy path**, **Show in File Explorer**, and **Stage**, **Unstage** or **Discard**. Drag a file onto a folder to move it.
 
-Nothing is ever overwritten: a name that's taken is refused. Deleted files go to the Recycle Bin.
+**Copy a file or a folder** with Ctrl+C, select the folder where you want it, and press Ctrl+V. On Windows this works together with File Explorer: copy there and paste here, or the other way round. Any number of files, whole folders, any size. Links in a folder are left out, and so are a CLI's login files; a message names what wasn't copied. On Linux and macOS, copy and paste work inside the window only.
+
+You can also drop files from Explorer on the tree to copy them there (up to 25 MB each; not folders).
+
+Nothing is ever overwritten. Pasting where the name is taken makes `notes copy.txt`, then `notes copy 2.txt`; everything else refuses a taken name. Deleted files go to the Recycle Bin.
 
 ## Edit
 
@@ -68,7 +72,7 @@ While you're clicked into a PDF or an HTML page, keys go to that page. Click any
 ## What it won't open
 
 - Anything outside the tab's folder, including links that lead out of it.
-- The CLIs' **login files**. They don't show up in a search either. The rest of a CLI's own folder (`~/.claude` and the like) can be read but not changed, moved or deleted.
+- The CLIs' **login files**. They don't show up in a search either. The rest of a CLI's own folder (`~/.claude` and the like) can be read and copied, but not changed, moved or deleted.
 - A web page that only calls itself a PDF.
 - As text: files over 10 MB, and files that aren't text. A text file that isn't UTF-8 opens read-only.
 
@@ -81,6 +85,7 @@ While you're clicked into a PDF or an HTML page, keys go to that page. Click any
 | Ctrl+Shift+P | Find a file by name from anywhere, also a tab or a workspace |
 | Ctrl+Enter in the box | Search in the files |
 | ↑ ↓ ← → / Enter | Move in the tree / open |
+| Ctrl+C / Ctrl+V | Copy the file or folder / paste into the selected folder |
 | F2 / Del | Rename / delete |
 | Ctrl+S | Save now |
 | Ctrl+Z / Ctrl+Y | Take the last edit back / make it again, also on pages and in tables |

@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use cli_workspaces::clipboard::Clipboard;
 use cli_workspaces::paths::Paths;
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
@@ -64,6 +65,11 @@ fn main() {
         backdrop: api::saved_backdrop(&paths),
         light: false, // the page says so if it is
     };
+    // The window tests keep away from the clipboard of whoever runs them.
+    let clipboard = match std::env::var_os("CLIWS_CLIPBOARD") {
+        Some(file) if cfg!(debug_assertions) => Clipboard::StandIn(file.into()),
+        _ => Clipboard::System,
+    };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Desktop {
@@ -73,6 +79,7 @@ fn main() {
             quitting: AtomicBool::new(false),
             unsaved: AtomicUsize::new(0),
             look: Mutex::new(look),
+            clipboard,
         })
         .manage(saved::Listed::default())
         .manage(sync::Shown::default())
@@ -150,6 +157,8 @@ fn main() {
             files::file_delete,
             files::file_discard,
             files::file_import,
+            files::file_copy,
+            files::file_paste,
             files::file_reveal,
             files::file_allow,
             files::file_find,

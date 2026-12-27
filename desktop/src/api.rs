@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use cli_workspaces::adapters::{self, ToolId};
+use cli_workspaces::clipboard::Clipboard;
 use cli_workspaces::config::{
     self, Appearance, Backdrop, CommandProblems, Config, DEFAULT_OPACITY, MIN_OPACITY, folder_name,
     folder_parent,
@@ -39,6 +40,8 @@ pub struct Desktop {
     pub unsaved: std::sync::atomic::AtomicUsize,
     /// What is behind the page now, also while the settings dialog only tries it.
     pub look: Mutex<Look>,
+    /// For Copy and Paste in Files.
+    pub clipboard: Clipboard,
 }
 
 /// What the window draws behind the page.
