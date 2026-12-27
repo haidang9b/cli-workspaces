@@ -230,6 +230,14 @@ export const api = {
   /** Save a dropped file (a Uint8Array) as a new one. */
   fileImport: (dir, path, bytes) =>
     invoke('file_import', bytes, { headers: { 'x-dir': encodeURIComponent(dir), 'x-path': encodeURIComponent(path) } }),
+  /** Put a file or directory on the clipboard, for filePaste or File Explorer. */
+  fileCopy: (dir, path) => invoke('file_copy', { dir, path }),
+  /**
+   * Copy the files on the clipboard into the directory `into`, whatever program they were copied in. Never replaces
+   * one: a taken name gets a number. Resolves to { made: [path], problem }: the copies, and what isn't there and why,
+   * or null.
+   */
+  filePaste: (dir, into) => invoke('file_paste', { dir, into }),
   /** Show it in File Explorer. */
   fileReveal: (dir, path) => invoke('file_reveal', { dir, path }),
   /** A URL for <img> or <video>, which the backend allows for this one file. `pdf`: for a frame, only a real PDF. */

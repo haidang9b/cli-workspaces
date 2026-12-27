@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 use cli_workspaces::config::Config;
 use cli_workspaces::detect;
 use cli_workspaces::files::{
-    self, Document, Edit, FilesError, Found, FoundText, Listing, Marks, OutputLink, Query, Root,
-    Saved, TablePage,
+    self, Document, Edit, FilesError, Found, FoundText, Listing, Marks, OutputLink, Pasted, Query,
+    Root, Saved, TablePage,
 };
 use cli_workspaces::git::{Blame, Git, GitError};
 use serde::Serialize;
@@ -204,6 +204,27 @@ fn percent_decode(text: &str) -> Option<String> {
         bytes.push(u8::try_from(high * 16 + low).ok()?);
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Put a file or directory on the clipboard.
+#[tauri::command]
+pub async fn file_copy(desk: State<'_, Desktop>, dir: String, path: String) -> Reply<()> {
+    let clipboard = desk.clipboard.clone();
+    at(desk, dir, move |place| {
+        files::copy(&place.root, &path, &clipboard)
+    })
+    .await
+}
+
+/// Copy what's on the clipboard into the directory `into`. The page never says
+/// which files those are: they can be from outside `dir`.
+#[tauri::command]
+pub async fn file_paste(desk: State<'_, Desktop>, dir: String, into: String) -> Reply<Pasted> {
+    let clipboard = desk.clipboard.clone();
+    at(desk, dir, move |place| {
+        files::paste(&place.root, &into, &clipboard)
+    })
+    .await
 }
 
 /// Show it in File Explorer.

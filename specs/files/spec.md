@@ -31,6 +31,8 @@ All in the **window**.
 - **B9.** Files dropped from Explorer onto the tree are copied there, up to 25 MB each. Taken names are refused, not overwritten. Directories aren't copied, and it says so.
 - **B10.** A right-click offers what fits the row: new file, new folder, rename, delete, copy path, copy relative path, reveal in File Explorer, find in folder, stage, unstage, discard.
 
+- **B44.** (Added 2026-12-27.) Ctrl+C or **Copy** puts the selected file or directory on the clipboard, and Ctrl+V or **Paste** copies what's there into the selected directory, or the one of the selected file. On Windows it's the system's clipboard, so it works with File Explorer in both directions, with several files, whole directories and any size. A taken name becomes `notes copy.txt`, then `notes copy 2.txt`. A directory pasted onto itself lands next to it; into itself is refused. A CLI's login is never copied, on its own or with a directory it's in, links are left out, and a message names what wasn't copied. Nothing is pasted into a CLI's own directory or `.git`.
+
 ### Finding
 
 - **B11.** Typing in the filter lists the files whose path matches, from the whole directory and not only the opened parts, without the ones git ignores.
@@ -108,7 +110,7 @@ All in the **window**.
 
 ## Where it lives
 
-- `src/files/`: `mod.rs`, `guard.rs` (`Root`: a directory, and what in it may be read or changed), `tree.rs` (listing, order, create, rename), `text.rs` (read, save, stamps, line endings), `search.rs` (names and contents), `table.rs` (CSV without touching other bytes), `remove.rs` (the Recycle Bin, reveal).
+- `src/files/`: `mod.rs`, `guard.rs` (`Root`: a directory, and what in it may be read or changed), `tree.rs` (listing, order, create, rename), `text.rs` (read, save, stamps, line endings), `search.rs` (names and contents), `table.rs` (CSV without touching other bytes), `remove.rs` (the Recycle Bin, reveal), `copy.rs` (copy and paste). `src/clipboard.rs`: the files on the clipboard.
 - `src/git/`: `file.rs` (a file as committed, blame, what's ignored).
 - `src/adapters/`: each adapter names its config directory and login files.
 - `desktop/src/files.rs`: thin commands, reveal, asset scope.
@@ -119,10 +121,10 @@ All in the **window**.
 
 | Seam | Covers |
 |---|---|
-| Core functions (`src/files`, temp directory) | B2, B3, B4, B7, B9, B10 (discard), B11, B13, B14, B18, B20, B21, B22, B37, B40 |
+| Core functions (`src/files`, temp directory) | B2, B3, B4, B7, B9, B10 (discard), B11, B13, B14, B18, B20, B21, B22, B37, B40, B44 |
 | Adapter | B14 |
 | Git (temp repository) | B6, B12, B25, B26 |
-| End to end, window: browse, edit, conflict, organize, search | B1, B5 to B7, B8 (up to the question), B9 to B12, B14 to B23, B25 to B28, B42 |
+| End to end, window: browse, edit, conflict, organize, search | B1, B5 to B7, B8 (up to the question), B9 to B12, B14 to B23, B25 to B28, B42, B44 |
 | End to end, window: a page, a table, pictures and the rest | B24 to B41 |
 
 By hand: that a deleted file lands in the Recycle Bin (a test would leave one there on every run; the rest of B8 is tested), and that video plays smoothly.
@@ -134,7 +136,7 @@ From the Orca pages, and why:
 - **Broken rules**: public artifact links, web fonts, remote images, the SchemaStore and an HTML preview that browses the web (no network); sending notes or video frames to an agent and dropping files onto its prompt (nothing typed into a session).
 - **Runs programs by itself**: format on save, notebook kernels, HTML scripts. Use a terminal.
 - **Needs what we don't have**: SSH, WSL and paired hosts, downloads from them, go to definition, find references, outline and hover (no language servers).
-- **Left for later**: Vim keys, inline blame beside every line, wiki links, typing straight into the rendered page (see the decision), putting a file itself on the clipboard, opening Markdown from Explorer, remembering a PDF's zoom, the CLI and TUI.
+- **Left for later**: Vim keys, inline blame beside every line, wiki links, typing straight into the rendered page (see the decision), cutting files (dragging moves them), sharing the clipboard with the file manager on Linux and macOS, opening Markdown from Explorer, remembering a PDF's zoom, the CLI and TUI.
 
 ## Open questions
 

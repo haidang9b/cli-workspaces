@@ -10,12 +10,13 @@ import { confirmDialog, showMenu } from './dialogs.js';
 import { askFocus } from './focus.js';
 import { Documents, recall, remember } from './documents.js';
 import { icon } from './icons.js';
-import { button, el, errorText, iconButton, steady } from './parts.js';
+import { button, el, errorText, iconButton, plural, steady } from './parts.js';
 
 const FIND_DELAY = 120; // ms after the last key, for names
 const SEARCH_DELAY = 400; // the same for text, which takes longer
 const SEARCH_FROM = 3; // characters before it searches by itself
 const MAX_DROP = 25 * 1024 * 1024;
+const COPYING_MS = 60 * 60 * 1000; // longer than any copy takes
 const DRAG_TYPE = 'application/x-cliws-file';
 const MARKS = {
   new: ['U', 'New, not tracked by git yet'],
@@ -369,6 +370,7 @@ export function createFiles({ api, host, fontSize }) {
   tree.addEventListener('keydown', (event) => {
     if (event.target !== tree || event.isComposing) return;
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+    const onlyCtrl = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     const all = [...tree.querySelectorAll('.tree-row')];
     const at = all.findIndex((row) => row.getAttribute('aria-selected') === 'true');
     const row = all[at] ?? null;
@@ -399,7 +401,14 @@ export function createFiles({ api, host, fontSize }) {
         attempt(() => rowMenu(row, { x: box.left + 24, y: Math.min(box.bottom, box.top + 24) }));
       },
     };
-    if (plain && keys[event.key] && !(event.shiftKey && event.key !== 'ContextMenu')) {
+    const clipboard = {
+      c: () => row && attempt(() => copy(row.dataset.path)),
+      v: () => attempt(() => paste(targetDir())),
+    }[event.key.toLowerCase()];
+    if (onlyCtrl && clipboard) {
+      event.preventDefault();
+      if (!event.repeat) clipboard(); // held down, it would paste one copy after the other
+    } else if (plain && keys[event.key] && !(event.shiftKey && event.key !== 'ContextMenu')) {
       event.preventDefault();
       keys[event.key]();
     } else if (plain && event.key.length === 1) {
@@ -536,6 +545,31 @@ export function createFiles({ api, host, fontSize }) {
   }
 
   // -------------------------------------------------------------------------
+  // Copy and paste
+
+  async function copy(path) {
+    await api.fileCopy(state.dir, path);
+    host.message(`Copied ${path.split('/').pop()}. Ctrl+V pastes it into the folder you select.`, 'good');
+  }
+
+  /** Copy what's on the clipboard into the directory `into`. */
+  async function paste(into) {
+    const { dir } = state;
+    if (!dir) return;
+    // A big folder takes a while. What comes of it takes this message's place.
+    const slow = setTimeout(() => host.message('Copying…', 'info', COPYING_MS), 800);
+    const { made, problem } = await api.filePaste(dir, into).finally(() => clearTimeout(slow));
+    if (problem) host.message(problem, made.length ? 'warn' : 'bad');
+    else host.message(`Pasted ${made.length === 1 ? made[0] : plural(made.length, 'item')}.`, 'good');
+    if (!made.length || dir !== state.dir) return;
+    if (parentOf(made[0])) own().open.add(parentOf(made[0]));
+    await refresh();
+    // A folder with only a folder in it shares its row.
+    const row = [...tree.querySelectorAll('.tree-row')].find((one) => isUnder(one.dataset.path ?? '', made[0]));
+    if (row) select(row.dataset.path, { scroll: true });
+  }
+
+  // -------------------------------------------------------------------------
   // Drag and drop
 
   function dropDir(event) {
@@ -620,8 +654,8 @@ export function createFiles({ api, host, fontSize }) {
     const problems = [];
     for (const { file, dir: isFolder } of dropped) {
       if (!file) continue;
-      if (isFolder) problems.push(`${file.name} is a folder: copy it in File Explorer`);
-      else if (file.size > MAX_DROP) problems.push(`${file.name} is over 25 MB: copy it in File Explorer`);
+      if (isFolder) problems.push(`${file.name} is a folder: copy it in File Explorer and paste it here`);
+      else if (file.size > MAX_DROP) problems.push(`${file.name} is over 25 MB: copy it in File Explorer and paste it here`);
       else {
         try {
           await api.fileImport(state.dir, join(dir, file.name), new Uint8Array(await file.arrayBuffer()));
@@ -649,6 +683,8 @@ export function createFiles({ api, host, fontSize }) {
       { label: 'New file…', value: 'file' },
       { label: 'New folder…', value: 'dir' },
       dir && { label: 'Find in this folder…', value: 'find' },
+      row && { label: 'Copy', keys: 'Ctrl+C', value: 'copy', separatorBefore: true },
+      { label: 'Paste', keys: 'Ctrl+V', value: 'paste', separatorBefore: !row },
       row && { label: 'Rename…', keys: 'F2', value: 'rename', separatorBefore: true },
       row && { label: 'Delete…', keys: 'Del', danger: true, value: 'delete' },
       mark?.unstaged && { label: 'Stage', value: 'stage', separatorBefore: true },
@@ -664,6 +700,8 @@ export function createFiles({ api, host, fontSize }) {
     const picked = await showMenu({ anchor: at, title: path.split('/').pop() || 'This folder', items });
     if (picked === 'file' || picked === 'dir') startNaming(picked, into);
     else if (picked === 'find') findIn(path);
+    else if (picked === 'copy') await copy(path);
+    else if (picked === 'paste') await paste(into);
     else if (picked === 'rename') startNaming('rename', parentOf(path), path);
     else if (picked === 'delete') await remove(path, dir);
     else if (picked === 'stage') await git(api.gitStage, path);

@@ -6,6 +6,7 @@
 
 pub mod adapters;
 pub mod cli;
+pub mod clipboard;
 pub mod color;
 pub mod config;
 pub mod detect;

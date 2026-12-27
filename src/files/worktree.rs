@@ -7,18 +7,16 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::copy::{copy_new, not_copied};
 use super::{FilesError, Result, Root, io};
 use crate::git::Git;
 
 /// Most names given of each kind; the rest is only counted.
 const MAX_NAMES: usize = 100;
-/// Most files named in a message.
-const MAX_PROBLEMS: usize = 8;
 
 /// Copying more than this isn't what most people expect of one click.
 const MANY_FILES: usize = 5_000;
@@ -128,14 +126,7 @@ pub fn copy_to_worktree(root: &Root, git: &Git, to: &Path) -> Copied {
         }
     }
     done.failed = problems.len();
-    if done.failed > 0 {
-        let more = done.failed.saturating_sub(MAX_PROBLEMS);
-        problems.truncate(MAX_PROBLEMS);
-        if more > 0 {
-            problems.push(format!("and {more} more"));
-        }
-        done.problem = Some(format!("Not copied:\n{}", problems.join("\n")));
-    }
+    done.problem = not_copied(problems);
     done
 }
 
@@ -151,19 +142,7 @@ fn copy(real: &Path, to: &Root, path: &str) -> Result<Option<u64>> {
         let failed = |err| FilesError::Refused(format!("{path}: its folder can't be made: {err}"));
         fs::create_dir_all(dir).map_err(failed)?;
     }
-    // Made only if nothing is there, also when it came just now. After this
-    // the file is ours to fill.
-    match fs::File::create_new(&full) {
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => return Ok(None),
-        Err(err) => return Err(io(path)(err)),
-    }
-    fs::copy(real, &full).map(Some).map_err(|err| {
-        // Half a file looks like the real one. If it can't be removed, the
-        // message still names it.
-        let _ = fs::remove_file(&full);
-        io(path)(err)
-    })
+    copy_new(real, &full).map_err(io(path))
 }
 
 /// What a listed path is.

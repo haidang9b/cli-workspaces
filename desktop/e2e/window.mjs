@@ -36,6 +36,7 @@ export async function tempHome() {
     codex: path.join(root, 'codex'),
     shared: path.join(root, 'cliws', 'config', 'shared'), // the shared files of config sync
     env: {}, // more variables for the window
+    clipboard: path.join(root, 'clipboard.txt'), // the files on it, a path a line. The real one is the user's
     config: () => readFile(path.join(root, 'cliws', 'config', 'config.toml'), 'utf8').catch(() => ''),
     stateFile: path.join(root, 'cliws', 'data', 'state.json'),
     /**
@@ -125,6 +126,7 @@ export async function openWindow(home, { browser = 'webview' } = {}) {
       CODEX_HOME: home.codex,
       ...home.env,
       CLIWS_HOME: path.join(home.root, 'cliws'),
+      CLIWS_CLIPBOARD: home.clipboard,
       CLIWS_LAUNCH_CWD: home.projects,
       WEBVIEW2_USER_DATA_FOLDER: webview,
       // Port 0: the browser picks a free one and writes it to DevToolsActivePort.
