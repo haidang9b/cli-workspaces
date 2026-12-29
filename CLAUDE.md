@@ -242,7 +242,7 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
                  # one xterm.js + one backend session), findbar.js (finds in its output, Ctrl+Shift+F),
                  # titlebar.js (drag region, sidebar toggle,
                  # min/max/close, window title), attention.js (when the taskbar button counts and flashes, and
-                 # which waiting pane is next),
+                 # which waiting pane is next), news.js (whether a screen has something the user hasn't seen),
                  # icons.js (line SVGs built with DOM calls), parts.js (small helpers the modules share: el, button,
                  # iconButton, errorText, ...),
                  # theme.css (every color and size, dark and light), theme.js (which one is on), actions.js (what the
@@ -278,6 +278,7 @@ pub trait Adapter {
     fn server_commands(&self) -> Option<ServerCommands>;           // or its own commands for them, which the user runs
     fn saved_sessions(&self, config_dir: &Path) -> Vec<SavedSession>;
     fn resume_spec(&self, session: &SavedSession) -> Option<Vec<OsString>>;  // arguments; None: it can't
+    fn asides(&self) -> &'static [&'static str];                   // how the notes start that it writes by itself: no news
     fn idle_hint(&self, screen: &vt100::Screen) -> bool;           // "waiting for input?"
 }
 ```
@@ -305,6 +306,7 @@ These are undocumented internals that change between releases. Keep them inside 
 | Config-dir override (profiles) | ❓ `CLAUDE_CONFIG_DIR` (by its docs settings, sessions and plugins move there; not tried here) | ❓ `COPILOT_HOME`, in place of `~/.copilot`: sessions, config and all (its SDK). Not known whether its login moves too, so `config_dir` is refused | ❓ `GEMINI_CLI_HOME`, another home dir with `.gemini` in it (0.73.0: its docs and source; a profile sets it with `--env`) | ❓ `CODEX_HOME` |
 | API-key env (refused in profiles, never stored) | ❓ `ANTHROPIC_API_KEY` | ❓ `GH_TOKEN` / `GITHUB_TOKEN` | ❓ `GEMINI_API_KEY` | ❓ `OPENAI_API_KEY` |
 | Session files | ✅ `~/.claude/projects/<cwd, every character but a-z 0-9 as ->/<uuid>.jsonl` (the case of the drive letter varies; `/cd` moves a session), one JSON record a line | ✅ `~/.copilot/session-state/<uuid>/events.jsonl` (one JSON event a line: `type`, `data`, `timestamp`; `user.message` has what was typed in `data.content`) + `workspace.yaml` (`key: value` lines: `cwd`, `name` is the title, `client_name` says who made it, `vscode-agent-host` for VS Code); many directories have only a `*.lock`; also `~/.copilot/session-store.db`. ❓ From its SDK: `data.source` `skill-...` / `agent-...` is a message that isn't the user's, `detachedFromSpawningParentSessionId` in `session.start` marks one Copilot runs by itself | ✅ `~/.gemini/projects.json` maps cwd -> slug; per-project data in `~/.gemini/tmp/<slug>/`, chats in `chats/session-<time>-<first 8 of the id>.jsonl` there, one JSON record a line (seen). ❓ From the source of 0.73.0: `.project_root` next to `chats/` has the directory too (on Windows in lower case), changes are `$set`, `$patch` and `$rewindTo` records, `$set.summary` is the title, `kind: "subagent"` is a subagent's, and an older `.json` is all in one record | ❓ `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
+| Notes it writes by itself | ❓ A recap, three minutes after the last turn when the terminal has lost the focus (its docs), a line that starts with `※ recap:` (a bug report); seen here only as `away_summary` records in session files, about 180 s after a turn. Off: `/config`, Session recap | ❓ | ❓ | ❓ |
 | Resume | ✅ `claude --resume <id>`, `-c` latest | ❓ `copilot --resume <id>`, `--continue` (so `cliws resume` refuses Copilot's; also not known: whether it finds one made in VS Code) | ✅ `gemini --resume <latest\|index>`, `--list-sessions` (0.32.1). ❓ `--resume <whole id>` (0.73.0: its docs and source; not tried) | ❓ `codex resume <id>` |
 
 Never open `session-store.db` (or any tool's database) for writing, and open it read-only only if the tool isn't holding a lock. Prefer the plain files.
@@ -360,7 +362,7 @@ Gemini looks for a session only in *the project of the directory it's started in
 - Windows delivers a paste as a burst of key events (crossterm reads console input records), so `app::paste_text` treats a burst of plain keys containing Enter as one paste, sent bracketed when the program asked for bracketed paste (ESC is stripped from the body).
 - The vt100 screen is drawn by `render::draw_screen` (our own; `tui-term` isn't used, to avoid coupling vt100 and ratatui versions).
 - Background tabs never redraw unless their badge changes. Redraws are capped at ~60 fps, and git status runs on a background thread.
-- "Waiting for input" detection is a heuristic in `tui/activity.rs`: new output you haven't seen, then quiet for 1.5 s, or a BEL. Keep it in one place so it can be tuned. An adapter `idle_hint` can be added later.
+- "Waiting for input" detection is a heuristic in `tui/activity.rs`: new output you haven't seen, then quiet for 1.5 s, or a BEL. Keep it in one place so it can be tuned. The window (`terminals.js`, `news.js`) also wants a new line on the screen, since programs draw the same one again when they lose the keyboard; the TUI never tells them that. An adapter `idle_hint` can be added later.
 - Tests: `render.rs` snapshot tests (insta, `src/tui/snapshots/`) for frames; `tests/tui_e2e.rs` runs the real binary in a PTY, creates a workspace, opens a shell tab, runs `echo`, and quits. Run it with `-- --nocapture` to see the screens.
 
 ### Desktop window

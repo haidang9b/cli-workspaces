@@ -724,6 +724,7 @@ export function createTabs({ api, host, fontSize }) {
         launch,
         fontSize: state.fontSize,
         windowsBuild: host.overview()?.windowsBuild ?? null,
+        asides: host.overview()?.asides ?? [],
         closeLabel: tab.panes.length > 1 ? 'Close pane' : 'Close tab',
         onExit: (code) => onPaneExit(pane, code),
         onCloseRequest: () => host.run(() => closePane(pane, { ask: false })),
@@ -1093,8 +1094,16 @@ export function createTabs({ api, host, fontSize }) {
     return 'seen';
   }
 
+  /** The waiting tabs in the order that goToWaiting goes to them: from the one after the tab in front, and round. */
   function waitingTabs(time) {
-    return state.tabs.filter((tab) => tabActivity(tab, time) === 'waiting');
+    const from = state.active + 1;
+    return [...state.tabs.slice(from), ...state.tabs.slice(0, from)].filter((tab) => tabActivity(tab, time) === 'waiting');
+  }
+
+  /** Where someone waits: the workspace, and the tab's own name or what the pane that waits is doing. */
+  function waitingText(tab, time) {
+    const pane = tab.panes.find((pane) => paneActivity(pane, time) === 'waiting') ?? tab.panes[0];
+    return `${tab.target.name}: ${tab.name || paneText(pane)}`;
   }
 
   function paintBadgeSpan(span, kind, title) {
@@ -1146,6 +1155,8 @@ export function createTabs({ api, host, fontSize }) {
     const next = state.tabs[index];
     if (!next) return;
     const previous = activeTab();
+    // Seen until now, also what came since paintBadges() last said so.
+    if (previous && document.hasFocus()) markLookedAt(previous, clock(), clock());
     state.active = index;
     if (previous && previous !== next) previous.view.hidden = true;
     next.view.hidden = false;
@@ -1662,6 +1673,7 @@ export function createTabs({ api, host, fontSize }) {
 
     activity: tabActivity,
     waiting: waitingTabs,
+    waitingText,
     /** Every session, with how it stands. */
     sessions(time) {
       const panes = state.tabs.flatMap((tab) => tab.panes).filter((pane) => pane.session);

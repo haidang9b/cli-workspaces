@@ -59,6 +59,13 @@ impl Adapter for Claude {
         &["workspace", "claude-in-chrome", "computer-use"]
     }
 
+    /// What happened in the session so far, written three minutes after its last
+    /// turn when the terminal has lost the focus (its docs; how it starts is
+    /// from a bug report, not seen here).
+    fn asides(&self) -> &'static [&'static str] {
+        &["※ recap:"]
+    }
+
     /// `.claude.json` can hold an API key, and so can its backups.
     fn login_files(&self) -> &'static [&'static str] {
         &[".credentials.json", ".claude.json"]

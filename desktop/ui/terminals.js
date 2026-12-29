@@ -9,6 +9,7 @@
 
 import { FindBar } from './findbar.js';
 import { askFocus } from './focus.js';
+import { hasNews } from './news.js';
 import { OutputLinks } from './outputlinks.js';
 
 /** Output newer than this many ms counts as "busy"; older unseen output as "waiting". */
@@ -140,6 +141,7 @@ export class TerminalSession {
    * @param {object} options.launch         { kind: 'shell' }, { kind: 'tool', tool, profile } or { kind: 'command', name }
    * @param {number} options.fontSize       px
    * @param {number|null} options.windowsBuild  Windows build number, or null
+   * @param {string[]} options.asides  how the notes start that a tool writes by itself: no reason to say it waits
    * @param {(code: number) => void} [options.onExit]       the program ended
    * @param {() => void} [options.onCloseRequest]           the close button in the exit bar
    * @param {string} [options.closeLabel]                   its text: 'Close tab' (default) or 'Close pane'
@@ -149,7 +151,7 @@ export class TerminalSession {
    *   program wrote it
    */
   constructor({
-    api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null,
+    api, pane, dir, workspace = null, launch, fontSize = 14, windowsBuild = null, asides = [],
     onExit, onCloseRequest, onTitle, onOpenFile, onWebAddress, closeLabel = 'Close tab',
   }) {
     this._api = api;
@@ -159,6 +161,7 @@ export class TerminalSession {
     this._launch = launch;
     this._fontSize = fontSize;
     this._windowsBuild = windowsBuild;
+    this._asides = asides;
     this._onExit = onExit;
     this._onCloseRequest = onCloseRequest;
     this._onTitle = onTitle;
@@ -181,6 +184,8 @@ export class TerminalSession {
     this._lastOutput = 0;
     this._lastSeen = 0;
     this._bellUnseen = false;
+    this._seenLines = []; // the screen as the user last saw it, before what came since
+    this._news = null; // whether the screen has something else to say: null until someone asks
 
     this._term = null;
     this._fitAddon = null;
@@ -459,11 +464,6 @@ export class TerminalSession {
     }
   }
 
-  /**
-   * 'waiting': a bell, or output that stopped more than QUIET_MS ago, not seen yet.
-   * 'busy': unseen output within the last QUIET_MS. 'seen': nothing new.
-   * `now` is Date.now() (milliseconds since the epoch).
-   */
   /** { cols, rows } of the terminal, or null without one, for diagnostics. */
   get size() {
     return this._term && { cols: this._term.cols, rows: this._term.rows };
@@ -471,20 +471,27 @@ export class TerminalSession {
 
   /** The visible screen as plain text (trailing spaces trimmed), for diagnostics. */
   screenText() {
-    const term = this._term;
-    if (!term) return '';
-    const buffer = term.buffer.active;
-    const lines = [];
-    for (let y = 0; y < term.rows; y++) {
-      lines.push(buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? '');
-    }
-    return lines.join('\n').replace(/\n+$/, '');
+    return this._lines(this._term?.buffer.active.viewportY).join('\n').replace(/\n+$/, '');
   }
 
+  /** The lines of a whole screen from line `top` of the buffer: by default where the program writes. */
+  _lines(top = this._term?.buffer.active.baseY) {
+    const term = this._term;
+    if (!term) return [];
+    return Array.from({ length: term.rows }, (_, y) => term.buffer.active.getLine(top + y)?.translateToString(true) ?? '');
+  }
+
+  /**
+   * 'waiting': a bell, or something new on the screen since more than QUIET_MS, not seen yet.
+   * 'busy': the same within the last QUIET_MS. 'seen': nothing new, also when the program drew what was there again.
+   * `now` is Date.now() (milliseconds since the epoch).
+   */
   activity(now = Date.now()) {
     if (this._bellUnseen) return 'waiting';
-    if (this._lastOutput > this._lastSeen) return now - this._lastOutput < QUIET_MS ? 'busy' : 'waiting';
-    return 'seen';
+    if (this._lastOutput <= this._lastSeen) return 'seen';
+    this._news ??= hasNews(this._seenLines, this._lines(), this._asides);
+    if (!this._news) return 'seen';
+    return now - this._lastOutput < QUIET_MS ? 'busy' : 'waiting';
   }
 
   /** The user has seen this tab as of `now` (Date.now()). */
@@ -638,9 +645,13 @@ export class TerminalSession {
   _output(gen, bytes) {
     if (gen !== this._gen || !this._term) return; // an old session, or closed
     if (!bytes || bytes.length === 0) return;
-    if (this._state === 'starting' || this._state === 'running') this._lastOutput = Date.now();
+    const now = Date.now();
+    const first = this._lastOutput <= this._lastSeen && now > this._lastSeen; // that the user hasn't seen
+    if (this._state === 'starting' || this._state === 'running') this._lastOutput = now;
     try {
-      this._term.write(bytes);
+      // xterm.js draws later, in order: this is the screen just before these bytes.
+      if (first) this._term.write('', () => (this._seenLines = this._lines()));
+      this._term.write(bytes, () => (this._news = null));
     } catch (err) {
       // Only when xterm.js is flooded far beyond what it can draw.
       console.warn('terminal output dropped', err);

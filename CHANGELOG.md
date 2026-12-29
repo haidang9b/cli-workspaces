@@ -21,6 +21,13 @@ date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
   copy there and paste here, whole folders and files of any size, or the other
   way round. A name that's taken becomes `notes copy.txt`; nothing is replaced.
   A CLI's login files are never copied, and it says so.
+- **A tab you've looked at stays quiet until it has something new.** The ● came
+  back, and the taskbar counted the tab again, when you left it and its program
+  only drew the same screen once more, and three minutes later when Claude Code
+  wrote its recap. Now only a new line on the screen counts, or the bell.
+- **The status bar says which tabs are waiting**, with their workspace:
+  `2 waiting for you  api: dev server, docs: claude`. The first one is where a
+  click takes you, and pointing at it lists them all.
 
 ## 0.3.2 (2026-12-26)
 

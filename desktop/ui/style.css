@@ -1559,13 +1559,23 @@ body.sidebar-hidden .terminal-host {
 /* Someone is waiting: the one thing down here that may stand out. */
 .status-waiting,
 .status-waiting:hover:not(:disabled) {
-  flex: none;
+  flex: 0 1 auto;
   font-weight: 600;
   color: var(--attention-ink);
   background: var(--attention-soft);
 }
 
+/* Which ones: cut short when there is no room, the tooltip has them all. */
+.waiting-names {
+  min-width: 0;
+  max-width: 48ch;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
 .status-waiting::before {
+  flex: none;
   content: "";
   width: 7px;
   height: 7px;
