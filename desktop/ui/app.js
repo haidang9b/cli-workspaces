@@ -306,6 +306,7 @@ function normalizeOverview(raw) {
     ...overview,
     workspaces: list(overview.workspaces),
     tools: list(overview.tools),
+    asides: list(overview.asides),
     profiles: list(overview.profiles),
     icons: list(overview.icons),
     colors: list(overview.colors),
@@ -639,8 +640,12 @@ function updateBadges() {
   const time = clock();
   tabs.paintBadges(time); // first: what the user is looking at counts as seen
   sidebar.paintBadges(time);
-  statusBar.countSessions(tabs.list().map((tab) => tabs.activity(tab, time)));
-  attention.update({ tabs: tabs.waiting(time).length, sessions: tabs.sessions(time), away: !document.hasFocus() });
+  const waiting = tabs.waiting(time);
+  statusBar.countSessions(
+    tabs.list().map((tab) => tabs.activity(tab, time)),
+    waiting.map((tab) => tabs.waitingText(tab, time)),
+  );
+  attention.update({ tabs: waiting.length, sessions: tabs.sessions(time), away: !document.hasFocus() });
 }
 
 /** The start screen, shown while no tab is open. */

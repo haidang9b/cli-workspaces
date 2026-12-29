@@ -66,6 +66,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
 | `attention.js` | done | `createAttention`: what the taskbar button is told about waiting sessions, how many tabs and when to flash. `nextWaiting`: the pane Ctrl+Shift+A goes to. No DOM |
+| `news.js` | done | `hasNews(seen, now, asides)`: whether a screen has a line the user hasn't seen. No DOM |
 | `icons.js` | done | `icon(name, className)`: small line SVGs, one drawn like the other (16 x 16, 1.3 px lines), built with DOM calls |
 | `lasttabs.js` | done | `createLastTabs`: remembers the open tabs, and offers those of last time on the start screen; brings back closed ones (see below) |
 | `tooltip.js` | done | `initTooltips()`, `setTip(node, text)`: the window's own tooltips for every `title` (see below) |
@@ -96,6 +97,7 @@ These come from the project's CLAUDE.md and are not optional.
   appearance: { folderColor, folderHex, backdrop: 'none'|'mica'|'acrylic', opacity, minOpacity,
                 defaultOpacity, mica, acrylic },  // mica / acrylic: whether this Windows can show them
   tools: [{ id: "claude"|"copilot"|"gemini"|"codex", name: "Claude Code", installed }],
+  asides: ["※ recap:"],            // how the notes start that a tool writes by itself (`Adapter::asides`)
   profiles: [{ name: "work", tool: "claude", installed }],
   shell: "cmd.exe",                 // file name of the shell for shell tabs
   startDir: "C:\\Users\\me",        // default folder for new things
@@ -381,8 +383,8 @@ down: its repeats would pick something in a menu that just opened, or answer the
 
 ```js
 export class TerminalSession {
-  constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, onExit, onCloseRequest, onTitle,
-                onOpenFile, onWebAddress, closeLabel = 'Close tab' })
+  constructor({ api, pane, dir, workspace, launch, fontSize, windowsBuild, asides, onExit, onCloseRequest,
+                onTitle, onOpenFile, onWebAddress, closeLabel = 'Close tab' })
   setCloseLabel(text)    // the exit bar's close button: 'Close tab', or 'Close pane' in a split tab
   async start()          // creates xterm in `pane` (once), fits, calls api.openSession. Throws Error(message).
                          // The pane must be visible (tabs.js calls show() first).
@@ -437,8 +439,10 @@ export class TerminalSession {
 - After exit: show `.exit-bar` ("Process exited with code N" + Restart + Close tab). Restart → `restart()`;
   Close tab → `onCloseRequest()`. Enter in the terminal restarts; other input is ignored. Call `onExit(code)`.
 - Activity (keep these numbers here, one place): `QUIET_MS = 1500`. A bell not yet seen → `waiting`.
-  Output newer than the last `markSeen` → `busy` if it came in the last `QUIET_MS`, else `waiting`.
-  Otherwise `seen`.
+  Output newer than the last `markSeen` that left something new on the screen → `busy` if it came in the last
+  `QUIET_MS`, else `waiting`. Otherwise `seen`. New is what `hasNews` says: the lines are kept as they were just before
+  the first output the user hasn't seen, and compared when someone asks. Programs draw the same screen again when they
+  lose the keyboard, so output alone says nothing. `asides` (from the overview) are left out of it.
 - `fit()` only when the pane is visible; skip if the proposed size is unchanged.
 
 ## review.js
@@ -653,9 +657,10 @@ closed, and the search. `setSelection` is the only code that changes what is cho
 
 ## statusbar.js
 
-`createStatusBar({ api, host })` → `showMessage(text, tone, ms)`, `countSessions(kinds)`, `refreshGit()`, `branch()`.
+`createStatusBar({ api, host })` → `showMessage(text, tone, ms)`, `countSessions(kinds, waiting)`, `refreshGit()`, `branch()`.
 
-- Left: how many sessions there are and how many wait (a click: `host.goToWaiting`), then a message for 6 s. What went
+- Left: how many sessions there are, and how many wait and which (`waiting`: their names, the one a click goes to first;
+  the tooltip has them all; a click: `host.goToWaiting`), then a message for 6 s. What went
   wrong is a card above the bar for 12 s, longer while the pointer is on it, and has a ×.
 - Right: git for the active tab's folder (or the selected workspace with no tab), polled every 3 s,
   one request at a time, stale answers ignored. Drawn VS Code-style: repo icon + name, branch icon + branch

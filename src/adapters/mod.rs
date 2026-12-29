@@ -223,6 +223,13 @@ pub trait Adapter: Send + Sync {
         &[]
     }
 
+    /// How a note starts that this tool writes on the screen by itself while
+    /// the user is away. It's no reason to come back, so a session with only
+    /// that on its screen isn't waiting.
+    fn asides(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Files that hold, or may hold, its login: how their names start, in
     /// lower case. Known only to be refused: nothing here ever reads one.
     fn login_files(&self) -> &'static [&'static str];
@@ -296,6 +303,17 @@ mod tests {
     fn get_returns_the_matching_adapter() {
         for adapter in all() {
             assert_eq!(get(adapter.id()).id(), adapter.id());
+        }
+    }
+
+    #[test]
+    fn claude_codes_recap_is_an_aside_and_no_aside_is_so_short_that_it_hides_news() {
+        assert_eq!(get(ToolId::Claude).asides(), ["※ recap:"]);
+        for adapter in all() {
+            for aside in adapter.asides() {
+                assert_eq!(*aside, aside.trim());
+                assert!(aside.chars().count() > 3, "{aside}");
+            }
         }
     }
 

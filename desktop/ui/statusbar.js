@@ -3,6 +3,7 @@
 
 import { icon } from './icons.js';
 import { el, errorText, plural, setText } from './parts.js';
+import { setTip } from './tooltip.js';
 
 const MESSAGE_MS = 6000; // how long a message stays
 const PROBLEM_MS = 12000; // and one about something that went wrong
@@ -19,6 +20,8 @@ export function createStatusBar({ api, host }) {
   const dom = {
     statusSessions: byId('status-sessions'),
     statusWaiting: byId('status-waiting'),
+    waitingCount: byId('waiting-count'),
+    waitingNames: byId('waiting-names'),
     statusLeft: byId('status-left'),
     statusRight: byId('status-right'),
     reviewCount: byId('review-count'), // on the button of the review panel
@@ -75,16 +78,17 @@ export function createStatusBar({ api, host }) {
 
   /**
    * At the left of the status bar: how many tabs are open and working, and the ones waiting, to go to with a click.
-   * `kinds`: how each of them stands, as `tabActivity` in tabs.js says it.
+   * `kinds`: how each of them stands, as `tabActivity` in tabs.js says it. `waiting`: what the waiting ones are called,
+   * the one that a click goes to first.
    */
-  function countSessions(kinds) {
-    const count = (kind) => kinds.filter((one) => one === kind).length;
-    const busy = count('busy');
-    const waiting = count('waiting');
+  function countSessions(kinds, waiting) {
+    const busy = kinds.filter((kind) => kind === 'busy').length;
     setText(dom.statusSessions, [plural(kinds.length, 'session'), busy ? `${busy} working` : ''].filter(Boolean).join(', '));
     dom.statusSessions.hidden = !kinds.length;
-    setText(dom.statusWaiting, `${waiting} waiting for you`);
-    dom.statusWaiting.hidden = !waiting;
+    setText(dom.waitingCount, `${waiting.length} waiting for you`);
+    setText(dom.waitingNames, waiting.join(', '));
+    setTip(dom.statusWaiting, ['Go to the next one (Ctrl+Shift+A)', ...waiting].join('\n'));
+    dom.statusWaiting.hidden = !waiting.length;
   }
 
   /** result: undefined = nothing to show (yet), null = not a repository, else the git view. */

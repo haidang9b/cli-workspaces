@@ -26,6 +26,51 @@ setInterval(() => {
 }, 50);
 `;
 
+/**
+ * A program that draws its whole screen, the text of the file it's given: when that changes, and when its terminal says
+ * that it lost the keyboard, as AI CLIs do. Its title counts how often.
+ */
+const SCREEN = `
+import { readFileSync } from 'node:fs';
+const [file] = process.argv.slice(2);
+let known = '';
+let times = 0;
+const draw = () => {
+  times += 1;
+  process.stdout.write('\\x1b]0;drawn ' + times + '\\x07\\x1b[2J\\x1b[H' + known.replaceAll('\\n', '\\r\\n'));
+};
+process.stdin.setRawMode(true);
+process.stdout.write('\\x1b[?1004h');
+process.stdin.on('data', (keys) => String(keys).includes('\\x1b[O') && draw());
+setInterval(() => {
+  let text = known;
+  try { text = readFileSync(file, 'utf8'); } catch {}
+  if (text === known) return;
+  known = text;
+  draw();
+}, 50);
+`;
+
+/** Start SCREEN in the front tab and wait until the user has seen `text`, a line of `file`. */
+async function startScreen(window, index, file, text) {
+  await window.type(`node draws.mjs ${file}`);
+  await window.press('Enter');
+  await isNow(window, index, text, 'seen');
+}
+
+/** How often SCREEN in tab `index` has drawn its screen. */
+const draws = async (window, index) => Number((await window.tabs())[index].title.slice(6));
+
+/**
+ * Wait until SCREEN in tab `index` has drawn its screen again since the draw number `last`, then for longer than a
+ * program is quiet before it waits. Returns how the tab stands then.
+ */
+async function drawnAndQuiet(window, index, last) {
+  await window.waitFor(`tab ${index + 1} drawn again`, (index, last) => Number(window.cliws.tabs()[index].title.slice(6)) > last, index, last);
+  await sleep(2200);
+  return (await window.tabs())[index].activity;
+}
+
 /** Start PROGRAM in the front tab and wait until the user has seen it. */
 async function startProgram(window, index, file) {
   await window.type(`node says.mjs ${file}`);
@@ -323,6 +368,119 @@ describe('a waiting session', { concurrency: WINDOWS }, () => {
       await window.click('#workspace-list li', 'work');
       await window.click('#workspace-list li', 'clients');
       assert.deepEqual(await rows(window), ['work', 'work/clients', 'api', '> api', 'demo', '> demo']);
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('is not one whose program only draws the same screen again after the user left it', async () => {
+    const files = { 'draws.mjs': SCREEN, 'screen.txt': 'the answer\n>' };
+    await withProject({ files, repo: false }, async (window, project) => {
+      await isPrompt(window, 0, 0);
+      await startScreen(window, 0, 'screen.txt', 'the answer');
+      const seen = await draws(window, 0);
+      await openShell(window, 'demo', 1);
+      assert.equal(await drawnAndQuiet(window, 0, seen), 'seen');
+
+      await project.write('screen.txt', 'the answer\nmay I run it?\n>');
+      await waits(window, 0, 0, 'may I run it?');
+      // Back and away again: that is seen too, and drawn once more.
+      await window.click('#tabs .tab:nth-child(1)');
+      await isNow(window, 0, 'may I run it?', 'seen');
+      const again = await draws(window, 0);
+      await window.click('#tabs .tab:nth-child(2)');
+      assert.equal(await drawnAndQuiet(window, 0, again), 'seen');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test("is not one where Claude Code only wrote its recap for the user's return", async () => {
+    const rule = '─'.repeat(40);
+    const answer = Array.from({ length: 80 }, (_, i) => `answer ${i + 1}`); // more than the screen has room for
+    const screen = (...more) => [...answer, ...more, '', rule, '>', rule].join('\n');
+    const recap = ['', '※ recap: the login test is fixed, and the next', '  step is to run all of them.'];
+    await withProject({ files: { 'draws.mjs': SCREEN, 'screen.txt': screen() }, repo: false }, async (window, project) => {
+      await isPrompt(window, 0, 0);
+      await startScreen(window, 0, 'screen.txt', 'answer 80');
+      await openShell(window, 'demo', 1);
+      const left = await draws(window, 0);
+      await project.write('screen.txt', screen(...recap));
+      await window.waitFor('the recap', () => window.cliws.tabs()[0].screen.includes('recap:'));
+      assert.equal(await drawnAndQuiet(window, 0, left), 'seen');
+
+      // What comes with it or after it is news as ever.
+      await project.write('screen.txt', screen(...recap, '', 'may I run it?'));
+      await waits(window, 0, 0, 'may I run it?');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('is not one that printed its last line in front of the user, just before they went to another tab', async () => {
+    await withProject({ files: { 'says.mjs': PROGRAM }, repo: false }, async (window, project) => {
+      await twoPrograms(window);
+      // The window looks at its tabs twice a second. Here never again, so that it's always between two looks.
+      await window.look(() => {
+        for (let id = window.setInterval(() => {}, 1e6); id > 0; id--) window.clearInterval(id);
+      });
+      await project.write('two.txt', 'done');
+      await window.waitFor('done on the screen', () => window.cliws.tabs()[1].screen.includes('done'));
+      await window.click('#tabs .tab:nth-child(1)');
+      await sleep(2200);
+      await isNow(window, 1, 'done', 'seen');
+
+      // What comes right after they left is news.
+      await window.click('#tabs .tab:nth-child(2)');
+      await window.click('#tabs .tab:nth-child(1)');
+      await project.write('two.txt', 'one more');
+      await isNow(window, 1, 'one more', 'waiting');
+      assert.deepEqual(window.problems, []);
+    });
+  });
+
+  test('is named in the status bar with its workspace, the one a click goes to first', async () => {
+    const files = { 'draws.mjs': SCREEN, 'one.txt': 'ready', 'two.txt': 'ready' };
+    await withProject({ files, repo: false, before: withFolders }, async (window, project) => {
+      // SCREEN counts in its title, which is the name of a tab without one of its own: here it's always 'drawn N'.
+      const status = () =>
+        window.look(() => {
+          const item = document.querySelector('#status-waiting');
+          const text = item.innerText.replace(/\s+/g, ' ').trim();
+          const plain = (text) => text.replace(/drawn \d+/, 'drawn N');
+          return item.getClientRects().length ? { text: plain(text), tip: item.dataset.tip.split('\n').map(plain) } : null;
+        });
+      await isPrompt(window, 0, 0);
+      await startScreen(window, 0, 'one.txt', 'ready');
+      await openShell(window, 'api', 1);
+      await startScreen(window, 1, 'two.txt', 'ready');
+      await window.press('r', { ctrl: true, shift: true });
+      await window.waitFor('the name box', () => document.activeElement?.matches('.rename-input'));
+      await window.type('dev server');
+      await window.press('Enter');
+      await openShell(window, 'demo', 2);
+      assert.equal(await status(), null);
+
+      await project.write('two.txt', 'so may I');
+      await waits(window, 1, 0, 'so may I');
+      await window.waitFor('the name', () => document.querySelector('#status-waiting').textContent.includes('api'));
+      assert.deepEqual(await status(), {
+        text: '1 waiting for you api: dev server',
+        tip: ['Go to the next one (Ctrl+Shift+A)', 'api: dev server'],
+      });
+      await project.write('one.txt', 'may I');
+      await waits(window, 0, 0, 'may I');
+      await window.waitFor('both names', () => document.querySelector('#status-waiting').textContent.includes('demo'));
+      assert.deepEqual(await status(), {
+        text: '2 waiting for you demo: drawn N, api: dev server',
+        tip: ['Go to the next one (Ctrl+Shift+A)', 'demo: drawn N', 'api: dev server'],
+      });
+      await window.screenshot('waiting-named');
+
+      await window.click('#status-waiting');
+      await isAt(window, 0, 0);
+      await window.waitFor('the other one', () => !document.querySelector('#status-waiting').textContent.includes('demo'));
+      assert.equal((await status()).text, '1 waiting for you api: dev server');
+      await window.click('#status-waiting');
+      await isAt(window, 1, 0);
+      await window.waitFor('no one', () => !document.querySelector('#status-waiting').getClientRects().length);
       assert.deepEqual(window.problems, []);
     });
   });

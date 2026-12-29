@@ -85,6 +85,9 @@ pub struct Overview {
     recent_dirs: Vec<RecentDirView>,
     appearance: AppearanceView,
     tools: Vec<ToolView>,
+    /// How the notes start that a tool writes by itself: see `Adapter::asides`.
+    /// Of all of them, since any can run in a shell.
+    asides: Vec<&'static str>,
     profiles: Vec<ProfileView>,
     shell: String,
     start_dir: String,
@@ -343,6 +346,11 @@ pub async fn overview(desk: State<'_, Desktop>) -> Reply<Overview> {
         recent_dirs,
         appearance,
         tools,
+        asides: adapters::all()
+            .iter()
+            .flat_map(|adapter| adapter.asides())
+            .copied()
+            .collect(),
         profiles,
         shell,
         start_dir: desk.start_dir.display().to_string(),

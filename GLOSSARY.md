@@ -51,8 +51,12 @@ A conversation that a **tool** saved to disk and can resume. It isn't a running 
 _Avoid_: session on its own, past session, history entry
 
 **Waiting**:
-Said of a **session** whose program probably wants the user: it printed something they haven't seen and then went quiet, or rang the bell. It's a guess from the outside, never read from the conversation.
+Said of a **session** whose program probably wants the user: it printed something they haven't seen and then went quiet, or rang the bell. In the window, the same screen drawn again isn't that, and neither is an **aside**. It's a guess from the outside, never read from the conversation.
 _Avoid_: idle, finished, done
+
+**Aside**:
+A note that a **tool** writes on the screen by itself while the user is away, such as Claude Code's recap. No reason to come back.
+_Avoid_: notification, hint
 
 ## The interface
 
