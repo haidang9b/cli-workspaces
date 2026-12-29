@@ -2,7 +2,9 @@
 // pictures, PDFs, sound and HTML. Run with `build.cmd e2e`.
 
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { waitForDocument, withProject } from './project.mjs';
@@ -51,15 +53,17 @@ function wav() {
   return Buffer.concat([head, samples]);
 }
 
-/** One page saying "Hello". */
-function pdf() {
+/** One page saying "Hello". `link`: a tall one, and wherever it's clicked, that leads there. */
+function pdf({ link = '' } = {}) {
+  const box = link ? '[0 0 300 2000]' : '[0 0 300 200]';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox ${box} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>${link && ' /Annots [6 0 R]'} >>`,
     '<< /Length 41 >>\nstream\nBT /F1 36 Tf 80 90 Td (Hello) Tj ET\n     \nendstream',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
+  if (link) objects.push(`<< /Type /Annot /Subtype /Link /Rect ${box} /Border [0 0 0] /A << /S /URI /URI (${link}) >> >>`);
   let text = '%PDF-1.4\n';
   const at = objects.map((object, i) => {
     const start = text.length;
@@ -67,8 +71,33 @@ function pdf() {
     return start;
   });
   const table = text.length;
-  text += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`;
-  return `${text}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+  const size = objects.length + 1;
+  text += `xref\n0 ${size}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`;
+  return `${text}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+}
+
+/** Run `check(address, asked)` with a site of our own, so no test goes online. `asked`: what was asked of it. */
+async function withSite(check) {
+  const asked = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url);
+    response.end('The site');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await check(`http://127.0.0.1:${server.address().port}`, asked);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
+/** Click the link of the PDF in front (`pdf`) until `done()` in the page. The viewer takes a moment to draw it. */
+async function followPdfLink(window, done) {
+  for (let i = 0; i < 20 && !(await window.look(done)); i++) {
+    await window.click('.pdf-frame');
+    await sleep(500);
+  }
 }
 
 async function openFile(window, name) {
@@ -313,6 +342,35 @@ describe('Viewers', { concurrency: WINDOWS }, () => {
       await window.waitFor('that it is not text', () => /isn't text/.test(document.querySelector('.doc-note:not([hidden])')?.textContent ?? ''));
       // The broken video is the only thing that may complain.
       assert.deepEqual(window.problems.filter((text) => !/broken\.mp4/.test(text)), []);
+    });
+  });
+
+  test('a link in a PDF shows where it leads, and the window stays where it is', async () => {
+    await withSite(async (site, asked) => {
+      const files = { 'web.pdf': pdf({ link: `${site}/page` }), 'mail.pdf': pdf({ link: 'mailto:ada@example.com' }) };
+      await withProject({ files }, async (window) => {
+        await window.catchOpens();
+        await window.click('#toggle-files');
+        await openFile(window, 'web.pdf');
+        await followPdfLink(window, () => !window.cliws || document.querySelector('.menu'));
+        assert.deepEqual([await window.look(() => Boolean(window.cliws)), asked], [true, []], 'the window is still the app');
+        const address = await window.look(() => document.querySelector('.menu .web-address-text')?.textContent);
+        assert.equal(address, `${site}/page`);
+        await window.screenshot('viewer-pdf-link');
+        await window.click('.menu .menu-item', 'Open in browser');
+        await window.waitFor('the browser', () => window.opens.length === 1);
+        assert.deepEqual(await window.opened(), [`${site}/page`]);
+
+        // What isn't for a browser doesn't open, and says so.
+        await openFile(window, 'mail.pdf');
+        const status = () => document.querySelector('#status-left').textContent;
+        await followPdfLink(window, () => /only http and https/.test(document.querySelector('#status-left').textContent));
+        assert.match(await window.look(status), /only http and https/);
+
+        const running = (await window.tabs()).map((tab) => tab.running);
+        assert.deepEqual([running, asked], [[true], []], 'its shell still runs, and nobody went to the site');
+        assert.deepEqual(window.problems, []);
+      });
     });
   });
 

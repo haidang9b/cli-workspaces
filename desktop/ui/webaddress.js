@@ -1,6 +1,6 @@
-// The menu of a web address in a terminal's output: all of the address, then what can be done with it.
+// The menu of a web address in a terminal's output or a PDF: all of the address, then what can be done with it.
 //
-// The output is untrusted: a program can print any address, and hide one behind other text. So what is shown here, and
+// Both are untrusted: a program can print any address, and hide one behind other text. So what is shown here, and
 // opened or copied, is what the backend made of it (src/web.rs), in plain ASCII, never the program's own text.
 // Hard rule (CLAUDE.md): the window doesn't go online, not even to look whether an address exists. Only the user's
 // browser does, and only when they pick that here.
@@ -10,8 +10,8 @@ import { el } from './parts.js';
 import { copyText } from './terminals.js';
 
 /**
- * Show where `text`, an address as a program wrote it, leads, and do what the user picks.
- * `at`: where it was clicked, { x, y }. `message(text, tone)`: the status bar.
+ * Show where `text`, an address as a program or a PDF wrote it, leads, and do what the user picks.
+ * `at`: where it was clicked, { x, y }, or null for the middle of the window. `message(text, tone)`: the status bar.
  */
 export async function showWebAddress({ api, text, at, message }) {
   const shown = await api.webAddress(text);

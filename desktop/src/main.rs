@@ -72,6 +72,7 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(web::stay_on_page())
         .manage(Desktop {
             paths,
             sessions: sessions::Sessions::default(),

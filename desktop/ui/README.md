@@ -61,7 +61,7 @@ These come from the project's CLAUDE.md and are not optional.
 | `stashes.js` | done | `StashList`: the stashes under the changes, and the files of the open one |
 | `links.js` | done | `resolvePath`: what a path written in a file means |
 | `outputlinks.js` | done | `OutputLinks`: the links in a terminal's output while Ctrl is held (see terminals.js). `ctrlHeld(event)` |
-| `webaddress.js` | done | `showWebAddress`: the menu of a web address in the output, with all of it, to open or copy |
+| `webaddress.js` | done | `showWebAddress`: the menu of a web address in the output or a PDF, with all of it, to open or copy |
 | `sync.js` | done | `configSyncDialog`: Config sync…, what each CLI would get from the shared files, and Apply (see below) |
 | `findbar.js` | done | `FindBar`: finds in one terminal's output (Ctrl+Shift+F; see terminals.js) |
 | `titlebar.js` | done | the window's own title bar: drag, sidebar toggle, min / max / close, title |
@@ -147,7 +147,7 @@ These come from the project's CLAUDE.md and are not optional.
 - `api.showWaiting(tabs, flash)`: the taskbar button's number (0: none), and whether it flashes now. Only ever a
   number and a yes or no.
 - Errors from `invoke` are plain strings, ready to show to the user.
-- Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`.
+- Events: `api.onSessionExit(({ id, code }) => …)`, `api.onConfirmQuit((running) => …)`, `api.onLinkRefused((address) => …)`.
 
 ## DOM skeleton (index.html)
 
@@ -559,6 +559,9 @@ files, and going to one. What is listed, in which order and what matches is deci
 - Refresh the overview on window focus and every 30 s.
 - Window close with running sessions: `api.onConfirmQuit(n)` → `confirmDialog` (danger) → `api.quit()`.
 - Disable the browser's context menu everywhere except text inputs.
+- A link in a PDF would replace the whole window, so the backend refuses it (`stay_on_page` in `src/web.rs`) and
+  `api.onLinkRefused(address)` gives it to `showWebAddress`, at the pointer (`api.pointer()`: the page never sees a click
+  in that frame).
 
 ## tabs.js
 

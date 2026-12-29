@@ -13,6 +13,14 @@ becomes the release notes, so write entries for people using the app. A
 version's heading says `(unreleased)` until the day it's released, then that
 date: `## 0.3.0 (2027-01-20)`. How to release: CLAUDE.md, Versioning.
 
+## 0.3.4 (unreleased)
+
+- **A link in a PDF no longer takes over the window.** A click on one opened the
+  site in place of the whole app, and going back ended everything that ran in
+  your tabs. Now the window stays, and a small menu shows the whole address, to
+  open in your browser or to copy, as for an address in a terminal. Nothing goes
+  online before you pick.
+
 ## 0.3.3 (2026-12-29)
 
 - **Copy and paste files in Files.** Ctrl+C on a file or a folder in the tree,

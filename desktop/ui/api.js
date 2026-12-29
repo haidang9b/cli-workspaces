@@ -353,4 +353,13 @@ export const api = {
   onSessionExit: (fn) => listen('session-exit', (event) => fn(event.payload)),
   /** fn(runningCount) when the user closes the window while sessions are running. */
   onConfirmQuit: (fn) => listen('confirm-quit', (event) => fn(event.payload)),
+  /** fn(address) when a link, such as one in a PDF, would have replaced the whole window. It's what the file says. */
+  onLinkRefused: (fn) => listen('link-refused', (event) => fn(event.payload)),
+
+  /** Where the pointer is on the page, { x, y }, also over a frame that keeps its clicks to itself. */
+  pointer: async () => {
+    const { cursorPosition, getCurrentWindow } = window.__TAURI__.window;
+    const [pointer, page] = await Promise.all([cursorPosition(), getCurrentWindow().innerPosition()]);
+    return { x: (pointer.x - page.x) / window.devicePixelRatio, y: (pointer.y - page.y) / window.devicePixelRatio };
+  },
 };
