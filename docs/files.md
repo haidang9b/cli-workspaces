@@ -65,7 +65,7 @@ It's an editor, not an IDE: no completion from your code, no go to definition, n
 | Notebooks (`.ipynb`) | Cells and their saved outputs. They aren't run |
 | Mermaid (`.mmd`) | The diagram, with zoom |
 
-Nothing is loaded from the internet: a Markdown page shows the address of a remote picture instead of the picture, and a click on a web link copies it.
+Nothing is loaded from the internet: a Markdown page shows the address of a remote picture instead of the picture, and a click on a web link copies it. A web link in a PDF shows its whole address first, to open in your browser or to copy.
 
 While you're clicked into a PDF or an HTML page, keys go to that page. Click anywhere else to get the window's own shortcuts back.
 

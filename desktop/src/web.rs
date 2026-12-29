@@ -1,11 +1,45 @@
 //! Commands of the web addresses in a terminal's output: thin wrappers over
-//! `cli_workspaces::web`, plus the URL parser that Tauri brings along. No
+//! `cli_workspaces::web`, plus the URL parser that Tauri brings along. And what
+//! keeps the window on its own page when a link in a PDF is clicked. No
 //! address is logged: one can carry a login.
 
 use cli_workspaces::web::{self, WebAddress, WebError, WebLink};
-use tauri::Url;
+use tauri::plugin::{self, TauriPlugin};
+use tauri::{Emitter, Runtime, Url};
 
 use crate::api::{Reply, fail};
+
+/// Keeps the window on its own page. The web view's PDF viewer opens a link in
+/// place of the whole window: the workspaces were gone, and so were the
+/// sessions when the user went back. The page hears where the link leads
+/// (`link-refused`) and shows it.
+pub fn stay_on_page<R: Runtime>() -> TauriPlugin<R> {
+    plugin::Builder::new("stay-on-page")
+        .on_navigation(|webview, url| {
+            let ours = is_ours(url);
+            if !ours && let Err(err) = webview.emit("link-refused", url.as_str()) {
+                tracing::warn!(%err, "couldn't show where a link leads");
+            }
+            ours
+        })
+        .build()
+}
+
+/// The window's page, as Tauri serves it. Only Windows asks for nothing but the
+/// window itself; elsewhere its frames ask too, for a PDF or a page made here.
+fn is_ours(url: &Url) -> bool {
+    let page = |scheme: &str, host: &str| {
+        url.scheme() == scheme
+            && url.host_str() == Some(host)
+            && url.port().is_none()
+            && matches!(url.path(), "" | "/")
+    };
+    if cfg!(windows) {
+        page("http", "tauri.localhost")
+    } else {
+        page("tauri", "localhost") || matches!(url.scheme(), "asset" | "about")
+    }
+}
 
 /// What a browser would make of `text`, an address as a program wrote it.
 fn look(text: &str) -> web::Result<WebAddress> {
@@ -105,6 +139,32 @@ mod tests {
         let links = tauri::async_runtime::block_on(web_links(line)).unwrap();
         let links: Vec<_> = links.iter().map(|link| (link.start, link.end)).collect();
         assert_eq!(links, [(25, 40)]);
+    }
+
+    #[test]
+    fn the_window_goes_nowhere_but_to_its_own_page() {
+        let ours = |text: &str| is_ours(&Url::parse(text).unwrap());
+        if cfg!(windows) {
+            assert!(ours("http://tauri.localhost/"));
+        } else {
+            for text in ["tauri://localhost", "tauri://localhost/", "about:srcdoc"] {
+                assert!(ours(text), "{text}");
+            }
+            assert!(ours("asset://localhost/doc.pdf"), "the PDF in its frame");
+        }
+        for text in [
+            "https://example.com/",
+            "http://localhost:5173/",
+            "http://asset.localhost/doc.pdf",
+            "file:///c:/x.html",
+            "mailto:me@a.com",
+            // Someone else's, or a part of the page without the rest.
+            "http://tauri.localhost:8080/",
+            "http://tauri.localhost.example.com/",
+            "http://tauri.localhost/style.css",
+        ] {
+            assert!(!ours(text), "{text}");
+        }
     }
 
     #[test]

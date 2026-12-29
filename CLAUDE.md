@@ -222,7 +222,8 @@ desktop/                 # cli-workspaces-app -> cliws-app.exe (Tauri 2)
   src/gitops.rs  # #[tauri::command]s of its branch list and ⋯ menu: branches, stash, merge, conflicts, tags, remotes
   src/files.rs   # #[tauri::command]s of Files: thin wrappers over cli_workspaces::files, and one file at a time
                  #   for the asset protocol
-  src/web.rs     # #[tauri::command]s of the web addresses in the output: Tauri's URL parser, then cli_workspaces::web
+  src/web.rs     # #[tauri::command]s of the web addresses in the output: Tauri's URL parser, then cli_workspaces::web.
+                 #   `stay_on_page`: a link in a PDF never replaces the window
   src/taskbar.rs # the taskbar button: how many tabs are waiting (drawn over the icon), and the flash
   src/saved.rs   # #[tauri::command]s of Resume…: list and filter saved sessions, check one, start its CLI's resume.
                  #   The page sends only the CLI, the profile and the id
@@ -369,9 +370,12 @@ Gemini looks for a session only in *the project of the directory it's started in
 - Same hard rules as everything else. The UI writes to a session only what xterm.js emits from `onData` /
   `onBinary` (the user's keys and pastes, and xterm.js's standard answers to terminal queries, which ConPTY
   needs at startup). No buttons or features that send text to a session.
-- A web address in the output opens only through its menu (`webaddress.js`), which shows all of it first. What is
+- A web address in the output or a PDF opens only through its menu (`webaddress.js`), which shows all of it first. What is
   shown and opened is the address as `web::WebAddress` writes it, plain ASCII, never the program's own text.
 - No network: the CSP allows only `'self'` and Tauri IPC. No CDNs, web fonts or remote images. xterm.js is vendored.
+  The CSP doesn't cover the window's own address, so `web::stay_on_page` refuses to leave the page, and since WebView2 asks
+  the site before it hears that, `additionalBrowserArgs` in tauri.conf.json (wry's defaults, plus the last one) lets it
+  find no host at all.
 - Workspace names, folders, profile names and program titles are untrusted text in the UI: build DOM with
   `textContent`, never `innerHTML` with data. No inline scripts or handlers (CSP).
 - Every workspace change goes through the same library functions as the CLI (`workspaces::create / update /

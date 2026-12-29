@@ -19,6 +19,7 @@
         "decorations": false,
         "transparent": true,
         "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --host-resolver-rules=\"MAP * ~NOTFOUND\"",
         "shadow": true
       }
     ],

@@ -33,6 +33,7 @@ import { createStartScreen } from './startscreen.js';
 import { createStatusBar } from './statusbar.js';
 import { clock, createTabs } from './tabs.js';
 import { initTooltips } from './tooltip.js';
+import { showWebAddress } from './webaddress.js';
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -854,6 +855,14 @@ function onWindowBlur() {
   updateBadges();
 }
 
+/** A click on a link in a PDF: the window stays, and shows where it leads. */
+async function onLinkRefused(address) {
+  const { x, y } = await api.pointer().catch(() => ({}));
+  const inside = x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight;
+  // Followed with the keyboard, the pointer can be anywhere: then the menu is in the middle.
+  await showWebAddress({ api, text: address, at: inside ? { x, y } : null, message: showMessage });
+}
+
 async function onConfirmQuit(running) {
   if (state.quitAsking) return;
   state.quitAsking = true;
@@ -922,6 +931,9 @@ function wireEvents() {
   api.onSessionExit(tabs.sessionExit).catch((err) => showMessage(`Couldn't watch sessions: ${errorText(err)}`, 'bad'));
   api.onConfirmQuit((running) => run(() => onConfirmQuit(running))).catch((err) =>
     showMessage(`Couldn't watch for quit: ${errorText(err)}`, 'bad'),
+  );
+  api.onLinkRefused((address) => run(() => onLinkRefused(address))).catch((err) =>
+    showMessage(`Couldn't watch for links: ${errorText(err)}`, 'bad'),
   );
 }
 

@@ -76,7 +76,7 @@ All in the **window**.
 ### Other files
 
 - **B36.** Images (png, jpg, gif, webp, svg, bmp, ico, avif) fit the panel, with zoom and their size in pixels.
-- **B37.** PDFs open in the web view's own viewer. A file that is only named `.pdf` isn't shown.
+- **B37.** PDFs open in the web view's own viewer. A file that is only named `.pdf` isn't shown. (Added 2026-12-29.) A click on a web link in one never replaces the window: it opens the menu of a web address in the output, with all of it, to open in the browser or copy. Any other kind of address isn't opened, and the status bar says so.
 - **B38.** Sound and video play with the usual controls, without loading the whole file first. One that can't be played says so.
 - **B39.** HTML opens as text; **Page** shows it without scripts, forms or network, with the images and stylesheets of the directory.
 - **B40.** CSV and TSV files open as a table. The delimiter is recognized, or picked. Cells can be edited and rows and columns added or removed, which changes only those bytes: quoting, line endings and byte order mark stay. Sorting and filtering are only for looking. Several cells can be copied, pasted and emptied at once, which is one write. Ctrl+Z takes an edit back, as on a page. From 1 MB on it is read-only and loads as it scrolls; from 200 MB on it isn't shown.
@@ -94,7 +94,7 @@ All in the **window**.
 | Wrap, never rewrite | An editor for the user's files. It knows nothing about what a CLI is doing |
 | No credentials, no secrets stored or logged | Adapters name each CLI's login files, and the core refuses them for every operation, search included (B14). File contents are never logged; paths aren't logged either |
 | Nothing typed into a session | Copy path fills the clipboard. No "send to CLI", no dropping paths into a terminal |
-| No network | Remote images, web fonts and schemas aren't loaded. Web links are copied |
+| No network | Remote images, web fonts and schemas aren't loaded. Web links are copied; one in a PDF is shown first, and opens in the user's browser when they pick that. The web view itself can't reach any host |
 | Tool files: read-only, or backup + merge + dry run | A CLI's own config directory is read-only here; `sync` stays the only thing that writes there |
 | Git: a repository changes only on a click, nothing forced | Status, search, blame and old versions are reads without locks. Stage, unstage and discard are the review panel's own, from a click, and discard asks |
 
